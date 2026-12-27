@@ -5,3 +5,4 @@ export * from "./scoring.js";
 export * from "./browser-adapter.js";
 export * from "./extract.js";
 export * from "./planner.js";
+export * from "./actions.js";

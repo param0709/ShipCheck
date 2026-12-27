@@ -1,0 +1,246 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Browser, Page } from "playwright";
+import { chromium } from "playwright";
+import {
+  VIEWPORT_SIZES,
+  checkOrigin,
+  checkTargetIsSafe,
+  type ActionPolicy,
+  type ActionResult,
+  type BrowserAdapter,
+  type Observation,
+  type SemanticTarget,
+  type Viewport,
+} from "@shipcheck/core";
+
+const CREDENTIAL_FIELD = /password|otp|one-time/i;
+
+/**
+ * The out-of-page half of the one observe/act interface. It drives the user's
+ * installed Chrome in a throwaway profile, never their own, and refuses
+ * anything the approval did not cover.
+ */
+export class PlaywrightAdapter implements BrowserAdapter {
+  readonly kind = "playwright" as const;
+  readonly #policy: ActionPolicy;
+  readonly #headless: boolean;
+  #browser: Browser | null = null;
+  #page: Page | null = null;
+  #profileDir: string | null = null;
+  #viewport: Viewport = "desktop";
+
+  constructor(policy: ActionPolicy, options: { readonly headless?: boolean } = {}) {
+    this.#policy = policy;
+    this.#headless = options.headless ?? true;
+  }
+
+  /** Visible for tests that supply their own page. */
+  attach(page: Page, viewport: Viewport = "desktop"): void {
+    this.#page = page;
+    this.#viewport = viewport;
+  }
+
+  get page(): Page {
+    if (this.#page === null) throw new Error("The browser is not open");
+    return this.#page;
+  }
+
+  async open(origin: string, viewport: Viewport): Promise<void> {
+    const refusal = checkOrigin(this.#policy, origin);
+    if (refusal !== null) throw new Error(refusal.detail);
+
+    if (this.#page === null) {
+      this.#profileDir = await mkdtemp(join(tmpdir(), "shipcheck-profile-"));
+      this.#browser = await chromium.launch({
+        channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] ?? "chrome",
+        headless: this.#headless,
+      });
+      const context = await this.#browser.newContext({
+        // A clean context every run: no cookie, no storage, no history.
+        viewport: VIEWPORT_SIZES[viewport],
+      });
+      this.#page = await context.newPage();
+    }
+    this.#viewport = viewport;
+    await this.#page.setViewportSize(VIEWPORT_SIZES[viewport]);
+
+    // A redirect out of scope is caught after the fact as well as before it.
+    await this.#page.goto(origin, { waitUntil: "domcontentloaded" });
+    const landed = checkOrigin(this.#policy, this.#page.url());
+    if (landed !== null) {
+      await this.#page.goto("about:blank");
+      throw new Error(landed.detail);
+    }
+  }
+
+  async reset(): Promise<void> {
+    await this.open(this.#policy.approvedOrigin, this.#viewport);
+  }
+
+  async close(): Promise<void> {
+    await this.#page?.context().close();
+    await this.#browser?.close();
+    this.#page = null;
+    this.#browser = null;
+    // Only the directories this run made are removed, by their exact paths.
+    if (this.#profileDir !== null) {
+      await rm(this.#profileDir, { recursive: true, force: true });
+      this.#profileDir = null;
+    }
+  }
+
+  async observe(): Promise<Observation> {
+    const page = this.page;
+    const snapshot = await page.evaluate(() => {
+      const elements = [
+        ...document.querySelectorAll<HTMLElement>("button, a, input, select, textarea, [role]"),
+      ];
+      const nameOf = (element: HTMLElement): string => {
+        const label = element.getAttribute("aria-label");
+        if (label !== null) return label.trim();
+        if (element.id !== "") {
+          const explicit = document.querySelector(`label[for="${element.id}"]`);
+          if (explicit !== null) return (explicit.textContent ?? "").trim();
+        }
+        return (element.textContent ?? "").trim();
+      };
+      const roleOf = (element: HTMLElement): string => {
+        const explicit = element.getAttribute("role");
+        if (explicit !== null) return explicit;
+        if (element.tagName === "BUTTON") return "button";
+        if (element.tagName === "A") return "link";
+        if (element.tagName === "SELECT") return "combobox";
+        if (element.tagName === "TEXTAREA") return "textbox";
+        if (element.tagName === "INPUT") {
+          const type = (element as HTMLInputElement).type;
+          if (type === "number") return "spinbutton";
+          if (type === "search") return "searchbox";
+          if (type === "checkbox" || type === "radio") return type;
+          return "textbox";
+        }
+        return "generic";
+      };
+      return {
+        text: document.body.innerText,
+        title: document.title,
+        roles: elements
+          .filter((element) => element.offsetParent !== null || element.tagName === "BODY")
+          .map((element) => ({ role: roleOf(element), name: nameOf(element) }))
+          .filter((entry) => entry.name !== ""),
+      };
+    });
+
+    return {
+      origin: page.url(),
+      viewport: this.#viewport,
+      roles: snapshot.roles,
+      visibleText: snapshot.text,
+      amountsPaise: readAmounts(snapshot.text),
+      pageState: snapshot.title,
+      observedAt: new Date().toISOString(),
+    };
+  }
+
+  async click(target: SemanticTarget): Promise<ActionResult> {
+    const unsafe = checkTargetIsSafe(target);
+    if (unsafe !== null) {
+      return { ok: false, refusal: refusalCode(unsafe.reason), detail: unsafe.detail };
+    }
+    const locator = this.#locate(target);
+    const count = await locator.count();
+    if (count === 0) {
+      return { ok: false, refusal: "target_not_found", detail: `No ${target.role} named “${target.name}”` };
+    }
+    if (count > 1 && target.nth === undefined) {
+      return {
+        ok: false,
+        refusal: "ambiguous_target",
+        detail: `${String(count)} controls share that name. ShipCheck will not guess.`,
+      };
+    }
+    await locator.nth(target.nth ?? 0).click();
+    await this.page.waitForLoadState("domcontentloaded");
+
+    const landed = checkOrigin(this.#policy, this.page.url());
+    if (landed !== null) {
+      await this.page.goBack();
+      return { ok: false, refusal: "out_of_scope_origin", detail: landed.detail };
+    }
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async fill(target: SemanticTarget, value: string): Promise<ActionResult> {
+    const unsafe = checkTargetIsSafe(target);
+    if (unsafe !== null) {
+      return { ok: false, refusal: refusalCode(unsafe.reason), detail: unsafe.detail };
+    }
+    const locator = this.#locate(target);
+    if ((await locator.count()) === 0) {
+      return { ok: false, refusal: "target_not_found", detail: `No field named “${target.name}”` };
+    }
+    const type = await locator.nth(target.nth ?? 0).getAttribute("type");
+    if (type !== null && CREDENTIAL_FIELD.test(type)) {
+      return {
+        ok: false,
+        refusal: "credential_prompt",
+        detail: "That field takes a credential. ShipCheck never fills one.",
+      };
+    }
+    await locator.nth(target.nth ?? 0).fill(value);
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async selectOption(target: SemanticTarget, value: string): Promise<ActionResult> {
+    const locator = this.#locate(target);
+    if ((await locator.count()) === 0) {
+      return { ok: false, refusal: "target_not_found", detail: `No list named “${target.name}”` };
+    }
+    await locator.nth(target.nth ?? 0).selectOption(value);
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async measureOverflow(): Promise<{ horizontalOverflowPx: number }> {
+    const overflow = await this.page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    return { horizontalOverflowPx: Math.max(0, overflow) };
+  }
+
+  async captureMasked(): Promise<{ ref: string } | { unavailableReason: string }> {
+    try {
+      // Anything that could hold a personal value is masked before the shot.
+      const masked = this.page.locator('input:not([type="checkbox"]):not([type="radio"])');
+      const buffer = await this.page.screenshot({
+        type: "jpeg",
+        quality: 55,
+        mask: [masked],
+      });
+      return { ref: `data:image/jpeg;base64,${buffer.toString("base64")}` };
+    } catch (error) {
+      return {
+        unavailableReason:
+          error instanceof Error ? `Screenshot unavailable: ${error.message}` : "Screenshot unavailable",
+      };
+    }
+  }
+
+  #locate(target: SemanticTarget) {
+    return this.page.getByRole(target.role as "button", { name: target.name, exact: false });
+  }
+}
+
+function refusalCode(reason: "credential_prompt" | "unsafe_submission" | string) {
+  return reason === "credential_prompt" ? ("credential_prompt" as const) : ("unsafe_submission" as const);
+}
+
+function readAmounts(text: string): number[] {
+  const amounts: number[] = [];
+  for (const match of text.matchAll(/₹\s?([0-9][0-9,]*)(?:\.([0-9]{2}))?/g)) {
+    const whole = match[1];
+    if (whole === undefined) continue;
+    amounts.push(Number.parseInt(whole.replace(/,/g, ""), 10) * 100 + Number.parseInt(match[2] ?? "0", 10));
+  }
+  return amounts;
+}

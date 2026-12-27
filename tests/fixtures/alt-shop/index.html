@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Northwind Audio</title>
+    <style>
+      body { font-family: Georgia, serif; margin: 0; padding: 24px; color: #222; }
+      header { border-bottom: 3px double #222; padding-bottom: 12px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; margin-top: 20px; }
+      .item { border: 1px solid #ccc; padding: 12px; }
+      aside { margin-top: 28px; border-top: 3px double #222; padding-top: 16px; max-width: 420px; }
+      label { display: block; margin-top: 10px; font-size: 14px; }
+      .err { color: #a00; font-size: 14px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A second, deliberately different storefront. Different wording, different
+      markup, different layout, and the business rules implemented correctly.
+      It exists so the same requirements can be run against two shops.
+    -->
+    <header>
+      <h1>Northwind Audio</h1>
+      <label for="q">Find gear</label>
+      <input id="q" type="text" />
+      <label for="sort">Arrange by</label>
+      <select id="sort">
+        <option value="none">Our picks</option>
+        <option value="asc">Cheapest first</option>
+      </select>
+    </header>
+
+    <div class="grid" id="grid"></div>
+
+    <aside>
+      <h2>Your bag</h2>
+      <ul id="bag"></ul>
+      <p>Goods: <span id="goods">₹0</span></p>
+      <p>Saving: <span id="saving">₹0</span></p>
+      <p>Carriage: <span id="carriage">₹0</span></p>
+      <p><strong>Order total: <span id="total">₹0</span></strong></p>
+
+      <label for="promo">Promo code</label>
+      <input id="promo" type="text" />
+      <button type="button" id="redeem">Redeem</button>
+      <p id="promoMsg"></p>
+
+      <label for="post">Delivery pincode</label>
+      <input id="post" type="text" />
+      <p id="postMsg"></p>
+
+      <label for="mail">Email address</label>
+      <input id="mail" type="text" />
+      <p id="mailErr" class="err"></p>
+      <button type="button" id="confirm">Confirm order</button>
+      <p id="done"></p>
+    </aside>
+
+    <script>
+      const items = [
+        { id: "a", name: "Studio headphones", paise: 300000 },
+        { id: "b", name: "Wireless earbuds", paise: 120000 },
+        { id: "c", name: "Braided cable", paise: 39900 },
+        { id: "d", name: "Carry case", paise: 79900 },
+      ];
+      const bag = new Map();
+      let promo = null;
+
+      const money = (p) =>
+        "₹" + new Intl.NumberFormat("en-IN").format(Math.trunc(p / 100));
+
+      function goods() {
+        let total = 0;
+        for (const [id, qty] of bag) {
+          total += items.find((i) => i.id === id).paise * qty;
+        }
+        return total;
+      }
+      function saving() {
+        if (promo !== "SAVE10") return 0;
+        return Math.min(20000, Math.floor((goods() * 10 + 50) / 100));
+      }
+      function carriage() {
+        if (bag.size === 0) return 0;
+        return goods() >= 100000 ? 0 : 9900;
+      }
+
+      function render() {
+        const needle = document.querySelector("#q").value.trim().toLowerCase();
+        let list = items.filter((i) => i.name.toLowerCase().includes(needle));
+        if (document.querySelector("#sort").value === "asc") {
+          list = [...list].sort((x, y) => x.paise - y.paise);
+        }
+        document.querySelector("#grid").innerHTML = list
+          .map(
+            (i) =>
+              '<div class="item"><h3>' + i.name + "</h3><p>" + money(i.paise) +
+              '</p><button type="button" data-add="' + i.id + '">Add to bag</button></div>',
+          )
+          .join("");
+
+        if (promo === "SAVE10" && goods() < 50000) {
+          promo = null;
+          document.querySelector("#promoMsg").textContent = "Promo removed: the bag is below ₹500.";
+        }
+
+        document.querySelector("#bag").innerHTML = [...bag]
+          .map(([id, qty]) => {
+            const item = items.find((i) => i.id === id);
+            return "<li>" + item.name + " × " + qty + " — " + money(item.paise * qty) + "</li>";
+          })
+          .join("");
+        document.querySelector("#goods").textContent = money(goods());
+        document.querySelector("#saving").textContent = money(saving());
+        document.querySelector("#carriage").textContent = money(carriage());
+        document.querySelector("#total").textContent = money(goods() - saving() + carriage());
+      }
+
+      document.addEventListener("click", (event) => {
+        const id = event.target.getAttribute && event.target.getAttribute("data-add");
+        if (id) {
+          bag.set(id, (bag.get(id) ?? 0) + 1);
+          render();
+        }
+      });
+      document.querySelector("#q").addEventListener("input", render);
+      document.querySelector("#sort").addEventListener("change", render);
+      document.querySelector("#redeem").addEventListener("click", () => {
+        const code = document.querySelector("#promo").value.trim().toUpperCase();
+        const message = document.querySelector("#promoMsg");
+        if (code !== "SAVE10") { message.textContent = "That code is not recognised."; return; }
+        if (goods() < 50000) { message.textContent = "Spend ₹500 or more to use this code."; return; }
+        promo = "SAVE10";
+        message.textContent = "SAVE10 applied.";
+        render();
+      });
+      document.querySelector("#post").addEventListener("input", (event) => {
+        const value = event.target.value;
+        document.querySelector("#postMsg").textContent =
+          value === "" ? "" : /^[0-9]{6}$/.test(value) ? "Delivery in three days." : "Enter a valid pincode.";
+      });
+      document.querySelector("#confirm").addEventListener("click", () => {
+        const value = document.querySelector("#mail").value;
+        const error = document.querySelector("#mailErr");
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) {
+          error.textContent = "Enter a valid email address.";
+          return;
+        }
+        error.textContent = "";
+        document.querySelector("#done").textContent =
+          "Order noted. Nothing was charged.";
+      });
+
+      render();
+    </script>
+  </body>
+</html>

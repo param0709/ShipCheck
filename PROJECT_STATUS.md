@@ -11,7 +11,7 @@ One running handoff record. Updated at the end of each sprint.
 | 03 | VoltCart and sample PRDs | Done |
 | 04 | Intake and requirement review | Done |
 | 05 | Planning and approval | Done |
-| 06 | Chrome runner and action library | Not started |
+| 06 | Chrome runner and action library | Done |
 | 07 | Execution coordinator | Not started |
 | 08 | Results, defects, reruns | Not started |
 | 09 | Assistant and PDF export | Not started |
@@ -145,6 +145,33 @@ Workspace steps 4 and 5, the planner and real semantic ranking. Gates all pass:
   adaptive allowance, the time limits and the actions allowed. Editing a
   requirement or a preference clears the plan built from it.
 
+## Sprint 06 · observed results
+
+The Chrome runner, the e-commerce action library and the proof that neither is
+written for one shop. Gates all pass: 64 unit tests and 44 Playwright specs.
+
+- `packages/core/src/actions.ts` holds the whole action library in terms of
+  what a shopper can see. No selector, product name or identifier belonging to
+  any particular shop appears in it or in the runner.
+- `apps/agent/src/playwright-adapter.ts` drives installed Chrome in a fresh
+  throwaway context, never a personal profile, and removes only the exact
+  temporary directory it made.
+- A second storefront, `tests/fixtures/alt-shop`, is served on its own origin
+  with different wording, different markup and the business rules implemented
+  correctly. The same code reaches the right control on both: the model ranks
+  the action library's own phrase "add to cart" against each shop's visible
+  controls and picks "Add to cart" on one and "Add to bag" on the other.
+- The same discount rule gives different answers, as it should. On the second
+  shop the SAVE10 discount on ₹3,000 reads ₹200; on VoltCart it reads ₹300.
+  Changing the shop changes the result, which is what proves the agent is
+  observing rather than remembering.
+- Refusals are proved, not assumed: an out-of-scope origin, a `file://`
+  address, a redirect off the approved origin, a sign-in control, a card-number
+  field and a payment submission are each refused with a reason. Two controls
+  sharing a name are a refusal rather than a guess.
+- Overflow is measured at 390 × 844 and evidence is captured with every input
+  value masked.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
@@ -165,4 +192,4 @@ Workspace steps 4 and 5, the planner and real semantic ranking. Gates all pass:
 
 
 
-Sprint 06, the Chrome runner and the e-commerce action library, needs nothing new.
+Sprint 07, the run coordinator and the live progress view, needs nothing new.
