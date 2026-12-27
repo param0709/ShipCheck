@@ -110,7 +110,7 @@ function HandOver({ cases, site }: { readonly cases: number; readonly site: stri
         </p>
       ) : (
         <>
-          <p className="mt-6 text-sm font-semibold">Run these four commands, then open the address they print:</p>
+          <p className="mt-6 text-sm font-semibold">Run these commands, then open the address they print:</p>
           <pre className="mt-3 overflow-x-auto rounded-card bg-[#101828] p-5 font-mono text-sm text-white">
             <code>{CLONE_COMMANDS(REPO_URL).join("\n")}</code>
           </pre>
