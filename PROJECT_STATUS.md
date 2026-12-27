@@ -16,6 +16,7 @@ One running handoff record. Updated at the end of each sprint.
 | 08 | Results, defects, reruns | Done |
 | 09 | Assistant and PDF export | Done |
 | 10 | Release and final verification | Done |
+| 11 | Trustworthy test results | Done on `fix/verified-execution`, not merged |
 
 ## Sprint 01 · observed results
 
@@ -501,3 +502,132 @@ not.
 - `npm audit` advisories in `@fastify/static`, `zod` and the test and build
   tooling are deferred. None of them affect the deployed static site, and the
   `zod` fix is a major version.
+
+## Sprint 11 · observed results
+
+Branch `fix/verified-execution`, based on `caf33b8`. Nothing merged, nothing
+force-pushed, nothing deployed. Vercel builds `build/mvp` as production and
+that branch is untouched.
+
+### The confirmed root cause
+
+A test case carried its input only in its title. `packages/core/src/planner.ts`
+wrote "exactly ₹999" into the label and nothing else, and
+`packages/core/src/case-runner.ts` then built whatever cart was easiest:
+`runCouponCap` added the first product that met the rule's threshold, and
+`runDeliveryCharge` added the dearest product *below* it. Worse, the expected
+figure was computed from the subtotal that happened to appear
+(`const expected = cappedPercentDiscount(subtotal, rule)`), so the check marked
+its own homework.
+
+That is exactly the reported behaviour: the ₹999 discount case ran on a ₹3,000
+cart and failed, and the ₹999 delivery case ran on an ₹899 cart and passed.
+Neither result was about ₹999.
+
+`tests/verified-execution.test.ts` is the reproduction. On the previous engine
+both cases end on a ₹3,000 cart; on this one both run on ₹999 and pass.
+
+### What changed in the engine
+
+1. `TestCase` gained a typed, immutable `target` (`packages/core/src/contracts.ts`):
+   amount in integer paise, comparison, basis (before discounts), currency, the
+   rule it came from, and that rule's own operator and amount. The rule
+   ("₹999 or more") and the case input ("exactly ₹999") are now different
+   values, and the label is written from the input rather than beside it.
+2. `buildCartTo` in `case-runner.ts` builds the requested cart from visible,
+   available inventory — one product, a permitted quantity, or a pair — then
+   re-reads the subtotal from the rendered page. A cart that cannot be made
+   exactly is never substituted.
+3. A setup that does not match returns **unchecked**, naming the amount asked
+   for, the amount reached, and why. A near-miss cart earns neither a pass nor
+   a failure.
+4. The expected result is computed from the approved rule and the verified
+   subtotal. `checkCaseSpec` runs at the runner's door on every case, however
+   it arrived — approved, adaptive or sent back by a rerun — and refuses one
+   whose figure the requirement no longer states.
+5. Adaptation deduplicates by scenario (rules, type, input, viewport,
+   assertion) rather than by title or id, and `canAddAdaptiveCase` now sees the
+   deselected cases too, so a check the plan removed cannot return under a new
+   name. Budgets, timers, cancellation, recovery and origin limits are
+   unchanged.
+6. Coverage is (P + F) / (P + F + U) and the pass rate is P / (P + F), both from
+   the one snapshot the screen, the assistant and the PDF share, with N/A on a
+   zero denominator. That was already true in `scoring.ts`; it now has a test
+   that asserts 0% coverage with N/A beside it.
+
+Two more defects surfaced while proving the first one, and both are fixed:
+
+- **Thresholds stated from the losing side were dropped.** "Charge delivery
+  below ₹999" produced no boundary at all, so no case was ever planned for it.
+  `findThresholds` now records the complement, and the planner plans both sides
+  of every line: the amount itself and one rupee under.
+- **A sort option was never applied.** The demo adapter set a `<select>` to the
+  option's visible words, which is not its value, so nothing happened; the sort
+  check then read an unsorted page and called it a mismatch. Right answer,
+  wrong reason. Both adapters now choose by label, the check waits for the page
+  to settle, confirms the choice moved something, and reads prices in visible
+  product order. If the option cannot be applied, that is a limitation, not a
+  verdict.
+- **A clean report could not be exported.** At 100% fulfilment the PDF ring
+  asked for a dash of length zero and the renderer rejected the whole document.
+  Found by the two-case run, where everything passes.
+
+### Onboarding and the public build
+
+The industry is set rather than asked: ShipCheck tests e-commerce, so the
+"Confirm domain" control is gone and the row states the fact. The external
+workspace asks for the store address and goes straight to the document; the
+name defaults to the host. There is no checkbox, no extra screen and no
+registration, and no account on the shop is needed. Permission is confirmed
+once, inside the plan approval, which now says so in as many words. URL safety
+checks and the approved-origin limits are unchanged.
+
+On the public site the demo leads: Try Interactive Demo is the primary action
+and Get Started goes to `/demo`; the secondary action is Install for Mac; the
+header's section links are `/#features` and `/#how-it-works`, so they work from
+`/install` as well. The local workspace launch and its capability checks are
+untouched.
+
+### Evidence
+
+Outcomes now carry the actions that were taken — product, quantity, operation
+and amounts — with typed values described rather than quoted ("Type a sample
+email address into …"). Reproduction steps and case detail are built from that
+record, so no "observe" or "act" placeholder reaches the report or the export.
+The export test parses the real PDF with pdfjs and asserts the steps name the
+product and the amounts.
+
+Resetting VoltCart now clears the checkout email and its validation message as
+well as the cart, coupon, pincode, quantities and filters; the test does it
+twice over.
+
+### Measured results
+
+- `npm run verify` on `349c38b`: typecheck, lint, 20 unit files / 160 unit
+  tests, the public build and 62 browser tests, all green, exit 0.
+- Blinded benchmark: **10/10 seeded defects found, no misses, no false
+  positives, 2 unchecked.** The two unchecked are the fix working: exactly ₹500
+  and exactly ₹1,000 cannot be made from the catalogue, so nothing is run and
+  both say so with the amount requested.
+- The brief's reproduction (`tests/e2e/pricing-999.spec.ts`): the attached
+  two-rule PRD, only the two exact-₹999 cases approved, 2 of 2 passed, no
+  defect, nothing unchecked, and the evidence records "Read the subtotal before
+  any discount: ₹999."
+- Fresh checkout of this branch: 13 MB of source, `npm ci` exit 0,
+  `node_modules` 721 MB, `npm run build:public` exit 0, `npm run start:local`
+  served `http://127.0.0.1:4317/?cap=…` with the root at 200 and `/api/health`
+  reporting the release.
+- Public build with `VITE_SHIPCHECK_REPO_URL` set: the four commands and the
+  repository address are in the bundle. With the variable removed: no address
+  anywhere in the output, and the install page says so and points at the demo.
+- Container disk stayed at 17% used throughout.
+
+### Still open after Sprint 11
+
+- Nothing is merged or deployed. `build/mvp` and production still run the
+  previous engine.
+- The macOS and Intel paths are still unverified; everything here ran headless
+  on Linux.
+- Real llama.cpp inference is still untested.
+- `plan/` and `START_HERE.md` remain tracked in the public repository.
+- `npm audit` advisories are still deferred.
