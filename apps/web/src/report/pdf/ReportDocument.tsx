@@ -135,7 +135,11 @@ function Ring({ value }: { readonly value: number | null }): JSX.Element {
           stroke={BLUE}
           strokeWidth={10}
           fill="none"
-          strokeDasharray={`${String(filled)} ${String(circumference - filled)}`}
+          // A full ring has no gap to draw, and a dash of length zero is not a
+          // dash: the renderer rejects it. So a complete ring is a plain one.
+          {...(circumference - filled < 0.5
+            ? {}
+            : { strokeDasharray: `${String(filled)} ${String(circumference - filled)}` })}
           transform="rotate(-90 45 45)"
         />
       )}
