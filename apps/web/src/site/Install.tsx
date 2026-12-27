@@ -42,7 +42,11 @@ export function Install(): JSX.Element {
         <ul className="max-w-3xl list-disc space-y-2 pl-5 text-muted">
           <li>macOS with Google Chrome already installed. Nothing downloads another browser.</li>
           <li>Node.js 24.x with npm, and Git.</li>
-          <li>Room on disk for the install. The exact measured size is published at release.</li>
+          <li>
+            About 750 MB of disk once installed, measured on a clean checkout: 21 MB of source and
+            721 MB of dependencies. The optional ranking model adds 23 MB and is never downloaded
+            for you.
+          </li>
           <li>A site you own or have written permission to test, reachable without signing in.</li>
         </ul>
       </Section>
@@ -54,6 +58,14 @@ export function Install(): JSX.Element {
             The start command builds what it needs, serves ShipCheck on a loopback address that only
             your machine can reach, and prints that address. Press Control+C in the same terminal to
             stop it.
+          </p>
+          <p className="text-muted">
+            Two things are optional and neither is downloaded for you.{" "}
+            <code className="rounded bg-[#F2F4F7] px-1 font-mono text-sm">npm run fetch:model</code>{" "}
+            fetches the 23 MB ranking model, after which controls are matched by meaning rather than
+            by wording alone. If you already run llama.cpp on this machine, the assistant can be
+            pointed at it from the drawer to word its answers; every figure it writes is checked
+            against the report first.
           </p>
         </div>
       </Section>

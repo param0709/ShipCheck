@@ -71,11 +71,19 @@ test("the navigation hides on scroll down and returns on scroll up", async ({ pa
   await expect(header).toHaveAttribute("data-hidden", "false");
 });
 
-test("no install command is shown while no real repository is configured", async ({ page }) => {
+/**
+ * The repository is real now, so the commands are shown and must be the ones
+ * that were actually run. A placeholder handle would be worse than nothing.
+ */
+test("the install page shows the commands that were tested", async ({ page }) => {
   await page.goto("/install");
-  await expect(page.getByText("No untested command is shown")).toBeVisible();
-  await expect(page.getByText("YOUR_HANDLE")).toHaveCount(0);
-  await expect(page.locator("a[href*='github.com']")).toHaveCount(0);
+  const commands = await page.locator("pre code").innerText();
+  expect(commands).toContain("git clone https://github.com/");
+  expect(commands).toContain("npm ci");
+  expect(commands).toContain("npm run start:local");
+  expect(commands).not.toContain("YOUR_HANDLE");
+  await expect(page.getByText("750 MB")).toBeVisible();
+  await expect(page.getByText("npm run fetch:model")).toBeVisible();
 });
 
 for (const size of WIDTHS) {

@@ -47,9 +47,21 @@ export function buildServer(port: number): LocalServer {
     status: "ok",
     service: "shipcheck-local",
     node: process.version,
-    sprint: "07",
-    implemented: ["workspace", "contracts", "local server", "intake", "planner", "runner", "execution"],
-    pending: ["results", "assistant", "pdf"],
+    release: "mvp",
+    implemented: [
+      "workspace",
+      "contracts",
+      "local server",
+      "intake",
+      "planner",
+      "runner",
+      "execution",
+      "results",
+      "assistant",
+      "pdf",
+    ],
+    // Known limits of this build, not work in progress.
+    limits: ["one run at a time", "e-commerce only", "no project is stored"],
   }));
 
   /** Answers only a tab that holds this launch's capability; the guard above decides. */

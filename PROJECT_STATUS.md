@@ -15,7 +15,7 @@ One running handoff record. Updated at the end of each sprint.
 | 07 | Execution coordinator | Done |
 | 08 | Results, defects, reruns | Done |
 | 09 | Assistant and PDF export | Done |
-| 10 | Release | Not started |
+| 10 | Release and final verification | Done |
 
 ## Sprint 01 · observed results
 
@@ -357,7 +357,7 @@ Two layout fixes came out of this: a drawer now starts below the header, so
 the controls there stay reachable while it is open, and the header wraps
 instead of overflowing at 390 px.
 
-## Next dependency
+## Next dependency (as written at the end of Sprint 09)
 
 Sprint 10, release and the blinded benchmark, needs nothing new.
 
@@ -369,3 +369,115 @@ the release sprint, not with a feature commit.
 Pending on the owner's Mac: an external run end to end from the installed
 app, with a visible Chrome window. Everything here ran headless in a Linux
 container, so the Mac path is proved by test and not by use.
+
+## Sprint 10 · observed results
+
+### Clean install, from a checkout nobody had touched
+
+`git clone --depth 1 --branch build/mvp` into an empty directory outside the
+working tree gives 21 MB of source. `npm ci` from the committed lockfile
+finished in 7 seconds, exit 0, and left `node_modules` at 721 MB, so a clean
+machine ends at 751 MB before the optional model and 774 MB with it.
+`npm run build:public` exits 0 from that checkout. `npm run start:local`
+printed `http://127.0.0.1:4317/?cap=…`; the root answered 200 and
+`/api/health` answered 200. The health payload still claimed sprint 07 with
+results, assistant and export pending, which was true when it was written and
+false by then; it now reports the release and the real limits.
+
+The README was rewritten against that run rather than from memory: the
+measured disk figures above, the exact four commands, the optional
+`npm run fetch:model` step, what the product does and does not do, how a PRD
+and its evidence are treated, the command list, the repository layout and the
+failures we actually hit. The install page carries the same commands and the
+same disk number, and an end-to-end test now asserts that what the page shows
+is what was tested.
+
+No private plan file, no gold list and no test manifest reaches the deployed
+output: `apps/web/dist` holds only assets, fonts, the sample documents, the
+favicon and `index.html`.
+
+### Blinded benchmark
+
+`tests/e2e/benchmark.spec.ts` runs the demo with no knowledge of the seeded
+defects, then loads `tests/qa/voltcart-gold.ts` only after the run has
+finished and maps the confirmed defects onto it. Result, printed by the test
+and recorded in `docs/benchmark.md`:
+
+    benchmark: found 10/10 · missed none · false positives none · unchecked 0
+
+The control shop, which has none of the seeded faults and uses different
+labels ("Add to bag", "Redeem" rather than "Apply"), passes its three checks
+and produces no defects. That is the evidence that the agent reads the
+rendered page and not VoltCart: the same engine, a different storefront, a
+different and correct answer.
+
+Two shops are two shops. They do not prove general compatibility, and the
+report says so.
+
+### Screens and viewports
+
+All nine reference screens were compared against live captures. Step 4 was
+the one real gap: the approved composition has icon tiles with a selected
+state, a count on the right and viewport chips, and the build had plain
+checkbox cards. It was restyled to the reference while every functional
+decision stayed as approved — nothing preselected, Regression disabled with
+its reason, the "select at least one category" message and the exclusion
+note. Step 3 keeps its full ten-row table rather than the reference's
+four-row page, because the extracted set is small enough to read at once;
+columns, chips and controls match.
+
+Measured horizontal overflow at 1440 × 900, 1280 × 800, 768 px and 390 × 844:
+0 px on every step.
+
+### Acceptance audit, A01 to A28
+
+| Check | State | Where it is shown |
+| --- | --- | --- |
+| A01 | met | `tests/e2e/feasibility.spec.ts`, `tests/pdf-extraction.test.ts`, sprint 01 section above: real PDF text, a real Chrome launch, a CPU embedding and a dynamic DOM change |
+| A02 | met | `tests/e2e/public-site.spec.ts`; `apps/web/dist` audited again this sprint, no fixtures or agent data shipped |
+| A03 | met | `tests/e2e/public-site.spec.ts` keyboard pass, both calls to action, every preview tab |
+| A04 | met | `tests/e2e/public-site.spec.ts` ("no horizontal overflow at …", navigation on scroll) plus this sprint's four-viewport measurement |
+| A05 | met | `tests/voltcart.test.ts`; ten products, two categories, reset isolates a run, ten distinct seeded defects in `tests/qa/voltcart-gold.ts` |
+| A06 | met | `tests/voltcart.test.ts` ("the gold list stays out of the product", "the seeded differences are observable from the UI alone") |
+| A07 | met | `tests/extract.test.ts`, `tests/sample-prd.test.ts`, `tests/e2e/intake.spec.ts`: page provenance, domain, editing and re-approval after an edit |
+| A08 | met | `tests/pdf-extraction.test.ts`, `tests/extract.test.ts`, `tests/e2e/intake.spec.ts`: limit and limit + 1 byte, 5 and 6 pages, 15 and 16 requirements, image-only, damaged, locked, wrong type, empty |
+| A09 | met | `tests/extract.test.ts` ("support classification"), `tests/sample-prd.test.ts`: a load-test rule blocks the plan with an editable reason; "large orders qualify" is recorded as uncertain |
+| A10 | met | `tests/e2e/planning.spec.ts`; re-checked after this sprint's restyle of step 4 |
+| A11 | met | `tests/planner.test.ts`, `tests/budget.test.ts`: 20 initial, 5 adaptive, 25 total including per-viewport cases |
+| A12 | met | `tests/ranker.test.ts`, `tests/case-runner.test.ts`: real embeddings rank "Add to bag" against "Add to cart"; ambiguity refuses to act; the fallback is labelled |
+| A13 | met | `tests/external-run.test.ts`, `tests/e2e/runner.spec.ts` and this sprint's control-shop benchmark run |
+| A14 | met | `tests/e2e/runner.spec.ts`, `tests/local-server.test.ts`: authorisation, redirects, sign-in, unsupported origins and forbidden submissions all refused |
+| A15 | met | `tests/e2e/runner.spec.ts`: measured overflow, simulation labelled as simulation |
+| A16 | met | `tests/coordinator.test.ts`, `tests/e2e/execution.spec.ts`: pass, fail after one clean replay, unchecked with evidence |
+| A17 | met | `tests/coordinator.test.ts`: two recovery attempts, dependants unchecked, the independent case proceeds |
+| A18 | met | `tests/budget.test.ts` with a test clock: 60 s a case, 900 active s a run, nothing acts after cancel |
+| A19 | met | `tests/coordinator.test.ts`, `tests/planner.test.ts`: one in-scope adaptive case with its reason, no quota filling |
+| A20 | met | `tests/report.test.ts`, `tests/scoring.test.ts`, `tests/e2e/results.spec.ts`: every figure reconciles across the five tabs, no verdict anywhere |
+| A21 | met | `tests/report.test.ts`, `tests/e2e/results.spec.ts`: two grouped defects linked to three cases, filters, evidence, reproduction steps |
+| A22 | met | `tests/e2e/results.spec.ts`: like-for-like comparison, stale marking, empty scope refused, a rerun needs fresh approval |
+| A23 | met, with a limitation | `tests/assistant.test.ts`, `tests/e2e/assistant-export.spec.ts`. The optional local model is covered against a stub server in `tests/local-llm.test.ts`; real llama.cpp inference has not been run anywhere, which is recorded rather than claimed |
+| A24 | met | `tests/e2e/assistant-export.spec.ts` plus a visual check of the first, middle and last page of a real 11-page export |
+| A25 | met | `tests/e2e/assistant-export.spec.ts`: exit warning, cleared session, empty storage, downloads untouched |
+| A26 | met, with a blocker | the clean-install run above. Blocker, recorded not fixed: `plan/` and `START_HERE.md` are still tracked in the public repository although the kit's own rules exclude them. They are the owner's files, so they stay until he says otherwise |
+| A27 | met | signed-out production verification below |
+| A28 | met | the benchmark above, `docs/benchmark.md`, and the nine-screen review |
+
+### Gate run
+
+`npm run verify` — typecheck, lint, unit tests, build, browser tests — on the
+release commit: 17 unit files, 135 unit tests passed; 61 browser tests passed
+in 37.5 s; typecheck, lint and the public build all exit 0. Two of those
+browser tests are new this sprint: the blinded benchmark and the control
+shop. Container disk stayed at 17 % used.
+
+## Outstanding limitations
+
+- No macOS or Intel verification. Everything ran headless in a Linux
+  container. The Mac path is proved by test, not by use.
+- No real local-model inference. The optional assistant model is tested
+  against a stub that speaks the same protocol.
+- Two storefronts are not a compatibility claim.
+- `plan/` and `START_HERE.md` remain tracked in the public repository.
+- `npm audit` advisories in `@fastify/static`, `zod` and the test and build
+  tooling are deferred. None of them affect the deployed static site, and the
+  `zod` fix is a major version.
