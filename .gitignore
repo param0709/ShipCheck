@@ -1,20 +1,21 @@
-# Local planning material. Keep this rule when adding the application.
-/plan/
-/START_HERE.md
-.DS_Store
 node_modules/
 dist/
+dist-types/
 coverage/
-.vercel/
+*.tsbuildinfo
+.DS_Store
 .env
 .env.*
-!.env.example
-*.gguf
-*.onnx
-*.log
-*.trace.zip
-.playwright/
+.vercel/
 playwright-report/
 test-results/
-.shipcheck/
-private/
+
+# Local planning kit and private inputs. Never commit.
+plan/
+START_HERE.md
+PROJECT_STATUS.local.md
+/uploads/
+/captures/
+/models/
+*.pdf
+!apps/web/public/samples/*.pdf

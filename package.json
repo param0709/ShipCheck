@@ -1,0 +1,28 @@
+{
+  "name": "shipcheck",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run dev --workspace @shipcheck/web",
+    "build:public": "npm run build --workspace @shipcheck/web",
+    "build": "npm run build --workspace @shipcheck/core && npm run build --workspace @shipcheck/web && npm run build --workspace @shipcheck/agent",
+    "start:local": "npm run build --workspace @shipcheck/core && npm run build --workspace @shipcheck/web && node apps/agent/dist/start-local.js",
+    "typecheck": "tsc --build --force tsconfig.build.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2",
+    "eslint": "^9.17.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vitest": "^2.1.8"
+  }
+}

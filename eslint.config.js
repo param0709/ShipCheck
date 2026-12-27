@@ -1,0 +1,24 @@
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
+  { ignores: ["**/dist/**", "**/dist-types/**", "**/node_modules/**", "**/*.tsbuildinfo", "plan/**"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    languageOptions: {
+      parserOptions: { ecmaVersion: 2022, sourceType: "module" },
+      globals: { console: "readonly", process: "readonly", window: "readonly", document: "readonly" },
+    },
+    rules: {
+      "@typescript-eslint/explicit-function-return-type": "off",
+      "@typescript-eslint/consistent-type-imports": "error",
+      "no-restricted-globals": ["error", { name: "localStorage", message: "Project data never persists in the browser." }],
+    },
+  },
+  {
+    files: ["**/*.tsx"],
+    languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
+    rules: { "no-undef": "off" },
+  },
+);

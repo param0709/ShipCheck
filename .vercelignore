@@ -1,7 +1,10 @@
 plan/
 START_HERE.md
-private/
-.env*
-.shipcheck/
-playwright-report/
-test-results/
+apps/agent/
+packages/voltcart/qa/
+tests/
+uploads/
+captures/
+models/
+PROJECT_STATUS.md
+*.tsbuildinfo

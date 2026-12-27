@@ -1,0 +1,163 @@
+import { z } from "zod";
+
+export const idSchema = z.string().min(1).max(64);
+
+export const modeSchema = z.enum(["demo", "external"]);
+export const viewportSchema = z.enum(["desktop", "mobile"]);
+
+export const VIEWPORT_SIZES = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+export const categorySchema = z.enum([
+  "functional",
+  "responsive",
+  "business_rules",
+  "regression",
+  "form_validation",
+  "end_to_end",
+]);
+
+export const caseTypeSchema = z.enum([
+  "positive",
+  "negative",
+  "boundary",
+  "edge_case",
+  "multi_step",
+  "state_consistency",
+]);
+
+export const projectSchema = z.object({
+  id: idSchema,
+  name: z.string().min(1).max(120),
+  description: z.string().max(2000).optional(),
+  mode: modeSchema,
+  approvedOrigin: z.string().url(),
+  authorisationConfirmed: z.boolean(),
+  domain: z.literal("ecommerce"),
+  revision: z.number().int().nonnegative(),
+});
+
+export const sourceSpanSchema = z.object({
+  page: z.number().int().positive(),
+  sourceId: z.string().max(64),
+  text: z.string(),
+});
+
+export const requirementSchema = z.object({
+  id: idSchema,
+  sourceSpans: z.array(sourceSpanSchema),
+  text: z.string().min(1),
+  feature: z.string(),
+  category: categorySchema,
+  precondition: z.string(),
+  expected: z.string().min(1),
+  constraints: z.array(z.string()),
+  assumptions: z.array(z.string()),
+  /** "supported" | "unsupported" blocks approval while mandatory. */
+  support: z.enum(["supported", "unsupported", "ambiguous"]),
+  supportReason: z.string(),
+  mandatory: z.boolean(),
+  selected: z.boolean(),
+});
+
+export const testCaseSchema = z.object({
+  id: idSchema,
+  requirementIds: z.array(idSchema).min(1),
+  title: z.string().min(1),
+  type: caseTypeSchema,
+  category: categorySchema,
+  viewport: viewportSchema,
+  preconditions: z.array(z.string()),
+  allowedSteps: z.array(z.string()),
+  expectedOutcome: z.string().min(1),
+  selected: z.boolean(),
+  source: z.enum(["approved", "adaptive"]),
+  adaptiveReason: z.string().optional(),
+});
+
+export const observationSchema = z.object({
+  origin: z.string().url(),
+  viewport: viewportSchema,
+  roles: z.array(z.object({ role: z.string(), name: z.string() })),
+  visibleText: z.string(),
+  amountsPaise: z.array(z.number().int()),
+  pageState: z.string(),
+  evidenceRef: z.string().optional(),
+  evidenceUnavailableReason: z.string().optional(),
+  observedAt: z.string().datetime(),
+});
+
+export const runStateSchema = z.enum([
+  "draft",
+  "analysed",
+  "reviewed",
+  "approved",
+  "running",
+  "pause_requested",
+  "paused",
+  "finished",
+  "cancelled",
+]);
+
+export const eventSchema = z.object({
+  runId: idSchema,
+  sequence: z.number().int().nonnegative(),
+  caseId: idSchema.optional(),
+  state: runStateSchema,
+  at: z.string().datetime(),
+  action: z.string(),
+  reason: z.string().optional(),
+  attempt: z.number().int().nonnegative(),
+  observation: observationSchema.optional(),
+});
+
+export const outcomeSchema = z.object({
+  caseId: idSchema,
+  status: z.enum(["passed", "failed", "unchecked"]),
+  expected: z.string(),
+  observed: z.string(),
+  durationMs: z.number().int().nonnegative(),
+  retries: z.number().int().nonnegative(),
+  confirmed: z.boolean(),
+  explanation: z.string(),
+});
+
+export const defectSchema = z.object({
+  id: idSchema,
+  caseIds: z.array(idSchema).min(1),
+  requirementIds: z.array(idSchema).min(1),
+  title: z.string().min(1),
+  mismatch: z.string().min(1),
+  severity: z.enum(["high", "medium", "low"]),
+  severityJustification: z.string(),
+  reproductionSteps: z.array(z.string()).min(1),
+  evidenceRefs: z.array(z.string()),
+});
+
+/** Immutable snapshot bound to one approval. Nothing may run outside it. */
+export const approvedRunEnvelopeSchema = z.object({
+  projectId: idSchema,
+  revision: z.number().int().nonnegative(),
+  approvedOrigin: z.string().url(),
+  caseIds: z.array(idSchema).min(1),
+  viewports: z.array(viewportSchema).min(1),
+  allowedActions: z.array(z.string()).min(1),
+  maxInitialCases: z.literal(20),
+  maxAdaptiveCases: z.literal(5),
+  maxTotalCases: z.literal(25),
+  caseTimeLimitMs: z.literal(60_000),
+  runTimeLimitMs: z.literal(900_000),
+});
+
+export type Project = z.infer<typeof projectSchema>;
+export type Requirement = z.infer<typeof requirementSchema>;
+export type TestCase = z.infer<typeof testCaseSchema>;
+export type Observation = z.infer<typeof observationSchema>;
+export type RunEvent = z.infer<typeof eventSchema>;
+export type Outcome = z.infer<typeof outcomeSchema>;
+export type Defect = z.infer<typeof defectSchema>;
+export type ApprovedRunEnvelope = z.infer<typeof approvedRunEnvelopeSchema>;
+export type Viewport = z.infer<typeof viewportSchema>;
+export type RunState = z.infer<typeof runStateSchema>;

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build:public",
+  "installCommand": "npm ci",
+  "outputDirectory": "apps/web/dist",
+  "rewrites": [
+    { "source": "/((?!assets/|samples/|models/|favicon|.*\\..*).*)", "destination": "/index.html" }
+  ]
+}
