@@ -23,3 +23,24 @@ describe("the source link and its commands", () => {
     expect(commands.join(" ")).not.toContain("checkout");
   });
 });
+
+describe("the public build settings", () => {
+  it("are tracked, so a deployed build shows the same commands as a local one", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { execFileSync } = await import("node:child_process");
+
+    const file = await readFile("apps/web/.env.production", "utf8");
+    expect(file).toContain("VITE_SHIPCHECK_REPO_URL=https://github.com/");
+    const settings = file
+      .split("\n")
+      .filter((line) => line.trim() !== "" && !line.startsWith("#"))
+      .join("\n");
+    expect(settings).not.toMatch(/secret|token|key|password/i);
+
+    // Git must actually carry it: Vercel builds from a clean checkout.
+    const tracked = execFileSync("git", ["ls-files", "apps/web/.env.production"], {
+      encoding: "utf8",
+    });
+    expect(tracked.trim()).toBe("apps/web/.env.production");
+  });
+});

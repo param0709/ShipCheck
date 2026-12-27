@@ -11,6 +11,9 @@ coverage/
 .env
 .env.*
 !.env.example
+# Public build-time settings for the deployed site. No secret belongs here,
+# and the hosted build needs them, so this one file is tracked.
+!apps/web/.env.production
 *.gguf
 *.onnx
 *.log
