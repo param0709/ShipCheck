@@ -1,0 +1,851 @@
+import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
+import type { ActionResult, BrowserAdapter } from "./browser-adapter.js";
+import type { AttemptResult, CaseRunner } from "./coordinator.js";
+import type { Control, Observation, Requirement, TestCase } from "./contracts.js";
+import { findThresholds } from "./extract.js";
+import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
+
+export interface Ranked<T> {
+  readonly item: T;
+  readonly score: number;
+  readonly tied: boolean;
+}
+
+export type RankFn = <T>(
+  query: string,
+  items: readonly T[],
+  key: (item: T) => string,
+) => Promise<readonly Ranked<T>[]>;
+
+export interface CaseRunnerOptions {
+  readonly adapter: BrowserAdapter;
+  readonly rank: RankFn;
+  readonly policy: ActionPolicy;
+  readonly requirements: readonly Requirement[];
+  readonly origin: string;
+}
+
+/** What the agent decided to do, chosen from the shared action library alone. */
+export type Intent =
+  | "coupon_cap"
+  | "coupon_drop"
+  | "delivery_charge"
+  | "catalogue_search"
+  | "sort_results"
+  | "filter_category"
+  | "cart_quantity"
+  | "duplicate_line"
+  | "field_validation"
+  | "responsive_layout";
+
+/**
+ * The agent. It reads the requirement, picks one permitted intent, drives the
+ * page through the adapter and judges the result against arithmetic it works
+ * out from the document. It knows nothing about any particular shop: every
+ * control is found by meaning and every expectation comes from the PRD.
+ */
+export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
+  const byId = new Map(options.requirements.map((requirement) => [requirement.id, requirement]));
+  // One rule may lean on a code another rule states; both are in the approved document.
+  const documentText = options.requirements.map(requirementText).join(" ");
+  // One extra case per requirement at most: a budget is not there to be filled.
+  const probed = new Set<string>();
+
+  return {
+    async attempt(testCase: TestCase): Promise<AttemptResult> {
+      const requirement = byId.get(testCase.requirementIds[0] ?? "");
+      if (requirement === undefined) {
+        return { kind: "blocked", reason: "The requirement behind this case is no longer in the project." };
+      }
+      const offOrigin = checkOrigin(options.policy, options.origin);
+      if (offOrigin !== null) return { kind: "blocked", reason: offOrigin.detail };
+
+      const text = requirementText(requirement);
+      const intent = deriveIntent(requirement, testCase, text);
+      if (intent === null) {
+        return {
+          kind: "blocked",
+          reason: `ShipCheck could not turn “${requirement.text}” into an action it is allowed to take, so nothing was attempted.`,
+        };
+      }
+
+      const context: Context = { ...options, requirement, testCase, text, intent, documentText };
+      try {
+        return await RUNNERS[intent](context);
+      } catch (error) {
+        return { kind: "interaction_failed", reason: describeError(error) };
+      }
+    },
+
+    async reset(): Promise<void> {
+      await options.adapter.reset();
+    },
+
+    propose(testCase: TestCase, result: AttemptResult): TestCase | null {
+      // Only an observation justifies an extra case, and only inside the
+      // approved rules: a confirmed money mismatch is worth one boundary probe.
+      if (result.kind !== "mismatch") return null;
+      if (testCase.type === "boundary") return null;
+      const requirementId = testCase.requirementIds[0] ?? "";
+      if (probed.has(requirementId)) return null;
+      const requirement = byId.get(requirementId);
+      if (requirement === undefined) return null;
+      const threshold = findThresholds(requirementText(requirement))[0];
+      if (threshold === undefined) return null;
+      probed.add(requirementId);
+      return {
+        ...testCase,
+        id: `${testCase.id}a`,
+        title: `${testCase.title} — at the stated boundary`,
+        type: "boundary",
+        source: "adaptive",
+        adaptiveReason: `the figure was wrong once, so the boundary at ${formatPaise(threshold.amount)} is worth one check`,
+        selected: true,
+      };
+    },
+  };
+}
+
+interface Context extends CaseRunnerOptions {
+  readonly documentText: string;
+  readonly requirement: Requirement;
+  readonly testCase: TestCase;
+  readonly text: string;
+  readonly intent: Intent;
+}
+
+const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
+  coupon_cap: runCouponCap,
+  coupon_drop: runCouponDrop,
+  delivery_charge: runDeliveryCharge,
+  catalogue_search: runSearch,
+  sort_results: runSort,
+  filter_category: runFilter,
+  cart_quantity: runQuantity,
+  duplicate_line: runDuplicateLine,
+  field_validation: runFieldValidation,
+  responsive_layout: runResponsive,
+};
+
+export function deriveIntent(
+  requirement: Requirement,
+  testCase: TestCase,
+  text = requirementText(requirement),
+): Intent | null {
+  const lower = text.toLowerCase();
+  if (requirement.category === "responsive" || testCase.viewport === "mobile") return "responsive_layout";
+  if (/coupon|promo|voucher|discount/.test(lower)) {
+    return /no longer|removed|stops being met|drop/.test(lower) ? "coupon_drop" : "coupon_cap";
+  }
+  if (/delivery|shipping/.test(lower) && /pincode|postcode/.test(lower)) return "field_validation";
+  if (/delivery charge|delivery costs|delivery is free|free delivery|shipping is free/.test(lower)) {
+    return "delivery_charge";
+  }
+  if (/already in the cart|twice|one line/.test(lower)) return "duplicate_line";
+  if (/quantity/.test(lower)) return "cart_quantity";
+  if (/search/.test(lower)) return "catalogue_search";
+  if (/sort|cheapest|low to high|order by price/.test(lower)) return "sort_results";
+  if (/categor/.test(lower)) return "filter_category";
+  if (/email|pincode|postcode|valid|rejected|required/.test(lower)) return "field_validation";
+  return null;
+}
+
+export function requirementText(requirement: Requirement): string {
+  return [requirement.text, requirement.expected, ...requirement.constraints, ...requirement.sourceSpans.map((span) => span.text)]
+    .join(" ")
+    .replace(/\s+/g, " ");
+}
+
+/* ----------------------------------------------------------------------- */
+/* Intents                                                                  */
+/* ----------------------------------------------------------------------- */
+
+async function runCouponCap(context: Context): Promise<AttemptResult> {
+  const rule = couponRule(context.text);
+  if (rule === null) {
+    return { kind: "blocked", reason: "The document does not state a coupon percentage, so nothing can be checked." };
+  }
+  const start = await context.adapter.observe();
+  const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
+  if (added !== null) return added;
+
+  const afterAdd = await context.adapter.observe();
+  const subtotal = labelledAmount(afterAdd.visibleText, LABELS.subtotal);
+  if (subtotal === null) {
+    return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
+  }
+
+  const applied = await applyCoupon(context, rule.code);
+  if (applied !== null) return applied;
+
+  const after = await context.adapter.observe();
+  const observed = labelledAmount(after.visibleText, LABELS.discount);
+  if (observed === null) {
+    return { kind: "interaction_failed", reason: `No discount line appeared after applying ${rule.code}.` };
+  }
+  const expected = cappedPercentDiscount(subtotal, rule);
+  return compare(
+    context,
+    `${formatPaise(expected)} off a subtotal of ${formatPaise(subtotal)}`,
+    `${formatPaise(Math.abs(observed))} off`,
+    Math.abs(observed) === expected,
+  );
+}
+
+async function runCouponDrop(context: Context): Promise<AttemptResult> {
+  const rule = couponRule(context.text) ?? couponRule(context.documentText);
+  if (rule === null) {
+    return { kind: "blocked", reason: "The document does not state the coupon this rule depends on." };
+  }
+  const start = await context.adapter.observe();
+  // A cart that can stop qualifying: one cheap line, raised until it qualifies
+  // and then lowered again, which is the case the document describes.
+  const cheap = catalogueItems(start)
+    .filter((item) => item.price > 0 && !meetsThreshold(item.price, rule.threshold, rule.operator))
+    .sort((a, b) => b.price - a.price)[0];
+
+  const added = await addProduct(
+    context,
+    start,
+    cheap === undefined
+      ? (price) => meetsThreshold(price, rule.threshold, rule.operator)
+      : (price) => price === cheap.price,
+  );
+  if (added !== null) return added;
+
+  if (cheap !== undefined) {
+    const needed = Math.ceil(rule.threshold / cheap.price) + (rule.operator === "greater_than" ? 1 : 0);
+    const withLine = await context.adapter.observe();
+    const spin = withLine.controls.find((control) => control.role === "spinbutton");
+    if (spin === undefined) {
+      return { kind: "interaction_failed", reason: "The cart offers no quantity to raise or lower." };
+    }
+    const raised = await context.adapter.fill(
+      { role: spin.role, name: spin.name, nth: 0 },
+      String(Math.min(10, needed)),
+    );
+    const failure = resultToFailure(raised);
+    if (failure !== null) return failure;
+  }
+
+  const qualifying = labelledAmount((await context.adapter.observe()).visibleText, LABELS.subtotal) ?? 0;
+  if (!meetsThreshold(qualifying, rule.threshold, rule.operator)) {
+    return {
+      kind: "interaction_failed",
+      reason: `The cart could not be brought to ${formatPaise(rule.threshold)}, so the coupon has nothing to qualify for.`,
+    };
+  }
+
+  const applied = await applyCoupon(context, rule.code);
+  if (applied !== null) return applied;
+  const taken = labelledAmount((await context.adapter.observe()).visibleText, LABELS.discount);
+  if (taken === null || taken === 0) {
+    return {
+      kind: "interaction_failed",
+      reason: `${rule.code} took nothing off, so there is no discount to watch for.`,
+    };
+  }
+
+  const reduced = await reduceCartBelow(context, rule.threshold, rule.operator);
+  if (reduced !== null) return reduced;
+
+  const after = await context.adapter.observe();
+  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal) ?? 0;
+  const discount = labelledAmount(after.visibleText, LABELS.discount);
+  const observed = discount === null ? 0 : Math.abs(discount);
+  const says = /coupon/i.test(after.visibleText) && /remov|no longer/i.test(after.visibleText);
+  return compare(
+    context,
+    `no discount once the subtotal of ${formatPaise(subtotal)} no longer meets ${formatPaise(rule.threshold)}, and a note that the coupon was removed`,
+    observed === 0
+      ? says
+        ? "no discount, and the cart says so"
+        : "no discount, but the cart never says the coupon was removed"
+      : `${formatPaise(observed)} still taken off`,
+    observed === 0 && says,
+  );
+}
+
+/** Lowers or removes until the subtotal no longer meets the threshold. */
+async function reduceCartBelow(
+  context: Context,
+  threshold: Paise,
+  operator: "at_least" | "greater_than",
+): Promise<AttemptResult | null> {
+  for (let step = 0; step < 4; step += 1) {
+    const observation = await context.adapter.observe();
+    const subtotal = labelledAmount(observation.visibleText, LABELS.subtotal);
+    if (subtotal === null) return { kind: "interaction_failed", reason: "The cart shows no subtotal." };
+    if (!meetsThreshold(subtotal, threshold, operator)) return null;
+
+    const spin = observation.controls.find(
+      (control) => control.role === "spinbutton" && Number(control.value) > 1,
+    );
+    // Which line gives way does not matter to the rule, so the first will do.
+    const result =
+      spin === undefined
+        ? await context.adapter.click({ role: "button", name: removeLabel(observation), nth: 0 })
+        : await context.adapter.fill({ role: spin.role, name: spin.name, nth: 0 }, "1");
+    const failure = resultToFailure(result);
+    if (failure !== null) return failure;
+  }
+  return {
+    kind: "interaction_failed",
+    reason: "The cart could not be brought below the threshold the rule depends on.",
+  };
+}
+
+function removeLabel(observation: Observation): string {
+  const words = SYNONYMS["remove_from_cart"] ?? ["remove"];
+  const match = observation.roles.find(
+    (entry) => entry.role === "button" && words.some((word) => entry.name.toLowerCase() === word),
+  );
+  return match?.name ?? "Remove";
+}
+
+async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
+  const threshold = findThresholds(context.text)[0];
+  const fee = statedFee(context.text, threshold?.amount);
+  if (threshold === undefined || fee === null) {
+    return { kind: "blocked", reason: "The document does not state both a delivery threshold and a charge." };
+  }
+
+  const start = await context.adapter.observe();
+  // A boundary case wants the cart as close under the threshold as the
+  // catalogue allows; the ordinary case takes whatever is first.
+  const nearest = catalogueItems(start)
+    .filter((item) => item.price > 0 && !meetsThreshold(item.price, threshold.amount, threshold.operator))
+    .sort((a, b) => b.price - a.price)[0];
+  const wanted =
+    context.testCase.type === "boundary" && nearest !== undefined
+      ? (price: Paise) => price === nearest.price
+      : () => true;
+  const added = await addProduct(context, start, wanted);
+  if (added !== null) return added;
+
+  const after = await context.adapter.observe();
+  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal);
+  if (subtotal === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
+  const charged = labelledAmount(after.visibleText, LABELS.delivery);
+  const free = /free/i.test(lineWith(after.visibleText, LABELS.delivery) ?? "");
+  const expected = meetsThreshold(subtotal, threshold.amount, threshold.operator) ? 0 : fee;
+  const observed = free ? 0 : (charged ?? 0);
+  return compare(
+    context,
+    `${expected === 0 ? "free delivery" : `${formatPaise(expected)} delivery`} on a subtotal of ${formatPaise(subtotal)} (${threshold.phrase})`,
+    observed === 0 ? "free delivery" : `${formatPaise(observed)} delivery`,
+    observed === expected,
+  );
+}
+
+async function runSearch(context: Context): Promise<AttemptResult> {
+  const start = await context.adapter.observe();
+  const term = searchTerm(context.text);
+  if (term === null) {
+    return { kind: "blocked", reason: "The document names no term to search for." };
+  }
+  const expectedName = productContaining(start, term);
+  if (expectedName === null) {
+    return {
+      kind: "blocked",
+      reason: `Nothing in the catalogue matches “${term}”, so this rule cannot be checked here.`,
+    };
+  }
+  const typed = await fillByMeaning(context, SYNONYMS["search_catalogue"]?.[0] ?? "search", term);
+  if (typed !== null) return typed;
+
+  const after = await context.adapter.observe();
+  const found = after.visibleText.toLowerCase().includes(expectedName.toLowerCase());
+  return compare(
+    context,
+    `a search for “${term}” lists “${expectedName}”, because matching ignores letter case`,
+    found ? `“${expectedName}” is listed` : `“${expectedName}” is not listed`,
+    found,
+  );
+}
+
+async function runSort(context: Context): Promise<AttemptResult> {
+  const chosen = await chooseOption(context, "price low to high", /price|cheap|low/i);
+  if ("refusal" in chosen) return chosen.refusal;
+
+  const after = await context.adapter.observe();
+  const prices = after.amountsPaise.filter((amount) => amount > 0);
+  const ascending = prices.every((price, index) => index === 0 || price >= (prices[index - 1] ?? 0));
+  return compare(
+    context,
+    `products ordered by price as a number, cheapest first, after choosing “${chosen.option}”`,
+    ascending
+      ? "the prices read in ascending order"
+      : `the prices read ${prices.slice(0, 4).map(formatPaise).join(", ")}`,
+    ascending,
+  );
+}
+
+async function runFilter(context: Context): Promise<AttemptResult> {
+  const picked = await chooseCategory(context);
+  if ("refusal" in picked) return picked.refusal;
+
+  const after = await context.adapter.observe();
+  const leaked = picked.others.filter((other) => after.visibleText.includes(other));
+  return compare(
+    context,
+    `only products in “${picked.option}” are listed`,
+    leaked.length === 0
+      ? `every product shown is in “${picked.option}”`
+      : `a product labelled “${leaked.join("”, “")}” is still listed`,
+    leaked.length === 0,
+  );
+}
+
+async function runQuantity(context: Context): Promise<AttemptResult> {
+  const start = await context.adapter.observe();
+  const added = await addProduct(context, start, () => true);
+  if (added !== null) return added;
+
+  const withLine = await context.adapter.observe();
+  const subtotalBefore = labelledAmount(withLine.visibleText, LABELS.subtotal);
+  const spin = withLine.controls.find((control) => control.role === "spinbutton");
+  if (spin === undefined || subtotalBefore === null) {
+    return { kind: "interaction_failed", reason: "The cart offered no quantity control to change." };
+  }
+  const result = await context.adapter.fill({ role: spin.role, name: spin.name }, "0");
+  if (!result.ok) return { kind: "interaction_failed", reason: result.detail };
+
+  const after = await context.adapter.observe();
+  const subtotalAfter = labelledAmount(after.visibleText, LABELS.subtotal);
+  const held = subtotalAfter !== null && subtotalAfter >= subtotalBefore;
+  return compare(
+    context,
+    "a quantity below 1 is not accepted, so the line total does not drop below one unit",
+    held
+      ? `the subtotal stayed at ${formatPaise(subtotalAfter)}`
+      : `the subtotal fell to ${formatPaise(subtotalAfter ?? 0)}`,
+    held,
+  );
+}
+
+async function runDuplicateLine(context: Context): Promise<AttemptResult> {
+  const start = await context.adapter.observe();
+  const name = firstProductName(start);
+  if (name === null) return { kind: "interaction_failed", reason: "No product name could be read." };
+  const baseline = countOccurrences(start.visibleText, name);
+
+  for (let i = 0; i < 2; i += 1) {
+    const added = await addProduct(context, start, () => true, name);
+    if (added !== null) return added;
+  }
+
+  const after = await context.adapter.observe();
+  const lines = countOccurrences(after.visibleText, name) - baseline;
+  return compare(
+    context,
+    `one cart line for “${name}” after adding it twice`,
+    lines === 1 ? "one cart line" : `${String(Math.max(0, lines))} cart lines`,
+    lines === 1,
+  );
+}
+
+async function runFieldValidation(context: Context): Promise<AttemptResult> {
+  const pincode = /pincode|postcode/i.test(context.text);
+  const value = pincode ? SYNTHETIC_VALUES.shortPincode : SYNTHETIC_VALUES.invalidEmail;
+  const query = pincode ? "delivery pincode" : "email address";
+  const before = await context.adapter.observe();
+  const typed = await fillByMeaning(context, query, value);
+  if (typed !== null) return typed;
+
+  // Some forms answer as you type and offer nothing to press. Only if nothing
+  // has been said yet is a control looked for, and its absence is not a failure.
+  let after = await context.adapter.observe();
+  let message = newMessage(before.visibleText, after.visibleText);
+  if (message === null) {
+    const submitted = await clickByMeaning(
+      context,
+      "button",
+      pincode ? (SYNONYMS["check_delivery"]?.[0] ?? "check") : (SYNONYMS["submit_safe_form"]?.[0] ?? "place order"),
+    );
+    if (submitted !== null && submitted.kind === "blocked") return submitted;
+    after = await context.adapter.observe();
+    message = newMessage(before.visibleText, after.visibleText);
+  }
+
+  return compare(
+    context,
+    `“${value}” is refused with a visible message and the action does not go through`,
+    message === null ? "no message appeared and the entry was accepted" : `“${message}” appeared`,
+    message !== null,
+  );
+}
+
+async function runResponsive(context: Context): Promise<AttemptResult> {
+  const { horizontalOverflowPx } = await context.adapter.measureOverflow();
+  const observation = await context.adapter.observe();
+  return compare(
+    context,
+    `nothing overflows the ${observation.viewport} viewport sideways`,
+    horizontalOverflowPx === 0
+      ? "no sideways overflow was measured"
+      : `${String(horizontalOverflowPx)} px of sideways overflow was measured`,
+    horizontalOverflowPx === 0,
+  );
+}
+
+/* ----------------------------------------------------------------------- */
+/* Shared steps                                                             */
+/* ----------------------------------------------------------------------- */
+
+async function compare(
+  context: Context,
+  expected: string,
+  observed: string,
+  matched: boolean,
+): Promise<AttemptResult> {
+  const evidence = await context.adapter.captureMasked();
+  const ref = "ref" in evidence ? evidence.ref : undefined;
+  return {
+    kind: matched ? "match" : "mismatch",
+    expected,
+    observed,
+    ...(ref === undefined ? {} : { evidenceRef: ref }),
+  };
+}
+
+/** Adds a product, choosing by price where the rule needs a particular one. */
+async function addProduct(
+  context: Context,
+  catalogue: Observation,
+  wanted: (price: Paise) => boolean,
+  named?: string,
+): Promise<AttemptResult | null> {
+  const buttons = distinct(catalogue.roles.filter((entry) => entry.role === "button"));
+  const ranked = await context.rank(
+    SYNONYMS["add_to_cart"]?.[0] ?? "add to cart",
+    buttons,
+    (entry) => entry.name,
+  );
+  const chosen = chooseTarget(ranked, 0.3);
+  if ("refused" in chosen) {
+    return chosen.reason === "ambiguous"
+      ? { kind: "blocked", reason: chosen.detail }
+      : { kind: "interaction_failed", reason: chosen.detail };
+  }
+
+  // Each card's own price, so the product chosen is the one the rule needs.
+  // Which copy of the control belongs to which product comes from the order of
+  // the page itself, so a sold-out card cannot shift every position after it.
+  const positions = controlPositions(catalogue, chosen.target.name);
+  const item =
+    named === undefined
+      ? catalogueItems(catalogue).find((entry) => wanted(entry.price) && positions.has(entry.name))
+      : catalogueItems(catalogue).find((entry) => entry.name === named);
+  const nth = (item === undefined ? undefined : positions.get(item.name)) ?? 0;
+
+  const result = await context.adapter.click({ ...chosen.target, nth });
+  return resultToFailure(result);
+}
+
+async function applyCoupon(context: Context, code: string): Promise<AttemptResult | null> {
+  const typed = await fillByMeaning(context, "coupon code", code);
+  if (typed !== null) return typed;
+  return clickByMeaning(context, "button", SYNONYMS["apply_coupon"]?.[0] ?? "apply");
+}
+
+async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
+  const observation = await context.adapter.observe();
+  const fields = observation.controls.filter(
+    (control) => control.role === "textbox" || control.role === "searchbox",
+  );
+  if (fields.length === 0) return { kind: "interaction_failed", reason: `No field to type “${query}” into.` };
+  const ranked = await context.rank(query, fields, (field) => field.name);
+  const chosen = chooseTarget(ranked, 0.25);
+  if ("refused" in chosen) {
+    return chosen.reason === "ambiguous"
+      ? { kind: "blocked", reason: chosen.detail }
+      : { kind: "interaction_failed", reason: chosen.detail };
+  }
+  return resultToFailure(await context.adapter.fill(chosen.target, value));
+}
+
+async function clickByMeaning(context: Context, role: string, query: string): Promise<AttemptResult | null> {
+  const observation = await context.adapter.observe();
+  const candidates = distinct(observation.roles.filter((entry) => entry.role === role));
+  if (candidates.length === 0) return { kind: "interaction_failed", reason: `No ${role} to press for “${query}”.` };
+  const ranked = await context.rank(query, candidates, (entry) => entry.name);
+  const chosen = chooseTarget(ranked, 0.3);
+  if ("refused" in chosen) {
+    return chosen.reason === "ambiguous"
+      ? { kind: "blocked", reason: chosen.detail }
+      : { kind: "interaction_failed", reason: chosen.detail };
+  }
+  return resultToFailure(await context.adapter.click({ ...chosen.target, nth: 0 }));
+}
+
+async function chooseOption(
+  context: Context,
+  query: string,
+  optionPattern: RegExp,
+): Promise<{ option: string } | { refusal: AttemptResult }> {
+  const observation = await context.adapter.observe();
+  const selects = observation.controls.filter((control) => control.options.length > 1);
+  const candidate = selects.find((select) => select.options.some((option) => optionPattern.test(option)));
+  if (candidate === undefined) {
+    return { refusal: { kind: "interaction_failed", reason: `No control offers “${query}”.` } };
+  }
+  const ranked = await context.rank(
+    query,
+    candidate.options.filter((option) => optionPattern.test(option)),
+    (option) => option,
+  );
+  const option = ranked[0]?.item;
+  if (option === undefined) {
+    return { refusal: { kind: "interaction_failed", reason: `No option matched “${query}”.` } };
+  }
+  const result = await context.adapter.selectOption({ role: candidate.role, name: candidate.name }, option);
+  const failure = resultToFailure(result);
+  if (failure !== null) return { refusal: failure };
+  return { option };
+}
+
+/** Finds the control that offers categories and picks the one the rule names. */
+async function chooseCategory(
+  context: Context,
+): Promise<{ option: string; others: string[] } | { refusal: AttemptResult }> {
+  const observation = await context.adapter.observe();
+  const selects = observation.controls.filter((control) => control.options.length > 1);
+  const lower = context.text.toLowerCase();
+  let best: { control: Control; named: string[] } | null = null;
+  for (const control of selects) {
+    const named = control.options.filter(
+      (option) => option.trim() !== "" && !isEveryOption(option) && lower.includes(option.toLowerCase()),
+    );
+    if (named.length > (best?.named.length ?? 0)) best = { control, named };
+  }
+  if (best === null || best.named.length === 0) {
+    return {
+      refusal: {
+        kind: "blocked",
+        reason: "No control on the page offers the categories this rule names, so nothing was attempted.",
+      },
+    };
+  }
+  const option = best.named[0];
+  if (option === undefined) {
+    return { refusal: { kind: "interaction_failed", reason: "The category control offered nothing to choose." } };
+  }
+  const result = await context.adapter.selectOption(
+    { role: best.control.role, name: best.control.name },
+    option,
+  );
+  const failure = resultToFailure(result);
+  if (failure !== null) return { refusal: failure };
+  const others = best.control.options.filter(
+    (other) => other !== option && other.trim() !== "" && !isEveryOption(other),
+  );
+  return { option, others };
+}
+
+function isEveryOption(option: string): boolean {
+  const lower = option.trim().toLowerCase();
+  return lower === "all" || lower === "any" || lower === "every";
+}
+
+function resultToFailure(result: ActionResult): AttemptResult | null {
+  if (result.ok) return null;
+  if (result.refusal === "credential_prompt" || result.refusal === "unsafe_submission") {
+    return { kind: "blocked", reason: result.detail };
+  }
+  if (result.refusal === "out_of_scope_origin") return { kind: "blocked", reason: result.detail };
+  return { kind: "interaction_failed", reason: result.detail };
+}
+
+function distinct(entries: readonly { role: string; name: string }[]): { role: string; name: string }[] {
+  const seen = new Set<string>();
+  const out: { role: string; name: string }[] = [];
+  for (const entry of entries) {
+    if (entry.name === "" || seen.has(entry.name)) continue;
+    seen.add(entry.name);
+    out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * Maps each product to the copy of a repeated control that belongs to it, by
+ * walking the page in the order it is written.
+ */
+export function controlPositions(observation: Observation, controlName: string): Map<string, number> {
+  const positions = new Map<string, number>();
+  let seen = 0;
+  let owner: string | null = null;
+  for (const entry of observation.roles) {
+    if (entry.name === controlName) {
+      if (owner !== null && !positions.has(owner)) positions.set(owner, seen);
+      seen += 1;
+      continue;
+    }
+    if (entry.name !== "") owner = entry.name;
+  }
+  return positions;
+}
+
+/* ----------------------------------------------------------------------- */
+/* Reading the page and the document                                        */
+/* ----------------------------------------------------------------------- */
+
+export interface CouponRule {
+  readonly code: string;
+  readonly percent: number;
+  readonly cap: Paise;
+  readonly threshold: Paise;
+  readonly operator: "at_least" | "greater_than";
+}
+
+/** Everything the arithmetic needs comes from the document, never the page. */
+export function couponRule(text: string): CouponRule | null {
+  const code = /\b([A-Z][A-Z0-9]{3,15})\b/.exec(text.replace(/[“”]/g, ""))?.[1];
+  const percent = /(\d{1,2})\s?(?:%|per ?cent)/i.exec(text)?.[1];
+  if (code === undefined || percent === undefined) return null;
+  const cap = /capped at\s*(₹\s?[0-9][0-9,]*)/i.exec(text)?.[1];
+  const thresholds = findThresholds(text);
+  const threshold = thresholds[0];
+  return {
+    code,
+    percent: Number.parseInt(percent, 10),
+    cap: cap === undefined ? Number.MAX_SAFE_INTEGER : (parseRupees(cap.replace(/\s/g, "")) ?? Number.MAX_SAFE_INTEGER),
+    threshold: threshold?.amount ?? 0,
+    operator: threshold?.operator ?? "at_least",
+  };
+}
+
+/** The charge a document states, which is never the threshold itself. */
+export function statedFee(text: string, threshold?: Paise): Paise | null {
+  for (const match of text.matchAll(/₹\s?([0-9][0-9,]*(?:\.[0-9]{2})?)/g)) {
+    const amount = parseRupees((match[1] ?? "").replace(/\s/g, ""));
+    if (amount === null) continue;
+    if (threshold !== undefined && amount === threshold) continue;
+    return amount;
+  }
+  return null;
+}
+
+export function searchTerm(text: string): string | null {
+  const quoted = /[“"]([^“”"]{2,30})[”"]/.exec(text)?.[1];
+  if (quoted !== undefined && !quoted.includes(" ")) return quoted;
+  return /search(?:es|ing)? for ([a-z0-9]{3,20})/i.exec(text)?.[1] ?? null;
+}
+
+/**
+ * Lines that read like a product name. A field, its label and the options it
+ * offers are the shop's furniture, not products.
+ */
+export function productNames(observation: Observation): string[] {
+  // A product card is often a button itself, so only fields, their labels and
+  // the options they offer count as furniture.
+  const furniture = new Set<string>();
+  for (const control of observation.controls) {
+    furniture.add(control.name);
+    for (const option of control.options) furniture.add(option);
+  }
+  return observation.visibleText
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 3 &&
+        line.length < 60 &&
+        !line.includes("₹") &&
+        !furniture.has(line) &&
+        /^[A-Z][A-Za-z0-9 '’-]+$/.test(line) &&
+        line.split(" ").length <= 6,
+    );
+}
+
+export interface CatalogueItem {
+  readonly name: string;
+  readonly price: Paise;
+}
+
+/**
+ * Pairs each product name with the first price shown under it, so a rule that
+ * needs a particular price picks the right card rather than a position.
+ */
+export function catalogueItems(observation: Observation): CatalogueItem[] {
+  const lines = observation.visibleText.split("\n").map((line) => line.trim());
+  const names = new Set(productNames(observation));
+  const items: CatalogueItem[] = [];
+  let pending: string | null = null;
+  for (const line of lines) {
+    if (line === "") continue;
+    if (names.has(line)) {
+      // The name nearest its price is the product's own.
+      pending = line;
+      continue;
+    }
+    const price = /^₹\s?[0-9][0-9,]*(?:\.[0-9]{2})?$/.test(line) ? parseRupees(line) : null;
+    if (price !== null && pending !== null) {
+      items.push({ name: pending, price });
+      pending = null;
+    }
+  }
+  return items;
+}
+
+/** The first thing that is really a product: it has a name and a price. */
+function firstProductName(observation: Observation): string | null {
+  return catalogueItems(observation)[0]?.name ?? null;
+}
+
+function productContaining(observation: Observation, term: string): string | null {
+  const lower = term.toLowerCase();
+  return catalogueItems(observation).find((item) => item.name.toLowerCase().includes(lower))?.name ?? null;
+}
+
+export function countOccurrences(haystack: string, needle: string): number {
+  if (needle === "") return 0;
+  let count = 0;
+  let index = haystack.indexOf(needle);
+  while (index !== -1) {
+    count += 1;
+    index = haystack.indexOf(needle, index + needle.length);
+  }
+  return count;
+}
+
+export function lineWith(visibleText: string, label: RegExp): string | null {
+  const lines = visibleText.split("\n").map((line) => line.trim());
+  let fallback: string | null = null;
+  for (const [index, line] of lines.entries()) {
+    if (!label.test(line)) continue;
+    // "Delivery pincode" also matches /delivery/, so the line that carries a
+    // figure wins over the first one that merely mentions the word.
+    if (/₹|free/i.test(line)) return line;
+    const next = lines[index + 1];
+    if (next !== undefined && /₹|free/i.test(next)) return `${line} ${next}`;
+    fallback ??= line;
+  }
+  return fallback;
+}
+
+/** The amount sitting on the line a label names, as integer paise. */
+export function labelledAmount(visibleText: string, label: RegExp): Paise | null {
+  const line = lineWith(visibleText, label);
+  if (line === null) return null;
+  const match = /(-?)\s*₹\s?([0-9][0-9,]*(?:\.[0-9]{2})?)/.exec(line);
+  if (match === null) return null;
+  const amount = parseRupees((match[2] ?? "").replace(/\s/g, ""));
+  if (amount === null) return null;
+  return match[1] === "-" ? -amount : amount;
+}
+
+/** A line that appeared only after the action, and reads like a complaint. */
+export function newMessage(before: string, after: string): string | null {
+  const old = new Set(before.split("\n").map((line) => line.trim()));
+  for (const line of after.split("\n").map((entry) => entry.trim())) {
+    if (line === "" || old.has(line)) continue;
+    if (/valid|invalid|must|required|enter |cannot|not accepted|six digits|check the/i.test(line)) return line;
+  }
+  return null;
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : "The page did not respond as expected.";
+}

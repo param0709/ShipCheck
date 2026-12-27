@@ -46,14 +46,42 @@ export class DomAdapter implements BrowserAdapter {
     await Promise.resolve();
   }
 
-  #load(url: string): Promise<void> {
-    return new Promise((resolve) => {
-      const onLoad = (): void => {
-        this.#frame.removeEventListener("load", onLoad);
-        resolve();
+  /**
+   * A fresh document every time. Setting the same address again does not
+   * reliably navigate, and one load event can belong to the blank document
+   * that was there first, so the frame is blanked and then watched until the
+   * shop has finished loading and drawn something.
+   */
+  async #load(url: string): Promise<void> {
+    this.#frame.setAttribute("src", "about:blank");
+    await this.#settle(() => (this.#frame.contentDocument?.URL ?? "") === "about:blank");
+    this.#frame.setAttribute("src", url);
+    await this.#settle(() => {
+      const document_ = this.#frame.contentDocument;
+      return (
+        document_ !== null &&
+        document_.URL.startsWith(url) &&
+        document_.readyState === "complete" &&
+        (document_.body?.innerText.trim() ?? "") !== ""
+      );
+    }, `${url} did not finish loading.`);
+  }
+
+  #settle(ready: () => boolean, failure = "The demo frame did not settle."): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const startedAt = Date.now();
+      const poll = (): void => {
+        if (ready()) {
+          resolve();
+          return;
+        }
+        if (Date.now() - startedAt > 15_000) {
+          reject(new Error(failure));
+          return;
+        }
+        globalThis.setTimeout(poll, 25);
       };
-      this.#frame.addEventListener("load", onLoad);
-      this.#frame.setAttribute("src", url);
+      poll();
     });
   }
 
@@ -68,6 +96,17 @@ export class DomAdapter implements BrowserAdapter {
         role: roleOf(element),
         name: accessibleName(element),
       })),
+      controls: namedElements(document_)
+        .filter(isField)
+        .map((element) => ({
+          role: roleOf(element),
+          name: accessibleName(element),
+          value: (element as HTMLInputElement).value,
+          options: isSelect(element)
+            ? [...element.options].map((option) => option.textContent?.trim() ?? "")
+            : [],
+        }))
+        .filter((entry) => entry.name !== ""),
       visibleText: text,
       amountsPaise: readAmounts(text),
       pageState: document_.title,
@@ -86,7 +125,7 @@ export class DomAdapter implements BrowserAdapter {
     const found = this.#find(target);
     if ("refusal" in found) return found;
     const element = found.element;
-    if (!(element instanceof HTMLInputElement) && !(element instanceof HTMLTextAreaElement)) {
+    if (!isField(element) || isSelect(element)) {
       return { ok: false, refusal: "target_not_found", detail: "That control takes no text" };
     }
     setValue(element, value);
@@ -97,7 +136,7 @@ export class DomAdapter implements BrowserAdapter {
     const found = this.#find(target);
     if ("refusal" in found) return found;
     const element = found.element;
-    if (!(element instanceof HTMLSelectElement)) {
+    if (!isSelect(element)) {
       return { ok: false, refusal: "target_not_found", detail: "That control has no options" };
     }
     setValue(element, value);
@@ -138,6 +177,18 @@ export class DomAdapter implements BrowserAdapter {
     }
     return { element: picked };
   }
+}
+
+/**
+ * The shop lives in another document, so its elements are instances of that
+ * window's classes. Tag names are the only reliable test across documents.
+ */
+function isField(element: HTMLElement): boolean {
+  return ["INPUT", "SELECT", "TEXTAREA"].includes(element.tagName);
+}
+
+function isSelect(element: HTMLElement): element is HTMLSelectElement {
+  return element.tagName === "SELECT";
 }
 
 function namedElements(document_: Document): HTMLElement[] {
@@ -196,15 +247,21 @@ function readAmounts(text: string): number[] {
 }
 
 /** React listens for the native input event, so the value must be set this way. */
-function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
-  const prototype =
-    element instanceof HTMLSelectElement
-      ? HTMLSelectElement.prototype
-      : element instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+function setValue(element: HTMLElement, value: string): void {
+  // The prototype has to come from the shop's own window, not this one.
+  const view = element.ownerDocument.defaultView;
+  const constructors: Record<string, string> = {
+    SELECT: "HTMLSelectElement",
+    TEXTAREA: "HTMLTextAreaElement",
+    INPUT: "HTMLInputElement",
+  };
+  const name = constructors[element.tagName] ?? "HTMLInputElement";
+  const owner = (view as unknown as Record<string, { prototype: object } | undefined>)[name];
+  const prototype = owner?.prototype;
+  const setter =
+    prototype === undefined ? undefined : Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   setter?.call(element, value);
-  element.dispatchEvent(new Event("input", { bubbles: true }));
-  element.dispatchEvent(new Event("change", { bubbles: true }));
+  const EventClass = view?.Event ?? Event;
+  element.dispatchEvent(new EventClass("input", { bubbles: true }));
+  element.dispatchEvent(new EventClass("change", { bubbles: true }));
 }

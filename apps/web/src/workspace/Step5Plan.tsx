@@ -150,9 +150,10 @@ function ApprovalModal({ onClose }: { readonly onClose: () => void }): JSX.Eleme
           </button>
           <button
             type="button"
-            disabled
-            title="The run arrives in Sprint 07"
-            className="rounded-card bg-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            onClick={() => {
+              session.approve();
+            }}
+            className="rounded-card bg-action px-4 py-2 text-sm font-semibold text-white"
           >
             Approve &amp; start testing
           </button>

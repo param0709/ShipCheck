@@ -53,9 +53,11 @@ export class PlaywrightAdapter implements BrowserAdapter {
 
     if (this.#page === null) {
       this.#profileDir = await mkdtemp(join(tmpdir(), "shipcheck-profile-"));
+      const extraArgs = (process.env["SHIPCHECK_BROWSER_ARGS"] ?? "").split(" ").filter((arg) => arg !== "");
       this.#browser = await chromium.launch({
         channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] ?? "chrome",
         headless: this.#headless,
+        ...(extraArgs.length === 0 ? {} : { args: extraArgs }),
       });
       const context = await this.#browser.newContext({
         // A clean context every run: no cookie, no storage, no history.
@@ -122,12 +124,31 @@ export class PlaywrightAdapter implements BrowserAdapter {
         }
         return "generic";
       };
+      const visible = elements.filter(
+        (element) => element.offsetParent !== null || element.tagName === "BODY",
+      );
       return {
         text: document.body.innerText,
         title: document.title,
-        roles: elements
-          .filter((element) => element.offsetParent !== null || element.tagName === "BODY")
+        roles: visible
           .map((element) => ({ role: roleOf(element), name: nameOf(element) }))
+          .filter((entry) => entry.name !== ""),
+        controls: visible
+          .filter(
+            (element) =>
+              element instanceof HTMLInputElement ||
+              element instanceof HTMLSelectElement ||
+              element instanceof HTMLTextAreaElement,
+          )
+          .map((element) => ({
+            role: roleOf(element),
+            name: nameOf(element),
+            value: (element as HTMLInputElement).value,
+            options:
+              element instanceof HTMLSelectElement
+                ? [...element.options].map((option) => option.textContent?.trim() ?? "")
+                : [],
+          }))
           .filter((entry) => entry.name !== ""),
       };
     });
@@ -136,6 +157,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       origin: page.url(),
       viewport: this.#viewport,
       roles: snapshot.roles,
+      controls: snapshot.controls,
       visibleText: snapshot.text,
       amountsPaise: readAmounts(snapshot.text),
       pageState: snapshot.title,

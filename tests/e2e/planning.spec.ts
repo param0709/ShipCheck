@@ -68,7 +68,9 @@ test("one approval shows the whole scope and nothing starts from the plan alone"
   await expect(dialog).toContainText("up to 5, 25 in total");
   await expect(dialog).toContainText("15 minutes of active testing");
   await expect(dialog).toContainText("Never sign in, pay, buy");
-  await expect(dialog.getByRole("button", { name: "Approve & start testing" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Approve & start testing" })).toBeEnabled();
+  // Nothing has started: the plan is still on screen behind the confirmation.
+  await expect(page.getByRole("heading", { name: "Review test plan" })).toBeVisible();
 });
 
 test("changing a requirement invalidates the plan built from it", async ({ page }) => {

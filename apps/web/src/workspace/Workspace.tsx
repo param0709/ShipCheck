@@ -4,6 +4,7 @@ import { Step2Upload } from "./Step2Upload.js";
 import { Step3Requirements } from "./Step3Requirements.js";
 import { Step4Preferences } from "./Step4Preferences.js";
 import { Step5Plan } from "./Step5Plan.js";
+import { Step6Run } from "./Step6Run.js";
 import { WorkspaceFrame, type CompletedStep } from "./WorkspaceFrame.js";
 import { useSession } from "./session.js";
 
@@ -72,6 +73,7 @@ export function Workspace(): JSX.Element {
           {session.step === 3 ? <Step3Requirements /> : null}
           {session.step === 4 ? <Step4Preferences /> : null}
           {session.step === 5 ? <Step5Plan /> : null}
+          {session.step === 6 ? <Step6Run /> : null}
         </div>
         {sideBySide && session.mode === "demo" ? <ShopPreview /> : null}
       </div>

@@ -1,10 +1,14 @@
 import { create } from "zustand";
 import {
+  BUDGET,
+  approvedRunEnvelopeSchema,
   extractRequirements,
   planTests,
+  type ApprovedRunEnvelope,
   type ExtractionResult,
   type PageText,
   type Requirement,
+  type RunSnapshot,
   type TestCase,
   type Viewport,
 } from "@shipcheck/core";
@@ -36,6 +40,10 @@ export interface SessionState {
   readonly cases: readonly TestCase[];
   readonly gaps: readonly { readonly requirementId: string; readonly reason: string }[];
   readonly hasCompletedRun: boolean;
+  /** Set once, at approval. Nothing may run outside it. */
+  readonly envelope: ApprovedRunEnvelope | null;
+  readonly snapshot: RunSnapshot | null;
+  readonly revision: number;
   readonly rankerMode: "semantic" | "limited";
   readonly rankerReason: string;
 
@@ -55,6 +63,8 @@ export interface SessionState {
   toggleCase: (id: string) => void;
   removeCase: (id: string) => void;
   setRanker: (mode: "semantic" | "limited", reason: string) => void;
+  approve: () => void;
+  finishRun: (snapshot: RunSnapshot) => void;
   reset: () => void;
 }
 
@@ -86,6 +96,9 @@ function base(mode: "demo" | "external"): SessionData {
     cases: [],
     gaps: [],
     hasCompletedRun: false,
+    envelope: null,
+    snapshot: null,
+    revision: 0,
     rankerMode: "limited",
     rankerReason:
       "Limited functionality: the local model has not been loaded yet, so ranking uses wording alone.",
@@ -237,11 +250,12 @@ export const useSession = create<SessionState>((set, get) => ({
       categories: state.categories,
       viewports: state.viewports,
     });
-    set({ cases: plan.cases, gaps: plan.gaps, step: 5 });
+    set({ cases: plan.cases, gaps: plan.gaps, step: 5, envelope: null, snapshot: null });
   },
 
   toggleCase: (id) => {
     set((state) => ({
+      envelope: null,
       cases: state.cases.map((testCase) =>
         testCase.id === id ? { ...testCase, selected: !testCase.selected } : testCase,
       ),
@@ -249,7 +263,49 @@ export const useSession = create<SessionState>((set, get) => ({
   },
 
   removeCase: (id) => {
-    set((state) => ({ cases: state.cases.filter((testCase) => testCase.id !== id) }));
+    set((state) => ({ envelope: null, cases: state.cases.filter((testCase) => testCase.id !== id) }));
+  },
+
+  /** One approval, bound to this exact scope and nothing wider. */
+  approve: () => {
+    const state = get();
+    const selected = state.cases.filter((testCase) => testCase.selected);
+    const revision = state.revision + 1;
+    const envelope = approvedRunEnvelopeSchema.parse({
+      projectId: state.projectName === "" ? "project" : state.projectName,
+      revision,
+      approvedOrigin: new URL(state.url).origin,
+      caseIds: selected.map((testCase) => testCase.id),
+      viewports: [...new Set(selected.map((testCase) => testCase.viewport))],
+      allowedActions: [
+        "observe",
+        "search_catalogue",
+        "filter_category",
+        "sort_results",
+        "open_product",
+        "add_to_cart",
+        "set_quantity",
+        "remove_from_cart",
+        "apply_coupon",
+        "check_delivery",
+        "fill_field",
+        "choose_option",
+        "submit_safe_form",
+        "measure_layout",
+        "capture_evidence",
+        "reset",
+      ],
+      maxInitialCases: BUDGET.maxInitialCases,
+      maxAdaptiveCases: BUDGET.maxAdaptiveCases,
+      maxTotalCases: BUDGET.maxTotalCases,
+      caseTimeLimitMs: BUDGET.caseTimeLimitMs,
+      runTimeLimitMs: BUDGET.runTimeLimitMs,
+    });
+    set({ envelope, revision, snapshot: null, step: 6 });
+  },
+
+  finishRun: (snapshot) => {
+    set({ snapshot, hasCompletedRun: true, cases: snapshot.cases });
   },
 
   setRanker: (mode, reason) => {

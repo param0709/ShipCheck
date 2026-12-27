@@ -77,10 +77,19 @@ export const testCaseSchema = z.object({
   adaptiveReason: z.string().optional(),
 });
 
+/** A control as a shopper sees it, including what a select offers. */
+export const controlSchema = z.object({
+  role: z.string(),
+  name: z.string(),
+  value: z.string(),
+  options: z.array(z.string()),
+});
+
 export const observationSchema = z.object({
   origin: z.string().url(),
   viewport: viewportSchema,
   roles: z.array(z.object({ role: z.string(), name: z.string() })),
+  controls: z.array(controlSchema),
   visibleText: z.string(),
   amountsPaise: z.array(z.number().int()),
   pageState: z.string(),
@@ -110,6 +119,10 @@ export const eventSchema = z.object({
   action: z.string(),
   reason: z.string().optional(),
   attempt: z.number().int().nonnegative(),
+  /** Drives the icon in the live activity list. */
+  kind: z.enum(["state", "action", "observation", "retry", "result"]),
+  /** Drives the chip at the end of an activity line. */
+  status: z.enum(["running", "passed", "failed", "unchecked"]).optional(),
   observation: observationSchema.optional(),
 });
 
@@ -121,6 +134,7 @@ export const outcomeSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   retries: z.number().int().nonnegative(),
   confirmed: z.boolean(),
+  evidenceRef: z.string().optional(),
   explanation: z.string(),
 });
 
@@ -155,6 +169,7 @@ export type Project = z.infer<typeof projectSchema>;
 export type Requirement = z.infer<typeof requirementSchema>;
 export type TestCase = z.infer<typeof testCaseSchema>;
 export type Observation = z.infer<typeof observationSchema>;
+export type Control = z.infer<typeof controlSchema>;
 export type RunEvent = z.infer<typeof eventSchema>;
 export type Outcome = z.infer<typeof outcomeSchema>;
 export type Defect = z.infer<typeof defectSchema>;

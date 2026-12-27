@@ -30,6 +30,8 @@ export interface RankerOptions {
   readonly modelPath: string;
   /** Set false to exercise the fallback deliberately. */
   readonly allowModel?: boolean;
+  /** Shown to the person when the model is not used. */
+  readonly reason?: string;
 }
 
 /**
@@ -38,7 +40,7 @@ export interface RankerOptions {
  */
 export async function createRanker(options: RankerOptions): Promise<Ranker> {
   if (options.allowModel === false) {
-    return lexicalRanker("Semantic ranking was switched off for this run.");
+    return lexicalRanker(options.reason ?? "Semantic ranking was switched off for this run.");
   }
 
   try {

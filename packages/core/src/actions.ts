@@ -36,6 +36,16 @@ export const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   check_delivery: ["check", "check delivery", "check pincode", "check postcode"],
 };
 
+/**
+ * Wording a cart summary may use for the same figure. Reading a total is as
+ * shop-independent as pressing a button, so the words live here too.
+ */
+export const LABELS = {
+  subtotal: /sub ?total|goods|items? total|bag total|order value|cart total/i,
+  discount: /discount|saving|you save|promo|offer applied/i,
+  delivery: /delivery|shipping|carriage|postage/i,
+} as const;
+
 /** Synthetic values only. Nothing here belongs to a real person. */
 export const SYNTHETIC_VALUES = {
   email: "shopper@example.com",

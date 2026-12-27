@@ -114,7 +114,13 @@ function splitIntoBlocks(pages: readonly PageText[]): Block[] {
 
   const flush = (): void => {
     if (current === null) return;
-    const body = current.lines.join(" ").replace(/\s+/g, " ").trim();
+    // A document often puts the number on its own line and the short title on
+    // the next one. Without this the title would swallow the whole paragraph.
+    const lines = [...current.lines];
+    if (current.title === "" && lines.length > 1) {
+      current.title = lines.shift() ?? "";
+    }
+    const body = lines.join(" ").replace(/\s+/g, " ").trim();
     blocks.push({
       sourceId: current.sourceId,
       title: current.title.trim(),

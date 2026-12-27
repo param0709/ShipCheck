@@ -12,7 +12,7 @@ One running handoff record. Updated at the end of each sprint.
 | 04 | Intake and requirement review | Done |
 | 05 | Planning and approval | Done |
 | 06 | Chrome runner and action library | Done |
-| 07 | Execution coordinator | Not started |
+| 07 | Execution coordinator | Done |
 | 08 | Results, defects, reruns | Not started |
 | 09 | Assistant and PDF export | Not started |
 | 10 | Release | Not started |
@@ -172,6 +172,57 @@ written for one shop. Gates all pass: 64 unit tests and 44 Playwright specs.
 - Overflow is measured at 390 × 844 and evidence is captured with every input
   value masked.
 
+## Sprint 07 · observed results
+
+Commands run from the root: `npm run typecheck`, `npm run lint`, `npm test`,
+`npm run build`, `npm run test:e2e`, all through `npm run verify`. Observed:
+typecheck clean, lint clean, 91 unit tests in 13 files passed, build clean,
+48 Playwright specs passed.
+
+- `packages/core/src/coordinator.ts` is the one bounded agent loop. It consumes
+  the approved envelope and refuses, at construction, any case or viewport the
+  envelope does not name. It runs cases one at a time, allows two recovery
+  attempts on an interaction failure, and repeats an explicit mismatch once
+  from a clean state before it counts as a defect. A mismatch that does not
+  reproduce, an exhausted recovery and a blocked prerequisite are all
+  `unchecked`, each with the evidence that was seen.
+- Budgets are the envelope's own: 20 approved cases, at most five added, 25 in
+  all, 60 seconds for a case and 900 active seconds for a run. An attempt is
+  handed the earlier of the two deadlines, so a retry can never reset a budget.
+  Paused time is not active time.
+- `tests/coordinator.test.ts` exercises A16 to A19 on a test clock: three known
+  outcomes, two recovery attempts and no more, a blocked prerequisite with an
+  independent case continuing, the per-case and per-run limits, pause and
+  resume at a case boundary, cancellation with no further case started, ordered
+  and unrepeated event sequence numbers, a dropped stream reported rather than
+  hidden, and the adaptive cap with a duplicate refused.
+- `packages/core/src/case-runner.ts` is the agent that turns a requirement into
+  one permitted intent, drives the page through the adapter and judges the
+  result against arithmetic worked out from the document. No shop-specific
+  name, selector or value appears in it: controls are found by meaning, summary
+  rows by a shared vocabulary of labels, and products by pairing each name with
+  its own price and with the copy of the control that belongs to it.
+- A real Chrome walkthrough of the demo, with every category selected, ran 17
+  approved cases plus one adaptive case and found all ten seeded VoltCart
+  defects: case-sensitive search, the missing quantity floor, the uncapped
+  SAVE10 discount (₹300 on ₹3,000 where the PRD says ₹200), the accepted `a@b`
+  address, the lexicographic price sort, the category filter leaking an
+  accessory, the duplicate cart line, the coupon that survives the subtotal
+  dropping below ₹500, the five-digit pincode and free delivery at ₹999. Three
+  cases passed, correctly, where VoltCart behaves as the document says.
+- `tests/external-run.test.ts` runs the same coordinator and the same agent in
+  the external runtime: the local Fastify agent, a real Chrome in a throwaway
+  profile, and the second storefront. The three rules that shop implements
+  correctly all pass, which is the same evidence as A13 from the other side.
+  The run is refused without the launch capability.
+- `apps/web/src/run/run-session.ts` is the one place the runtime is chosen. In
+  the demo it drives the in-page adapter; externally it posts the envelope to
+  `/api/run` on the local agent and polls `/api/run/events` for ordered events
+  and live counts. Step 6 does not know which it is watching.
+- Step 6 shows the state, the case, its viewport, real counts, the measured
+  elapsed time and the percentage of processed over scheduled. Nothing on it
+  advances on a timer, and 100% appears only when a finished snapshot exists.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
@@ -192,4 +243,9 @@ written for one shop. Gates all pass: 64 unit tests and 44 Playwright specs.
 
 
 
-Sprint 07, the run coordinator and the live progress view, needs nothing new.
+Sprint 08, results and defects, needs nothing new. The run snapshot it will
+read is already typed, immutable and finalised for a fully processed run.
+
+Pending on the owner's Mac: an external run end to end from the installed
+app, with a visible Chrome window. Everything here ran headless in a Linux
+container, so the Mac path is proved by test and not by use.

@@ -1,0 +1,516 @@
+import { canAddAdaptiveCase } from "./budget.js";
+import type { ApprovedRunEnvelope, Outcome, RunEvent, RunState, TestCase } from "./contracts.js";
+
+export type AttemptResult =
+  | { kind: "match"; expected: string; observed: string; evidenceRef?: string }
+  | { kind: "mismatch"; expected: string; observed: string; evidenceRef?: string }
+  | { kind: "interaction_failed"; reason: string }
+  | { kind: "blocked"; reason: string };
+
+export interface CaseRunner {
+  /**
+   * One observe, act, observe and compare pass. It never retries by itself and
+   * it must give up by `deadline`, which already accounts for both time limits.
+   */
+  attempt(testCase: TestCase, attempt: number, deadline: number): Promise<AttemptResult>;
+  /** Returns the site to a known state before a repeat. */
+  reset(): Promise<void>;
+  /** May propose one extra case when an observation justifies it. */
+  propose?(testCase: TestCase, result: AttemptResult): TestCase | null;
+}
+
+export interface Clock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+export const systemClock: Clock = {
+  now: () => Date.now(),
+  sleep: (ms) =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    }),
+};
+
+export interface CoordinatorOptions {
+  readonly runId: string;
+  readonly envelope: ApprovedRunEnvelope;
+  readonly cases: readonly TestCase[];
+  readonly runner: CaseRunner;
+  readonly clock?: Clock;
+  readonly emit?: (event: RunEvent) => void;
+}
+
+export interface RunSnapshot {
+  readonly runId: string;
+  readonly projectId: string;
+  readonly revision: number;
+  readonly state: Extract<RunState, "finished" | "cancelled">;
+  readonly cases: readonly TestCase[];
+  readonly outcomes: readonly Outcome[];
+  readonly events: readonly RunEvent[];
+  readonly activeMs: number;
+  readonly addedCases: number;
+  readonly startedAt: string;
+  readonly finishedAt: string;
+}
+
+export interface Progress {
+  readonly processed: number;
+  readonly scheduled: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly unchecked: number;
+  readonly state: RunState;
+  readonly currentCaseId: string | null;
+  readonly currentAction: string;
+  readonly activeMs: number;
+}
+
+export class EnvelopeViolation extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EnvelopeViolation";
+  }
+}
+
+/**
+ * Runs one approved plan and nothing else: a case at a time, two recovery
+ * attempts, one clean repeat before a mismatch counts as a defect, hard limits
+ * on time, and no question asked of the person once it has started.
+ */
+export class Coordinator {
+  readonly #options: CoordinatorOptions;
+  readonly #clock: Clock;
+  readonly #queue: TestCase[];
+  readonly #outcomes: Outcome[] = [];
+  readonly #events: RunEvent[] = [];
+  readonly #blockedRequirements = new Set<string>();
+  #sequence = 0;
+  #state: RunState = "approved";
+  #currentCaseId: string | null = null;
+  #currentAction = "Waiting to start";
+  #activeMs = 0;
+  #addedCases = 0;
+  #pauseRequested = false;
+  #cancelled = false;
+  #startedAt = "";
+
+  constructor(options: CoordinatorOptions) {
+    this.#options = options;
+    this.#clock = options.clock ?? systemClock;
+
+    const selected = options.cases.filter((testCase) => testCase.selected);
+    const approved = new Set(options.envelope.caseIds);
+    const viewports = new Set<string>(options.envelope.viewports);
+
+    for (const testCase of selected) {
+      if (!approved.has(testCase.id)) {
+        throw new EnvelopeViolation(`${testCase.id} is not in the approved envelope.`);
+      }
+      if (!viewports.has(testCase.viewport)) {
+        throw new EnvelopeViolation(`${testCase.id} uses a viewport that was not approved.`);
+      }
+    }
+    if (selected.length > options.envelope.maxInitialCases) {
+      throw new EnvelopeViolation("The plan holds more cases than the envelope approved.");
+    }
+
+    this.#queue = selected.map((testCase) => ({ ...testCase }));
+  }
+
+  get progress(): Progress {
+    let passed = 0;
+    let failed = 0;
+    let unchecked = 0;
+    for (const outcome of this.#outcomes) {
+      if (outcome.status === "passed") passed += 1;
+      else if (outcome.status === "failed") failed += 1;
+      else unchecked += 1;
+    }
+    return {
+      processed: this.#outcomes.length,
+      scheduled: this.#queue.length,
+      passed,
+      failed,
+      unchecked,
+      state: this.#state,
+      currentCaseId: this.#currentCaseId,
+      currentAction: this.#currentAction,
+      activeMs: this.#activeMs,
+    };
+  }
+
+  get events(): readonly RunEvent[] {
+    return this.#events;
+  }
+
+  get outcomes(): readonly Outcome[] {
+    return this.#outcomes;
+  }
+
+  get cases(): readonly TestCase[] {
+    return this.#queue;
+  }
+
+  /** Takes effect at the next case boundary, never in the middle of an action. */
+  pause(): void {
+    if (this.#state === "running") {
+      this.#pauseRequested = true;
+      this.#setState("pause_requested");
+    }
+  }
+
+  resume(): void {
+    if (this.#state === "paused" || this.#state === "pause_requested") {
+      this.#pauseRequested = false;
+      this.#setState("running");
+    }
+  }
+
+  cancel(): void {
+    this.#cancelled = true;
+    this.#pauseRequested = false;
+  }
+
+  async run(): Promise<RunSnapshot> {
+    if (this.#startedAt !== "") throw new Error("A coordinator runs once.");
+    this.#startedAt = new Date(this.#clock.now()).toISOString();
+    this.#setState("running");
+
+    const caseLimit = this.#options.envelope.caseTimeLimitMs;
+    const runLimit = this.#options.envelope.runTimeLimitMs;
+
+    for (let index = 0; index < this.#queue.length; index += 1) {
+      const testCase = this.#queue[index];
+      if (testCase === undefined) continue;
+      if (this.#cancelled) break;
+
+      if (this.#pauseRequested) {
+        this.#setState("paused");
+        while (this.#pauseRequested && !this.#cancelled) {
+          await this.#clock.sleep(25);
+        }
+        if (this.#cancelled) break;
+        // Resuming checks the same preconditions a fresh case would.
+        this.#currentAction = "Checking the site is where the next case expects it";
+        await this.#options.runner.reset();
+        this.#setState("running");
+      }
+
+      if (this.#activeMs >= runLimit) {
+        this.#record(testCase, {
+          status: "unchecked",
+          expected: testCase.expectedOutcome,
+          observed: "",
+          explanation: `The run reached its ${String(runLimit / 1000)} second limit before this case started.`,
+          durationMs: 0,
+          retries: 0,
+          confirmed: false,
+        });
+        continue;
+      }
+
+      if (testCase.requirementIds.some((id) => this.#blockedRequirements.has(id))) {
+        this.#record(testCase, {
+          status: "unchecked",
+          expected: testCase.expectedOutcome,
+          observed: "",
+          explanation: "Something this requirement depends on was blocked earlier in the run.",
+          durationMs: 0,
+          retries: 0,
+          confirmed: false,
+        });
+        continue;
+      }
+
+      await this.#runCase(testCase, caseLimit, runLimit);
+    }
+
+    this.#currentCaseId = null;
+    this.#currentAction = this.#cancelled ? "Cancelled" : "Finished";
+    const state = this.#cancelled ? "cancelled" : "finished";
+    this.#setState(state);
+
+    return Object.freeze({
+      runId: this.#options.runId,
+      projectId: this.#options.envelope.projectId,
+      revision: this.#options.envelope.revision,
+      state,
+      cases: this.#queue.map((testCase) => ({ ...testCase })),
+      outcomes: [...this.#outcomes],
+      events: [...this.#events],
+      activeMs: this.#activeMs,
+      addedCases: this.#addedCases,
+      startedAt: this.#startedAt,
+      finishedAt: new Date(this.#clock.now()).toISOString(),
+    });
+  }
+
+  async #runCase(testCase: TestCase, caseLimit: number, runLimit: number): Promise<void> {
+    this.#currentCaseId = testCase.id;
+    const started = this.#clock.now();
+    const spent = (): number => this.#clock.now() - started;
+    const outOfTime = (): boolean => spent() >= caseLimit || this.#activeMs + spent() >= runLimit;
+    // Neither limit may be crossed, so an attempt is handed the earlier of the two.
+    const deadline = (): number =>
+      started + Math.min(caseLimit, Math.max(0, runLimit - this.#activeMs));
+
+    let retries = 0;
+    let last: AttemptResult | null = null;
+
+    // The first pass, then at most two recovery attempts.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (this.#cancelled || outOfTime()) break;
+      this.#currentAction =
+        attempt === 0
+          ? `Working through ${shortTitle(testCase)}`
+          : `Trying ${shortTitle(testCase)} another way`;
+      this.#emit(testCase.id, "running", this.#currentAction, attempt, attempt === 0 ? "action" : "retry", "running");
+      last = await this.#options.runner.attempt(testCase, attempt, deadline());
+      if (last.kind !== "interaction_failed") break;
+      retries += 1;
+      if (attempt < 2) await this.#options.runner.reset();
+    }
+
+    this.#activeMs += spent();
+
+    if (this.#cancelled) {
+      this.#record(testCase, {
+        status: "unchecked",
+        expected: testCase.expectedOutcome,
+        observed: "",
+        explanation: "The run was cancelled before this case finished.",
+        durationMs: spent(),
+        retries,
+        confirmed: false,
+      });
+      return;
+    }
+
+    if (last === null || last.kind === "interaction_failed") {
+      this.#record(testCase, {
+        status: "unchecked",
+        expected: testCase.expectedOutcome,
+        observed: "",
+        explanation:
+          last === null
+            ? `No attempt fitted inside the ${String(caseLimit / 1000)} second limit for a case.`
+            : `The interaction could not be completed after ${String(retries)} attempts: ${last.reason}`,
+        durationMs: spent(),
+        retries,
+        confirmed: false,
+      });
+      return;
+    }
+
+    if (last.kind === "blocked") {
+      for (const id of testCase.requirementIds) this.#blockedRequirements.add(id);
+      this.#record(testCase, {
+        status: "unchecked",
+        expected: testCase.expectedOutcome,
+        observed: "",
+        explanation: last.reason,
+        durationMs: spent(),
+        retries,
+        confirmed: false,
+      });
+      return;
+    }
+
+    if (last.kind === "match") {
+      this.#record(testCase, {
+        status: "passed",
+        expected: last.expected,
+        observed: last.observed,
+        explanation: "What the site did matched what the requirement states.",
+        durationMs: spent(),
+        retries,
+        confirmed: false,
+        ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+      });
+      this.#maybePropose(testCase, last);
+      return;
+    }
+
+    // A mismatch is repeated once, from a clean state, before it is reported.
+    if (outOfTime()) {
+      this.#record(testCase, {
+        status: "unchecked",
+        expected: last.expected,
+        observed: last.observed,
+        explanation:
+          "A mismatch was seen but no time was left to repeat it, so it is not reported as a defect.",
+        durationMs: spent(),
+        retries,
+        confirmed: false,
+      });
+      return;
+    }
+
+    this.#emit(
+      testCase.id,
+      "running",
+      `Expected ${last.expected}, observed ${last.observed}`,
+      retries,
+      "observation",
+      "running",
+    );
+    const beforeRepeat = spent();
+    this.#currentAction = `Repeating ${shortTitle(testCase)} from a clean state`;
+    this.#emit(testCase.id, "running", this.#currentAction, retries + 1, "retry", "running");
+    await this.#options.runner.reset();
+    const repeat = await this.#options.runner.attempt(testCase, retries + 1, deadline());
+    this.#activeMs += spent() - beforeRepeat;
+
+    if (repeat.kind === "mismatch" && repeat.observed === last.observed) {
+      this.#record(testCase, {
+        status: "failed",
+        expected: last.expected,
+        observed: last.observed,
+        explanation: "The same mismatch appeared again from a clean state.",
+        durationMs: spent(),
+        retries,
+        confirmed: true,
+        ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+      });
+      this.#maybePropose(testCase, last);
+      return;
+    }
+
+    this.#record(testCase, {
+      status: "unchecked",
+      expected: last.expected,
+      observed: last.observed,
+      explanation:
+        repeat.kind === "match"
+          ? "The mismatch did not appear the second time, so it is not reported as a defect."
+          : "The repeat did not reproduce the same observation, so nothing is confirmed.",
+      durationMs: spent(),
+      retries,
+      confirmed: false,
+    });
+  }
+
+  #maybePropose(testCase: TestCase, result: AttemptResult): void {
+    const runner = this.#options.runner;
+    if (runner.propose === undefined) return;
+    const candidate = runner.propose(testCase, result);
+    if (candidate === null) return;
+
+    const decision = canAddAdaptiveCase(this.#queue, candidate);
+    if (!decision.ok) {
+      this.#emit(testCase.id, "running", `No extra case was added: ${describeRefusal(decision.reason)}`, 0);
+      return;
+    }
+    this.#queue.push({ ...candidate, source: "adaptive", selected: true });
+    this.#addedCases += 1;
+    this.#emit(
+      testCase.id,
+      "running",
+      `Added ${candidate.id}: ${candidate.adaptiveReason ?? "an observation justified one more check"}`,
+      0,
+    );
+  }
+
+  #record(testCase: TestCase, outcome: Omit<Outcome, "caseId">): void {
+    this.#outcomes.push({ caseId: testCase.id, ...outcome });
+    this.#emit(
+      testCase.id,
+      "running",
+      outcome.status === "unchecked"
+        ? `${shortTitle(testCase)}: ${outcome.explanation}`
+        : `${shortTitle(testCase)}: ${describeStatus(outcome.status)} — ${outcome.observed}`,
+      outcome.retries,
+      "result",
+      outcome.status,
+    );
+  }
+
+  #emit(
+    caseId: string | null,
+    state: RunState,
+    action: string,
+    attempt: number,
+    kind: RunEvent["kind"] = "action",
+    status?: RunEvent["status"],
+  ): void {
+    const event: RunEvent = {
+      runId: this.#options.runId,
+      sequence: this.#sequence,
+      state,
+      at: new Date(this.#clock.now()).toISOString(),
+      action,
+      attempt,
+      kind,
+      ...(status === undefined ? {} : { status }),
+      ...(caseId === null ? {} : { caseId }),
+    };
+    this.#sequence += 1;
+    this.#events.push(event);
+    this.#options.emit?.(event);
+  }
+
+  #setState(state: RunState): void {
+    this.#state = state;
+    this.#emit(null, state, stateLabel(state), 0, "state");
+  }
+}
+
+/** Case titles carry the whole requirement; the activity log needs the point. */
+export function shortTitle(testCase: { readonly title: string }): string {
+  const title = testCase.title;
+  if (title.length <= 60) return title;
+  const tail = title.slice(title.lastIndexOf(": ") + 2);
+  return tail.length > 0 && tail.length < title.length ? tail : `${title.slice(0, 57)}…`;
+}
+
+function describeStatus(status: Outcome["status"]): string {
+  if (status === "passed") return "matched the requirement";
+  if (status === "failed") return "confirmed mismatch";
+  return "unchecked";
+}
+
+function describeRefusal(reason: "initial_cap" | "adaptive_cap" | "total_cap" | "duplicate"): string {
+  switch (reason) {
+    case "duplicate":
+      return "the same check is already in the plan";
+    case "adaptive_cap":
+      return "the five extra checks are used up";
+    case "total_cap":
+      return "the run is at its twenty-five case limit";
+    default:
+      return "the plan is already at its limit";
+  }
+}
+
+function stateLabel(state: RunState): string {
+  switch (state) {
+    case "running":
+      return "Testing";
+    case "pause_requested":
+      return "Pausing at the next safe point";
+    case "paused":
+      return "Paused";
+    case "finished":
+      return "Finished";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return state;
+  }
+}
+
+/** Progress is reported, never simulated: the denominator can grow mid-run. */
+export function percentProcessed(progress: Progress): number {
+  if (progress.state === "finished") return 100;
+  if (progress.scheduled === 0) return 0;
+  return Math.min(99, Math.floor((progress.processed / progress.scheduled) * 100));
+}
+
+export function formatElapsed(ms: number): string {
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return `${String(minutes)}:${rest.toString().padStart(2, "0")}`;
+}
