@@ -1,0 +1,23 @@
+# ShipCheck · Sprint 02 of 10 · Public Site
+
+Work as the implementing engineer in the user's local ShipCheck root. Execute only this sprint. Read applicable repository instructions, `PROJECT_STATUS.md` if present, the relevant sections of `plan/01-PRD.md`, `plan/02-Architecture.md`, `plan/03-Design.md` and `plan/07-Acceptance.md` and the corresponding row in `plan/05-Roadmap.md`. Inspect Git status and existing source, then map requirements to actual files. If the planning kit is missing, restore the owner's local copy before guessing requirements. The brief remains local. Keep its ignore rules.
+
+**Preservation contract.** Implement the specified addition end to end, using real runtime behaviour. Keep all previously approved functionality, controls, interactions, visual identity and test guarantees intact. Prefer additive changes, touch only necessary code and preserve unrelated edits. Do not silently simplify, remove, substitute or weaken a feature. Do not hardcode observed data, success, progress or AI responses. The exception is clearly labelled illustrative content on the marketing preview and synthetic QA fixtures. Never expose the benchmark to the agent. No paid APIs, developer secrets, remote AI, persistent project store, telemetry or real transactions. Use only the approved e-commerce scope. If meeting the contract requires a product change, report the evidence, trade-off and alternatives for the owner's decision, and continue independent work.
+
+## Outcome
+
+Implement the approved public product experience and shared visual foundations. Verify Sprint 01. Read `plan/03-Design.md`, `plan/04-Audit.md` and checks A03–A04. Inspect `plan/references/01-Home.png` and `plan/references/07-Overview.png`. Work on the non-production build branch after the early main deployment when applicable.
+
+## Actions
+
+1. Build reusable design tokens and components with React, Tailwind, local Geist/Geist Mono, selected accessible shadcn/ui primitives and Lucide. Recreate the original blue S/check logo as a local vector. White, ink, #0055FF, fine strokes, balanced density, 6–8 px rounding. No dark mode. Include accessible navigation, buttons, status badges, labelled fields, reusable drawers, accordion, dialog, inline errors and explicit focus return.
+2. Implement the exact header, hidden-on-down and revealed-on-up navigation, badge, headline, two-line supporting text, primary installation CTA and demo CTA shown in the design brief. Include the small e-commerce scope note. Header keyboard focus always reveals controls.
+3. Build an interactive three-tab public preview, Results first. Initialise only this preview with clearly labelled sample data. Do not allow marketing state to reach actual runs. Implement problem, five borderless capability items, four steps, four interactive industry cards (only e-commerce executable), brief About, five FAQ accordions and minimal footer in the approved order.
+4. Wire /install, /demo and /voltcart. Show explicit in-progress states where later sprints supply the live flow. Derive a real public GitHub URL from configuration or verified origin. Do not expose fake links or installation success. Explain Mac-only external testing and the free no-install demo. No terminal execution from the public site.
+5. Build the workspace frame, mode indicator, collapsible prior steps, shared progress element, error areas and right panel host. Include reduced motion and mobile layouts.
+
+## Evidence
+
+At 1440, 1280, 768 and 390 px verify the hero, nav, links, keyboard interactions, FAQ, use cases, preview tabs, direct refresh and overflow. Compare with image 01, report visible differences. Ensure sample content is labelled. Suggested commit `feat: build ShipCheck public site and workspace design system`.
+
+**Finish this sprint.** Run the named checks plus `npm run verify` from the root (typecheck, lint, unit tests, build and browser tests). Check changed screens at desktop and mobile widths where relevant. Repair regressions at their source. Record observed results, actual commands, unresolved platform checks and next dependency in the single root `PROJECT_STATUS.md`, without credentials, private paths or personal data. Inspect the diff, stage only owned changes, review `git diff --cached --check` and make exactly one scoped local commit when the code gates pass. Do not commit broken work, force-push, override existing Git settings or publish without authorisation. Use the publishing procedure in `plan/08-Deployment.md` where connected and authorised. An untested preview or Mac-specific check must be listed as pending. Return the commit ID, feature demonstrated, test evidence, remaining risks and the one next owner action if needed. Stop before the next sprint.

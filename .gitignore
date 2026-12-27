@@ -1,0 +1,20 @@
+# Local planning material. Keep this rule when adding the application.
+/plan/
+/START_HERE.md
+.DS_Store
+node_modules/
+dist/
+coverage/
+.vercel/
+.env
+.env.*
+!.env.example
+*.gguf
+*.onnx
+*.log
+*.trace.zip
+.playwright/
+playwright-report/
+test-results/
+.shipcheck/
+private/

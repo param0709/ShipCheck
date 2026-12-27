@@ -1,0 +1,7 @@
+plan/
+START_HERE.md
+private/
+.env*
+.shipcheck/
+playwright-report/
+test-results/
