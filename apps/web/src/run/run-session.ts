@@ -12,7 +12,7 @@ import {
   type RunSnapshot,
   type TestCase,
 } from "@shipcheck/core";
-import { createRanker } from "@shipcheck/intelligence";
+import { createLexicalRanker } from "@shipcheck/intelligence";
 
 import { DomAdapter } from "../demo/dom-adapter.js";
 
@@ -54,19 +54,12 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   if (frame === null) throw new Error("The demo needs a frame to test in.");
   const adapter = new DomAdapter(frame);
 
-  // This page carries no model weights, so ranking falls back to wording and
-  // says so rather than pretending a model ran.
-  const modelPath = import.meta.env["VITE_SHIPCHECK_MODEL_PATH"] ?? "";
-  const ranker = await createRanker({
-    modelPath: modelPath === "" ? "/models/" : modelPath,
-    ...(modelPath === ""
-      ? {
-          allowModel: false,
-          reason:
-            "Limited functionality: this page carries no model, so controls are matched on wording alone. The Mac runner loads the model.",
-        }
-      : {}),
-  });
+  // This page carries no model weights, so ranking matches on wording and says
+  // so rather than pretending a model ran. The Mac runner loads the model, and
+  // the runtime that would need it never enters this bundle.
+  const ranker = createLexicalRanker(
+    "Limited functionality: this page carries no model, so controls are matched on wording alone. The Mac runner loads the model and ranks by meaning.",
+  );
 
   const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
   const agent = createCaseRunner({

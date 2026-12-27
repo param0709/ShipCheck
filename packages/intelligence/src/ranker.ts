@@ -1,3 +1,5 @@
+import type * as Transformers from "@huggingface/transformers";
+
 import { MODEL_ID } from "./model.js";
 
 export type RankerMode = "semantic" | "limited";
@@ -44,7 +46,10 @@ export async function createRanker(options: RankerOptions): Promise<Ranker> {
   }
 
   try {
-    const { env, pipeline } = await import("@huggingface/transformers");
+    // Loaded by name at runtime, so a browser build that never ranks by
+    // meaning does not carry the model runtime or its 21 MB of WebAssembly.
+    const runtime = "@huggingface/transformers";
+    const { env, pipeline } = (await import(/* @vite-ignore */ runtime)) as typeof Transformers;
     env.allowRemoteModels = false;
     env.localModelPath = options.modelPath;
     const extractor = (await pipeline("feature-extraction", MODEL_ID, {
@@ -92,6 +97,14 @@ export async function createRanker(options: RankerOptions): Promise<Ranker> {
       `Limited functionality: the local model could not be loaded (${detail}). Ranking falls back to wording alone, and no result claims a model ran.`,
     );
   }
+}
+
+/**
+ * Wording alone. A build that must not carry model weights, such as the public
+ * site, uses this directly so the runtime never enters its bundle.
+ */
+export function createLexicalRanker(reason: string): Ranker {
+  return lexicalRanker(reason);
 }
 
 function lexicalRanker(reason: string): Ranker {

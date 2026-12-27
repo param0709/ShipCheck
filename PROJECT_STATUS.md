@@ -223,6 +223,17 @@ typecheck clean, lint clean, 91 unit tests in 13 files passed, build clean,
   elapsed time and the percentage of processed over scheduled. Nothing on it
   advances on a timer, and 100% appears only when a finished snapshot exists.
 
+### Deployment fix found by a clean build
+
+The first Sprint 07 push failed on Vercel. A clean clone with `npm ci` showed
+why: `@shipcheck/intelligence` was reached without being declared or aliased,
+and a clean checkout has no compiled `dist`. It is now a declared dependency
+of the web app and aliased to its source, like the other workspace packages.
+The public build is also 3.1 MB again rather than 24 MB: the model runtime is
+imported by name at runtime, so the browser bundle no longer carries 21 MB of
+WebAssembly it would never run. A clean clone, `npm ci` and `npm run
+build:public` were run end to end to prove it.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
