@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { Step7Report } from "../report/Step7Report.js";
 import { Samples } from "../site/Samples.js";
 import { Step1Details } from "./Step1Details.js";
@@ -34,8 +35,15 @@ function ShopPreview(): JSX.Element {
   );
 }
 
-export function Workspace(): JSX.Element {
+export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX.Element | null {
   const session = useSession();
+  const { enter } = session;
+
+  // The route decides the mode, never the typed address or a setting.
+  useLayoutEffect(() => {
+    enter(mode);
+  }, [enter, mode]);
+  if (session.mode !== mode) return null;
 
   const completed: CompletedStep[] = [];
   if (session.step > 1) {

@@ -15,6 +15,7 @@ import {
 import { createLexicalRanker } from "@shipcheck/intelligence";
 
 import { DomAdapter } from "../demo/dom-adapter.js";
+import { launchCapability } from "../local/runtime.js";
 
 export interface RunReading {
   readonly progress: Progress;
@@ -140,7 +141,7 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
  * by the local agent; this page only watches it and may pause or stop it.
  */
 async function startExternalRun(input: RunInput): Promise<RunSession> {
-  const capability = new URLSearchParams(globalThis.location?.search ?? "").get("cap") ?? "";
+  const capability = launchCapability() ?? "";
   const headers = {
     "content-type": "application/json",
     "x-shipcheck-capability": capability,

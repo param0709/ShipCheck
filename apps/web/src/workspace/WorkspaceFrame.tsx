@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { localHref } from "../local/runtime.js";
 import { Logo } from "../ui/Logo.js";
 
 export const TOTAL_STEPS = 7;
@@ -128,7 +129,7 @@ export function WorkspaceFrame({
     <div className="min-h-screen">
       <header className="border-b border-hairline">
         <div className="mx-auto flex max-w-shell items-center gap-4 px-6 py-4">
-          <a href="/" aria-label="ShipCheck home">
+          <a href={localHref("/")} aria-label="ShipCheck home">
             <Logo size={24} />
           </a>
           <div className="mx-auto flex items-center gap-3">
@@ -139,7 +140,7 @@ export function WorkspaceFrame({
           </div>
           <div className="flex items-center gap-4 text-sm">
             {assistant}
-            <a href="/" className="text-muted hover:text-ink">
+            <a href={localHref("/")} className="text-muted hover:text-ink">
               Exit
             </a>
           </div>

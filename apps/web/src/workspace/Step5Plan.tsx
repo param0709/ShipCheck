@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { BUDGET, summarisePlan, type TestCase } from "@shipcheck/core";
-import { InProgress } from "../ui/InProgress.js";
 import { useSession } from "./session.js";
 
 const TYPE_LABELS: Record<TestCase["type"], string> = {
@@ -219,10 +218,6 @@ export function Step5Plan(): JSX.Element {
           Nothing is selected, so there is nothing to approve.
         </p>
       ) : null}
-
-      <div className="mt-6 max-w-2xl">
-        <InProgress feature="Running the plan in a real browser" sprint="Sprints 06 and 07" />
-      </div>
 
       <div className="mt-6 flex gap-3">
         <button

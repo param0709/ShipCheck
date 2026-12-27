@@ -19,10 +19,19 @@ export function buildServer(port: number): LocalServer {
   const runs = new RunService();
   const app = Fastify({ logger: false, bodyLimit: 2_000_000 });
 
+  // When the preferred port is taken the system picks one, so the origin check
+  // uses the port actually bound rather than the one asked for.
+  const boundPort = (): number => {
+    const address = app.server.address();
+    return address !== null && typeof address === "object" ? address.port : port;
+  };
+
   // No CORS headers at all: the local UI is same-origin, and nothing else may call in.
   app.addHook("onRequest", async (request, reply) => {
+    // The launch address carries the capability, so it must never leave as a referrer.
+    reply.header("referrer-policy", "no-referrer");
     const origin = request.headers.origin;
-    if (!isLoopbackOrigin(typeof origin === "string" ? origin : undefined, port)) {
+    if (!isLoopbackOrigin(typeof origin === "string" ? origin : undefined, boundPort())) {
       await reply.code(403).send({ error: "origin_not_allowed" });
       return;
     }
@@ -36,11 +45,15 @@ export function buildServer(port: number): LocalServer {
 
   app.get("/api/health", async () => ({
     status: "ok",
+    service: "shipcheck-local",
     node: process.version,
     sprint: "07",
     implemented: ["workspace", "contracts", "local server", "intake", "planner", "runner", "execution"],
     pending: ["results", "assistant", "pdf"],
   }));
+
+  /** Answers only a tab that holds this launch's capability; the guard above decides. */
+  app.get("/api/session", async () => ({ connected: true }));
 
   /** Starts the one run this machine may have going. */
   app.post("/api/run", async (request, reply) => {
@@ -84,7 +97,8 @@ export function buildServer(port: number): LocalServer {
   app.register(fastifyStatic, { root: WEB_DIST, wildcard: false });
 
   app.setNotFoundHandler(async (request, reply) => {
-    if (request.url.startsWith("/api/")) {
+    // A missing script answered with the page would fail in a confusing way.
+    if (request.url.startsWith("/api/") || request.url.startsWith("/assets/")) {
       await reply.code(404).send({ error: "unknown_endpoint" });
       return;
     }

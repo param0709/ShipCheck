@@ -11,7 +11,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: "npx vite preview --port 4319 --strictPort",
+      command: "npx vite preview --host 127.0.0.1 --port 4319 --strictPort",
       cwd: "./apps/web",
       url: "http://127.0.0.1:4319",
       reuseExistingServer: false,

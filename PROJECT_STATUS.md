@@ -234,6 +234,25 @@ imported by name at runtime, so the browser bundle no longer carries 21 MB of
 WebAssembly it would never run. A clean clone, `npm ci` and `npm run
 build:public` were run end to end to prove it.
 
+### Local workspace fix, found by using it on the owner's Mac
+
+Get Started and Test My Website always linked to `/install`, and no route
+opened the external workspace. The local app now has `/workspace`.
+
+- `apps/web/src/local/runtime.ts` tells the local app from the hosted site by
+  asking the agent, and carries the launch capability from page to page in the
+  tab's own address. It is never stored. A tab without a valid one gets an
+  explanation and no workspace. The hosted site still leads to `/install`.
+- `npm run start:local` builds core, intelligence, web and agent, in that order.
+  Build info sits inside `dist`, so a removed `dist` is always rebuilt.
+- When port 4317 is busy the agent checks origins against the port it really
+  bound. Before, every POST on a fallback port was refused.
+- Observed on macOS, Node 22.14, Chrome 159:
+  53 Playwright specs pass and a visible-Chrome walk from Get Started to a
+  finished run completes. 101 unit tests pass, 3 are skipped and 1 fails:
+  `tests/external-run.test.ts`, which failed before this change too. This Mac
+  has no `models/` folder, so ranking uses wording alone.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the

@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { localHref, startHref, useRuntime } from "../local/runtime.js";
 import { Logo } from "../ui/Logo.js";
 import { LinkButton, useHideOnScroll } from "../ui/primitives.js";
 
 export function Nav(): JSX.Element {
+  const runtime = useRuntime();
   const hiddenByScroll = useHideOnScroll();
   const [focusWithin, setFocusWithin] = useState(false);
   const hidden = hiddenByScroll && !focusWithin;
@@ -21,7 +23,7 @@ export function Nav(): JSX.Element {
       }`}
     >
       <nav aria-label="Main" className="mx-auto flex max-w-shell items-center gap-6 px-6 py-4">
-        <a href="/" aria-label="ShipCheck home" className="rounded-card">
+        <a href={localHref("/")} aria-label="ShipCheck home" className="rounded-card">
           <Logo />
         </a>
         <ul className="mx-auto hidden items-center gap-8 text-sm font-medium md:flex">
@@ -36,16 +38,16 @@ export function Nav(): JSX.Element {
             </a>
           </li>
           <li>
-            <a className="hover:text-action" href="/install">
+            <a className="hover:text-action" href={localHref("/install")}>
               Installation
             </a>
           </li>
         </ul>
         <div className="ml-auto flex items-center gap-3 md:ml-0">
-          <LinkButton href="/demo" variant="secondary">
+          <LinkButton href={localHref("/demo")} variant="secondary">
             Try Demo
           </LinkButton>
-          <LinkButton href="/install">
+          <LinkButton href={startHref(runtime)}>
             Get Started <span aria-hidden="true">→</span>
           </LinkButton>
         </div>

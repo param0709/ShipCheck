@@ -1,4 +1,4 @@
-export const ROUTES = ["/", "/install", "/demo", "/voltcart"] as const;
+export const ROUTES = ["/", "/install", "/demo", "/workspace", "/voltcart"] as const;
 export type Route = (typeof ROUTES)[number];
 
 export function routeFromPath(pathname: string): Route {

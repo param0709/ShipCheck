@@ -1,3 +1,4 @@
+import { localHref } from "../local/runtime.js";
 import { Logo } from "../ui/Logo.js";
 import { REPO_URL } from "./config.js";
 
@@ -8,7 +9,7 @@ export function Footer(): JSX.Element {
         <Logo size={24} />
         <ul className="flex flex-wrap items-center gap-6 text-sm text-muted">
           <li>
-            <a className="hover:text-action" href="/install">
+            <a className="hover:text-action" href={localHref("/install")}>
               Installation
             </a>
           </li>

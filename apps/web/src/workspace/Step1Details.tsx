@@ -1,3 +1,4 @@
+import { readSiteUrl } from "./site-url.js";
 import { useSession } from "./session.js";
 
 export function Step1Details(): JSX.Element {
@@ -9,7 +10,9 @@ export function Step1Details(): JSX.Element {
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-3xl font-bold tracking-tight">Website details</h1>
+      <h1 className="text-3xl font-bold tracking-tight">
+        {session.mode === "demo" ? "Website details" : "Test my website"}
+      </h1>
       <p className="mt-3 text-muted">
         {session.mode === "demo"
           ? "The demo tests VoltCart, a small shop that runs in this page. Nothing you do here reaches another site."
@@ -20,7 +23,16 @@ export function Step1Details(): JSX.Element {
         className="mt-8 space-y-5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (ready) session.goTo(2);
+          if (!ready) return;
+          if (session.mode === "external") {
+            const site = readSiteUrl(session.url);
+            if (!site.ok) {
+              session.setError(site.remedy);
+              return;
+            }
+            session.setField({ url: site.url });
+          }
+          session.goTo(2);
         }}
       >
         <div>
@@ -45,6 +57,8 @@ export function Step1Details(): JSX.Element {
             id="project-url"
             value={session.url}
             readOnly={session.mode === "demo"}
+            inputMode="url"
+            placeholder="https://shop.example.com"
             onChange={(event) => {
               session.setField({ url: event.target.value });
             }}

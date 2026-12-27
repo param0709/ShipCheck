@@ -59,6 +59,8 @@ export interface SessionState {
   readonly rankerMode: "semantic" | "limited";
   readonly rankerReason: string;
 
+  /** Opens a clean session for this mode, or keeps the one already open in it. */
+  enter: (mode: "demo" | "external") => void;
   setField: (patch: Partial<Pick<SessionState, "projectName" | "url" | "description" | "authorised">>) => void;
   goTo: (step: Step) => void;
   setError: (message: string | null) => void;
@@ -130,6 +132,10 @@ function base(mode: "demo" | "external"): SessionData {
  */
 export const useSession = create<SessionState>((set, get) => ({
   ...base("demo"),
+
+  enter: (mode) => {
+    if (get().mode !== mode) set(base(mode));
+  },
 
   setField: (patch) => {
     set((state) => ({ ...state, ...patch }));

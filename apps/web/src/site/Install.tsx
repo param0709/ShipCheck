@@ -1,3 +1,4 @@
+import { localHref } from "../local/runtime.js";
 import { Section } from "../ui/primitives.js";
 import { CLONE_COMMANDS, REPO_URL } from "./config.js";
 
@@ -82,7 +83,7 @@ export function Install(): JSX.Element {
           <li>The port is busy: stop the other ShipCheck window, or start it again for a new port.</li>
           <li>Chrome is not found: install Chrome, then start ShipCheck again.</li>
           <li>
-            You would rather see it working first: <a className="text-action" href="/demo">try the demo</a>.
+            You would rather see it working first: <a className="text-action" href={localHref("/demo")}>try the demo</a>.
           </li>
         </ul>
       </Section>

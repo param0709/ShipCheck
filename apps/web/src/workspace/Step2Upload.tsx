@@ -20,7 +20,15 @@ export function Step2Upload(): JSX.Element {
   async function handle(file: File): Promise<void> {
     session.setError(null);
     setStage(0);
-    const result = await parsePdf(file);
+    let result: Awaited<ReturnType<typeof parsePdf>>;
+    try {
+      result = await parsePdf(file);
+    } catch {
+      // The reader is loaded on demand, so it is missing if ShipCheck was stopped or rebuilt.
+      setStage(null);
+      session.setError("The PDF reader could not load. Check that ShipCheck is still running, reload this page and try again.");
+      return;
+    }
     if (!result.ok) {
       setStage(null);
       session.setError(result.error.remedy);

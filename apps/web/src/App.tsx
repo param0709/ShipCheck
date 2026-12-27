@@ -3,6 +3,7 @@ import { Nav } from "./site/Nav.js";
 import { Footer } from "./site/Footer.js";
 import { Home } from "./site/Home.js";
 import { Install } from "./site/Install.js";
+import { LocalWorkspace } from "./workspace/LocalWorkspace.js";
 import { Workspace } from "./workspace/Workspace.js";
 import { VoltCart } from "@shipcheck/voltcart";
 import { routeFromPath, type Route } from "./router.js";
@@ -28,7 +29,8 @@ export function App(): JSX.Element {
     };
   }, []);
 
-  if (route === "/demo") return <Workspace />;
+  if (route === "/demo") return <Workspace mode="demo" />;
+  if (route === "/workspace") return <LocalWorkspace />;
   // Served bare so it can be framed same-origin and observed as its own page.
   if (route === "/voltcart") return <VoltCartPage />;
 

@@ -1,3 +1,4 @@
+import { localHref } from "../local/runtime.js";
 import { useState } from "react";
 import { formatDuration } from "@shipcheck/core";
 
@@ -208,7 +209,7 @@ export function Step7Report(): JSX.Element {
         >
           New project
         </button>
-        <a href="/" className="text-muted underline">
+        <a href={localHref("/")} className="text-muted underline">
           Home
         </a>
         <span className="text-muted">

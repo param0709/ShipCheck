@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { localHref, startHref, useRuntime } from "../local/runtime.js";
 import { Accordion, Badge, LinkButton, SampleLabel, Section } from "../ui/primitives.js";
 import { Preview } from "./Preview.js";
 import { Samples } from "./Samples.js";
@@ -154,6 +155,7 @@ function Industries(): JSX.Element {
 }
 
 export function Home(): JSX.Element {
+  const runtime = useRuntime();
   return (
     <main>
       <div className="relative overflow-hidden">
@@ -175,10 +177,10 @@ export function Home(): JSX.Element {
             against its requirements.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <LinkButton href="/install">
+            <LinkButton href={startHref(runtime)}>
               Test My Website <span aria-hidden="true">→</span>
             </LinkButton>
-            <LinkButton href="/demo" variant="secondary">
+            <LinkButton href={localHref("/demo")} variant="secondary">
               <span aria-hidden="true">▷</span> Try Interactive Demo
             </LinkButton>
           </div>
