@@ -7,9 +7,10 @@ test("the public shell serves its routes and observes a real DOM change", async 
 
   // A deep link must resolve on refresh, not 404.
   await page.goto("/install");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Install ShipCheck");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Run ShipCheck");
 
   // Unfinished flows must say so rather than show a fabricated result.
+  await page.goto("/voltcart");
   await expect(page.getByRole("status")).toContainText("In progress");
 });
 

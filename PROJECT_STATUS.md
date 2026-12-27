@@ -7,7 +7,7 @@ One running handoff record. Updated at the end of each sprint.
 | Sprint | Scope | State |
 | --- | --- | --- |
 | 01 | Foundation, contracts, feasibility | Done, with two open items below |
-| 02 | Public site and design system | Not started |
+| 02 | Public site and design system | Done |
 | 03 | VoltCart and sample PRDs | Not started |
 | 04 | Intake and requirement review | Not started |
 | 05 | Planning and approval | Not started |
@@ -53,6 +53,26 @@ Feasibility evidence, as required by A01:
 - **Local server guards.** `tests/local-server.test.ts` proves the per-launch
   capability, the loopback origin check and the absence of wildcard CORS.
 
+## Sprint 02 · observed results
+
+The approved public site, the shared components behind it and the workspace
+frame. Gates all pass: 19 unit tests and 14 Playwright specs.
+
+- Hero, badge, headline with the blue full stop, both calls to action and the
+  e-commerce scope note match `plan/references/01-Home.png`. Compared against a
+  screenshot at 1440 × 900.
+- Geist and Geist Mono are bundled from npm and served from our own origin.
+  The built CSS makes no request to Google Fonts or any other third party.
+- The three-tab preview opens on Results, moves with the arrow keys, and carries
+  a permanent sample-data label. Its content lives in `site/sample-preview.ts`
+  and is imported nowhere else, so marketing state cannot reach a real run.
+- Four industry cards, with exactly one marked executable and three marked
+  "Reference only · testing unavailable". A test asserts those counts.
+- Navigation hides on scroll down, returns on scroll up and on keyboard focus.
+- No install command and no GitHub link is rendered, because no real repository
+  is configured yet. `VITE_SHIPCHECK_REPO_URL` turns both on once one exists.
+- No horizontal overflow at 1440, 1280, 768 or 390 px on any of the four routes.
+
 ## Open risks and blockers
 
 1. **The MiniLM model cannot be downloaded here.** `huggingface.co` is refused
@@ -73,5 +93,7 @@ Feasibility evidence, as required by A01:
    `START_HERE.md`, uploads, captures and models.
 
 ## Next dependency
+
+Sprint 03, VoltCart and the sample PRDs, needs nothing new.
 
 Sprint 02 needs nothing new. Sprint 05 needs the MiniLM decision in risk 1.

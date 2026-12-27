@@ -8,6 +8,8 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^6.0.1",
+    "@fontsource-variable/geist-mono": "^6.0.1",
     "@shipcheck/core": "*",
     "pdfjs-dist": "^4.9.155",
     "react": "^18.3.1",
