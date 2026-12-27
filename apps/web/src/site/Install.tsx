@@ -9,8 +9,12 @@ function Commands(): JSX.Element {
         role="status"
         className="rounded-card border border-hairline bg-[#FFFAEB] px-4 py-3 text-sm text-[#B54708]"
       >
-        The install commands appear here once the public repository exists and this build is
-        configured with its address. No untested command is shown in the meantime.
+        This build was not given the address of a public repository, so there is nothing honest to
+        copy here yet. No untested command is shown in the meantime, and the hosted demo at{" "}
+        <a className="font-semibold underline" href={localHref("/demo")}>
+          /demo
+        </a>{" "}
+        runs the whole product in this browser without any install.
       </p>
     );
   }

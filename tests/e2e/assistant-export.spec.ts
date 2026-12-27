@@ -84,6 +84,25 @@ test("the report downloads as a PDF with the same figures", async ({ page }) => 
   expect(text).toContain("/Type /Page");
   expect(summary.length).toBeGreaterThan(20);
 
+  // Parse the real export, not just its bytes: the steps a reader follows have
+  // to be the actions that were taken, with products and amounts, and none of
+  // the planner's internal step names.
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const document = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: true }).promise;
+  let extracted = "";
+  for (let number = 1; number <= document.numPages; number += 1) {
+    const page = await document.getPage(number);
+    const content = await page.getTextContent();
+    extracted += `${content.items.map((item) => ("str" in item ? item.str : "")).join(" ")}\n`;
+  }
+  expect(document.numPages).toBeGreaterThan(3);
+  expect(extracted).toContain("₹");
+  expect(extracted).toMatch(/Add one “[^”]+” at ₹[\d,]+ to the cart\./u);
+  expect(extracted).toMatch(/Read the subtotal before any discount: ₹[\d,]+\./u);
+  for (const placeholder of ["observe act observe compare", "allowedSteps"]) {
+    expect(extracted).not.toContain(placeholder);
+  }
+
   // Asking again produces another file rather than reusing a stale one.
   const [second] = await Promise.all([
     page.waitForEvent("download"),

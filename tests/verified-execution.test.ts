@@ -19,10 +19,10 @@ import {
  */
 class FixtureShop implements BrowserAdapter {
   readonly kind = "demo-dom";
-  private cart: { name: string; price: number; qty: number }[] = [];
-  private coupon = false;
+  protected cart: { name: string; price: number; qty: number }[] = [];
+  protected coupon = false;
 
-  private static readonly ITEMS = [
+  protected static readonly ITEMS = [
     { name: "Studio headphones", price: 300_000 },
     { name: "Replacement ear pads", price: 99_900 },
     { name: "Braided cable", price: 49_900 },
@@ -45,12 +45,12 @@ class FixtureShop implements BrowserAdapter {
     return this.cart.reduce((sum, line) => sum + line.price * line.qty, 0);
   }
 
-  private discount(): number {
+  protected discount(): number {
     if (!this.coupon || this.subtotal() < 99_900) return 0;
     return Math.min(Math.round(this.subtotal() / 10), 25_000);
   }
 
-  private delivery(): number {
+  protected delivery(): number {
     return this.subtotal() >= 99_900 ? 0 : 9_900;
   }
 
@@ -377,5 +377,48 @@ describe("sorting is judged on a list that settled", () => {
     const result = await runnerFor(new SortableShop("ignored"), [SORT]).attempt(sortCase());
     expect(result.kind).toBe("interaction_failed");
     expect("reason" in result ? result.reason : "").toContain("changed neither the control nor the page");
+  });
+});
+
+/**
+ * The counts are not the test. Two runs can report one passed case each and
+ * mean entirely different things, so the regression test is written against
+ * the input that was actually used.
+ */
+describe("a wrong input fails the test even when the counts look the same", () => {
+  it("passes only when the cart really was the approved ₹999", async () => {
+    const shop = new FixtureShop();
+    const testCase = boundaryCaseFor(DELIVERY);
+    const result = await runnerFor(shop, [DELIVERY]).attempt(testCase);
+
+    // Both halves matter: one passed case, on ₹999 and on nothing else.
+    expect(result.kind).toBe("match");
+    expect(shop.subtotal()).toBe(testCase.target?.amountPaise);
+    expect("actions" in result ? (result.actions ?? []).join(" ") : "").toContain(
+      "Read the subtotal before any discount: ₹999.",
+    );
+  });
+
+  it("will not count a pass earned on a cart nobody approved", async () => {
+    // The same shop with the ₹999 product gone. The old engine reached for the
+    // nearest cart it could build and reported a result; this one does not.
+    class WithoutEarPads extends FixtureShop {
+      override async observe(): Promise<Observation> {
+        const seen = await super.observe();
+        return {
+          ...seen,
+          visibleText: seen.visibleText
+            .split("\n")
+            .filter((line) => !/Replacement ear pads|₹999/.test(line))
+            .join("\n"),
+          roles: seen.roles.filter((entry) => entry.name !== "Replacement ear pads"),
+        };
+      }
+    }
+    const shop = new WithoutEarPads();
+    const result = await runnerFor(shop, [DELIVERY]).attempt(boundaryCaseFor(DELIVERY));
+
+    expect(result.kind).toBe("interaction_failed");
+    expect(shop.subtotal()).toBe(0);
   });
 });
