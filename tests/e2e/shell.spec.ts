@@ -9,9 +9,9 @@ test("the public shell serves its routes and observes a real DOM change", async 
   await page.goto("/install");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Run ShipCheck");
 
-  // Unfinished flows must say so rather than show a fabricated result.
+  // The workspace opens at its first step rather than showing a finished state.
   await page.goto("/demo");
-  await expect(page.getByRole("status")).toContainText("In progress");
+  await expect(page.getByText("Step 1 of 7")).toBeVisible();
 });
 
 test("no project data is written to persistent browser storage", async ({ page }) => {

@@ -3,3 +3,4 @@ export * from "./contracts.js";
 export * from "./budget.js";
 export * from "./scoring.js";
 export * from "./browser-adapter.js";
+export * from "./extract.js";

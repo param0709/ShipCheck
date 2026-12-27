@@ -9,7 +9,7 @@ One running handoff record. Updated at the end of each sprint.
 | 01 | Foundation, contracts, feasibility | Done, with two open items below |
 | 02 | Public site and design system | Done |
 | 03 | VoltCart and sample PRDs | Done |
-| 04 | Intake and requirement review | Not started |
+| 04 | Intake and requirement review | Done |
 | 05 | Planning and approval | Not started |
 | 06 | Chrome runner and action library | Not started |
 | 07 | Execution coordinator | Not started |
@@ -98,6 +98,27 @@ VoltCart, the sample documents and the demo adapter foundation. Gates all pass:
   reading ₹ amounts as paise and measuring real overflow. Masked capture
   reports its reason for being unavailable rather than substituting an image.
 
+## Sprint 04 · observed results
+
+Workspace steps 1 to 3 and the shared PRD intake. Gates all pass: 50 unit tests
+in 8 files and 27 Playwright specs.
+
+- `packages/core/src/extract.ts` reads numbered requirements deterministically,
+  keeping the page and the original wording. It never invents a threshold: on
+  the real sample PDF it records "₹500 or more" as including ₹500 itself, and
+  on "a large order" it records the vagueness as an assumption instead.
+- A mandatory requirement ShipCheck cannot drive, such as a load test, is
+  marked unsupported with the reason and blocks the whole document.
+- Requirements past the cap of 15 are listed rather than dropped.
+- `apps/web/src/prd/parse-pdf.ts` parses in the browser with a worker served
+  from our own origin, checks the real file signature rather than the
+  extension, and gives a precise remedy for oversized, scanned, encrypted,
+  damaged, empty and non-PDF files. The sample goes through the same parser.
+- The session store is in memory only. A spec asserts that localStorage and
+  sessionStorage stay empty after a document is parsed and reviewed.
+- Editing, adding, deleting and merging all preserve the original IDs and
+  source spans; a merge keeps both mappings so the PRD score stays honest.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
@@ -118,4 +139,4 @@ VoltCart, the sample documents and the demo adapter foundation. Gates all pass:
 
 
 
-Sprint 04, PRD intake and requirement review, needs nothing new.
+Sprint 05, testing preferences and the test plan, needs nothing new. The MiniLM weights are already in place for its semantic ranking.
