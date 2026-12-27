@@ -4,6 +4,6 @@
   "installCommand": "npm ci",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
-    { "source": "/((?!assets/|samples/|models/|favicon|.*\\..*).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|samples/|models/|favicon|.*\\..*).*)", "destination": "/index.html" }
   ]
 }

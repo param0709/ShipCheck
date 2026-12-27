@@ -29,7 +29,9 @@ test("the assistant answers from the records and refuses to act", async ({ page 
   await runToReport(page);
   await page.getByRole("button", { name: "AI Assistant" }).click();
   const drawer = page.getByRole("dialog", { name: "AI Assistant" });
-  await expect(drawer.getByText("Lightweight AI")).toBeVisible();
+  // Nothing is offered as a badge any more, and nothing is sent before consent.
+  await expect(drawer.getByText("Nothing is sent anywhere")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Allow Gemini for this session" })).toBeVisible();
 
   const failed = await ask(page, "What failed?");
   expect(failed).toMatch(/defects? (was|were) confirmed/);
@@ -53,14 +55,37 @@ test("the assistant answers from the records and refuses to act", async ({ page 
   await expect(page.getByRole("dialog", { name: "AI Assistant" })).toBeHidden();
   await expect(page.getByRole("dialog")).toContainText("Steps to reproduce");
 
-  // The optional local model is offered, never assumed, and says so when absent.
+  // The exact question a reader asks, answered from the records alone.
   await page.getByRole("button", { name: "AI Assistant" }).click();
-  await page.getByRole("button", { name: "Optional local model" }).click();
-  await page.getByRole("textbox", { name: "Local model address" }).fill("http://127.0.0.1:1");
-  await page.getByRole("button", { name: "Check" }).click();
-  await expect(page.getByRole("dialog", { name: "AI Assistant" }).getByRole("status")).toContainText(
-    /No local model service|did not answer/,
-  );
+  const summary = await ask(page, "summarise the report to me");
+  expect(summary).toMatch(/approved requirements/);
+  expect(summary).toMatch(/no release recommendation/);
+});
+
+/** The written answer is an upgrade, never the only source, and never silent. */
+test("consent is asked for once, and the records answer when Gemini cannot", async ({ page }) => {
+  await runToReport(page);
+  await page.getByRole("button", { name: "AI Assistant" }).click();
+  const drawer = page.getByRole("dialog", { name: "AI Assistant" });
+
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/assistant")) calls.push(request.url());
+  });
+
+  await ask(page, "summarise the report to me");
+  expect(calls, "nothing leaves the browser before consent").toHaveLength(0);
+
+  await drawer.getByRole("button", { name: "Allow Gemini for this session" }).click();
+  await expect(drawer.getByText("written by Google Gemini")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Allow Gemini for this session" })).toHaveCount(0);
+
+  // This preview server carries no function, so the answer falls back and says so.
+  await page.getByRole("textbox", { name: "Ask about this project" }).fill("summarise the report to me");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(drawer.getByText(/Answered from the records instead/)).toBeVisible({ timeout: 35_000 });
+  expect(calls.length, "the service is asked once consent is given").toBeGreaterThan(0);
+  expect(await drawer.innerText()).toMatch(/approved requirements/);
 });
 
 /** A24. One real PDF per request, from the same snapshot the screen shows. */

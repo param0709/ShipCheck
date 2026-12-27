@@ -5,6 +5,7 @@
     { "path": "./packages/voltcart" },
     { "path": "./packages/intelligence" },
     { "path": "./apps/agent" },
-    { "path": "./apps/web" }
+    { "path": "./apps/web" },
+    { "path": "./api" }
   ]
 }

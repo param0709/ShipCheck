@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   answerQuestion,
   buildReport,
-  modeLabel,
   type AssistantContext,
   type Outcome,
   type Requirement,
@@ -163,8 +162,31 @@ describe("the project assistant", () => {
       rank: (_query, items) => items.map(() => 0.9),
     });
     expect(semantic.text).toBe(lexical.text);
-    expect(modeLabel("lexical")).toBe("Lightweight AI");
-    expect(modeLabel("semantic")).toBe("Semantic AI");
-    expect(modeLabel("local_model")).toBe("Local model");
+  });
+});
+
+describe("the summary a reader asks for in their own words", () => {
+  it("answers “summarise the report to me” from the records", () => {
+    for (const asked of [
+      "summarise the report to me",
+      "Summarise the report to me",
+      "give me an overview of the results",
+      "summarize the report",
+    ]) {
+      const answer = answerQuestion(asked, withReport());
+      expect(answer.refusal, asked).toBeNull();
+      expect(answer.text, asked).toMatch(/approved requirements/);
+      expect(answer.text, asked).toMatch(/no release recommendation/);
+    }
+  });
+
+  it("says there is nothing to summarise before a run", () => {
+    const answer = answerQuestion("summarise the report to me", {
+      projectName: "VoltCart",
+      requirements: [],
+      cases: [],
+      report: null,
+    });
+    expect(answer.text).toMatch(/No run has finished/);
   });
 });

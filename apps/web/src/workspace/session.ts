@@ -45,6 +45,11 @@ export interface SessionState {
   readonly error: string | null;
 
   readonly categories: readonly Requirement["category"][];
+  /**
+   * The size every test runs at. Desktop is the only one offered, so this is
+   * not a choice on screen; the engine still supports a second size, and a
+   * rerun keeps whatever its cases were planned at.
+   */
   readonly viewports: readonly Viewport[];
   readonly cases: readonly TestCase[];
   readonly gaps: readonly { readonly requirementId: string; readonly reason: string }[];
@@ -66,8 +71,12 @@ export interface SessionState {
   readonly assistantOpen: boolean;
   /** Set when a citation is followed, read and cleared by the report. */
   readonly focus: { readonly kind: "requirement" | "case" | "defect"; readonly id: string } | null;
-  /** An optional llama.cpp service the person started themselves, on loopback. */
-  readonly localEndpoint: string | null;
+  /**
+   * Whether this project's records may be sent to the Gemini service for
+   * wording. Off until the person says yes, asked once per session, and never
+   * written to storage.
+   */
+  readonly aiConsent: boolean;
 
   /** Opens a clean session for this mode, or keeps the one already open in it. */
   enter: (mode: "demo" | "external") => void;
@@ -81,14 +90,13 @@ export interface SessionState {
   deleteRequirement: (id: string) => void;
   mergeRequirements: (intoId: string, fromId: string) => void;
   toggleCategory: (category: Requirement["category"]) => void;
-  toggleViewport: (viewport: Viewport) => void;
   generatePlan: () => void;
   toggleCase: (id: string) => void;
   removeCase: (id: string) => void;
   setRanker: (mode: "semantic" | "limited", reason: string) => void;
   toggleAssistant: (open?: boolean) => void;
   setFocus: (focus: SessionState["focus"]) => void;
-  setLocalEndpoint: (endpoint: string | null) => void;
+  setAiConsent: (allowed: boolean) => void;
   approve: () => void;
   finishRun: (snapshot: RunSnapshot) => void;
   /** Reopens the plan for a fresh approval of a narrower scope. */
@@ -137,7 +145,7 @@ function base(mode: "demo" | "external"): SessionData {
       "Limited functionality: the local model has not been loaded yet, so ranking uses wording alone.",
     assistantOpen: false,
     focus: null,
-    localEndpoint: null,
+    aiConsent: false,
   };
 }
 
@@ -265,16 +273,6 @@ export const useSession = create<SessionState>((set, get) => ({
       categories: state.categories.includes(category)
         ? state.categories.filter((item) => item !== category)
         : [...state.categories, category],
-    }));
-  },
-
-  toggleViewport: (viewport) => {
-    set((state) => ({
-      cases: [],
-      gaps: [],
-      viewports: state.viewports.includes(viewport)
-        ? state.viewports.filter((item) => item !== viewport)
-        : [...state.viewports, viewport],
     }));
   },
 
@@ -422,8 +420,8 @@ export const useSession = create<SessionState>((set, get) => ({
     set({ focus });
   },
 
-  setLocalEndpoint: (endpoint) => {
-    set({ localEndpoint: endpoint });
+  setAiConsent: (allowed) => {
+    set({ aiConsent: allowed });
   },
 
   reset: () => {

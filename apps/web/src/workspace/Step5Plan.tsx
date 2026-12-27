@@ -190,16 +190,7 @@ export function Step5Plan(): JSX.Element {
             {summary.selectedCases} tests selected · {groups.length} requirements
           </p>
         </div>
-        <p className="rounded-card border border-hairline px-3 py-2 text-xs text-muted">
-          {session.rankerMode === "semantic" ? "Lightweight AI" : "Limited functionality"}
-        </p>
       </div>
-
-      {session.rankerMode === "limited" ? (
-        <p role="status" className="mt-4 rounded-card bg-[#FFFAEB] px-4 py-3 text-sm text-[#B54708]">
-          {session.rankerReason}
-        </p>
-      ) : null}
 
       {session.gaps.length > 0 ? (
         <details className="mt-5 rounded-card border border-hairline p-4">

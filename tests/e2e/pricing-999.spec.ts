@@ -21,7 +21,6 @@ test("the two ₹999 cases run on a ₹999 cart and both pass", async ({ page })
 
   await page.getByRole("button", { name: "Continue to testing preferences" }).click();
   await page.getByRole("checkbox", { name: /Business rules/ }).check();
-  await expect(page.getByRole("checkbox", { name: /Desktop/ })).toBeChecked();
   await page.getByRole("button", { name: "Generate test plan" }).click();
 
   // Approve only the two cases the brief names: the exact ₹999 input under

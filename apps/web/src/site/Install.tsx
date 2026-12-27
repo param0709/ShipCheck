@@ -64,12 +64,10 @@ export function Install(): JSX.Element {
             stop it.
           </p>
           <p className="text-muted">
-            Two things are optional and neither is downloaded for you.{" "}
+            One thing is optional and it is not downloaded for you.{" "}
             <code className="rounded bg-[#F2F4F7] px-1 font-mono text-sm">npm run fetch:model</code>{" "}
             fetches the 23 MB ranking model, after which controls are matched by meaning rather than
-            by wording alone. If you already run llama.cpp on this machine, the assistant can be
-            pointed at it from the drawer to word its answers; every figure it writes is checked
-            against the report first.
+            by wording alone.
           </p>
         </div>
       </Section>

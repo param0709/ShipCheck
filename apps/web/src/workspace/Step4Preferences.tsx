@@ -1,4 +1,4 @@
-import type { Requirement, Viewport } from "@shipcheck/core";
+import type { Requirement } from "@shipcheck/core";
 import { useSession } from "./session.js";
 
 /** Plain line icons, drawn here so the page carries no icon dependency. */
@@ -73,13 +73,8 @@ const TILES: readonly {
   { id: "business_rules", label: "Business rules", note: "Thresholds, caps and totals, in exact amounts." },
   { id: "form_validation", label: "Form validation", note: "What a field accepts and what it refuses." },
   { id: "end_to_end", label: "End to end", note: "A journey of several steps, held together." },
-  { id: "responsive", label: "Responsive", note: "The same check at a second viewport." },
+  { id: "responsive", label: "Responsive", note: "Layout and overflow at 1440 × 900." },
   { id: "regression", label: "Regression", note: "Compare against the run before this one." },
-];
-
-const VIEWPORTS: readonly { readonly id: Viewport; readonly label: string; readonly icon: string }[] = [
-  { id: "desktop", label: "Desktop · 1440 × 900", icon: "responsive" },
-  { id: "mobile", label: "Mobile · 390 × 844", icon: "form_validation" },
 ];
 
 export function Step4Preferences(): JSX.Element {
@@ -141,44 +136,6 @@ export function Step4Preferences(): JSX.Element {
         </div>
       </fieldset>
 
-      <fieldset className="mt-10 border-t border-hairline pt-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <legend className="text-base font-bold">Viewports</legend>
-            <p className="mt-1 text-sm text-muted">
-              Simulated sizes, not physical devices. Each viewport a test runs at uses one of the 20
-              slots.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            {VIEWPORTS.map((viewport) => (
-              <div
-                key={viewport.id}
-                className={`flex items-center gap-2 rounded-card border px-4 py-3 ${
-                  session.viewports.includes(viewport.id) ? "border-action bg-[#F5F8FF]" : "border-hairline"
-                }`}
-              >
-                <input
-                  id={`viewport-${viewport.id}`}
-                  type="checkbox"
-                  checked={session.viewports.includes(viewport.id)}
-                  onChange={() => {
-                    session.toggleViewport(viewport.id);
-                  }}
-                  className="h-4 w-4 accent-[#0055FF]"
-                />
-                <label htmlFor={`viewport-${viewport.id}`} className="flex items-center gap-2 text-sm">
-                  <span className="text-muted">
-                    <Icon name={viewport.icon} />
-                  </span>
-                  {viewport.label}
-                </label>
-              </div>
-            ))}
-          </div>
-        </div>
-      </fieldset>
-
       {session.categories.length === 0 ? (
         <p role="status" className="mt-6 rounded-card bg-[#FFFAEB] px-4 py-3 text-sm text-[#B54708]">
           Select at least one category. With none selected there is nothing to plan.
@@ -197,7 +154,7 @@ export function Step4Preferences(): JSX.Element {
         </button>
         <button
           type="button"
-          disabled={session.categories.length === 0 || session.viewports.length === 0}
+          disabled={session.categories.length === 0}
           onClick={() => {
             session.generatePlan();
           }}

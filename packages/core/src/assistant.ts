@@ -9,7 +9,6 @@ import { formatPercent } from "./scoring.js";
  * measured.
  */
 
-export type AssistantMode = "lexical" | "semantic" | "local_model";
 
 export interface Citation {
   readonly kind: "requirement" | "case" | "defect" | "document";
@@ -38,7 +37,8 @@ export interface AssistantContext {
 
 const CHANGE = /\b(edit|change|update|rewrite|add|remove|delete|merge|approve|fix|implement)\b/iu;
 const EXECUTE = /\b(run|rerun|re-run|start|launch|execute|test it|retry)\b/iu;
-const RESULT_WORDS = /\b(fail|failed|failure|defect|bug|pass|passed|result|score|summary|unchecked|outcome)\b/iu;
+const RESULT_WORDS =
+  /\b(fail|failed|failure|defect|bug|pass|passed|result|score|summary|summarise|summarize|report|overview|unchecked|outcome)\b/iu;
 
 function idsIn(question: string): readonly string[] {
   return [...question.matchAll(/\b(?:TC|R|DEF|N)-?\d+[a-z]?\b/giu)].map((match) =>
@@ -270,7 +270,12 @@ export function answerQuestion(question: string, context: AssistantContext): Ass
     };
   }
 
-  if (report !== null && /\b(score|result|summary|how did|overall|coverage|pass rate)\b/iu.test(asked)) {
+  if (
+    report !== null &&
+    /\b(score|result|summary|summarise|summarize|report|overview|how did|how many|overall|coverage|pass rate)\b/iu.test(
+      asked,
+    )
+  ) {
     return {
       text: `${report.projectName} satisfied ${String(report.scores.satisfied)} of ${String(report.scores.approvedCount)} approved requirements, which is ${formatPercent(report.scores.approvedScope)} of the approved scope and ${formatPercent(report.scores.prdFulfilment)} of the PRD. ${String(report.scores.passedCases)} of ${String(report.scores.scheduledCases)} tests passed, ${String(report.scores.failedCases)} failed and ${String(report.scores.uncheckedCases)} are unchecked, over ${formatDuration(report.durationMs)} of testing. The verified pass rate is ${formatPercent(report.scores.verifiedPassRate, 2)}. I report what was observed and give no release recommendation.`,
       citations: [],
@@ -290,8 +295,3 @@ export function answerQuestion(question: string, context: AssistantContext): Ass
   };
 }
 
-export function modeLabel(mode: AssistantMode): string {
-  if (mode === "semantic") return "Semantic AI";
-  if (mode === "local_model") return "Local model";
-  return "Lightweight AI";
-}
