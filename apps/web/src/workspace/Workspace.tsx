@@ -1,3 +1,4 @@
+import { Step7Report } from "../report/Step7Report.js";
 import { Samples } from "../site/Samples.js";
 import { Step1Details } from "./Step1Details.js";
 import { Step2Upload } from "./Step2Upload.js";
@@ -74,6 +75,7 @@ export function Workspace(): JSX.Element {
           {session.step === 4 ? <Step4Preferences /> : null}
           {session.step === 5 ? <Step5Plan /> : null}
           {session.step === 6 ? <Step6Run /> : null}
+          {session.step === 7 ? <Step7Report /> : null}
         </div>
         {sideBySide && session.mode === "demo" ? <ShopPreview /> : null}
       </div>

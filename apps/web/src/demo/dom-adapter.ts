@@ -148,12 +148,87 @@ export class DomAdapter implements BrowserAdapter {
     return { horizontalOverflowPx: Math.max(0, root.scrollWidth - root.clientWidth) };
   }
 
+  /**
+   * Rasterises the shop as it stands, with every typed value masked first.
+   * The page is drawn into an SVG foreignObject and then onto a canvas, which
+   * works because the frame is same-origin and the shop loads no outside
+   * images. If anything about that fails the run keeps the redacted
+   * observation instead and the report says why. No stock image is ever
+   * substituted for a capture that did not happen.
+   */
   async captureMasked(): Promise<{ ref: string } | { unavailableReason: string }> {
-    // Rasterising a cross-document tree is not reliable in every browser. When
-    // it is not possible, the run keeps the redacted observation instead and the
-    // report says "Screenshot unavailable". No stock image is ever substituted.
-    await Promise.resolve();
-    return { unavailableReason: "In-page capture arrives with the runner in Sprint 06" };
+    try {
+      const document_ = this.#document;
+      const body = document_.body;
+      if (body === null) return { unavailableReason: "Screenshot unavailable: the page was blank" };
+      const width = Math.min(body.scrollWidth || 1440, 1440);
+      const height = Math.min(Math.max(body.scrollHeight, 1), 1400);
+
+      const clone = body.cloneNode(true) as HTMLElement;
+      for (const field of clone.querySelectorAll("input, textarea")) {
+        const typed = field.getAttribute("value") ?? "";
+        if (typed !== "") field.setAttribute("value", "•".repeat(Math.min(typed.length, 12)));
+      }
+      // The live values live on the property, not the attribute, so they are
+      // copied across from the real page in the same masked form.
+      const live = [...document_.querySelectorAll("input, textarea")];
+      [...clone.querySelectorAll("input, textarea")].forEach((field, index) => {
+        const source = live[index];
+        const value = source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement
+          ? source.value
+          : "";
+        field.setAttribute("value", value === "" ? "" : "•".repeat(Math.min(value.length, 12)));
+      });
+
+      const css = [...document_.styleSheets]
+        .map((sheet) => {
+          try {
+            return [...sheet.cssRules].map((rule) => rule.cssText).join("\n");
+          } catch {
+            return "";
+          }
+        })
+        .join("\n")
+        // A web font cannot load inside an SVG image, so it is left out and the
+        // capture falls back to a system face rather than rendering nothing.
+        .replace(/@font-face\s*\{[^}]*\}/gu, "");
+
+      // An SVG image is parsed as XML, so the page is serialised as XML and the
+      // stylesheet is wrapped, rather than pasted in as HTML that would not parse.
+      const holder = document_.createElementNS("http://www.w3.org/1999/xhtml", "div");
+      while (clone.firstChild !== null) holder.appendChild(clone.firstChild);
+      const xml = new XMLSerializer().serializeToString(holder);
+      const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${String(width)}px;background:#ffffff"><style><![CDATA[${css}]]></style>${xml}</div></foreignObject></svg>`;
+      const source = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+
+      const image = new Image(width, height);
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => {
+          resolve();
+        };
+        image.onerror = () => {
+          reject(new Error("the page could not be drawn"));
+        };
+        image.src = source;
+      });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (context === null) return { unavailableReason: "Screenshot unavailable: no canvas" };
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      return { ref: canvas.toDataURL("image/jpeg", 0.6) };
+    } catch (error) {
+      return {
+        unavailableReason:
+          error instanceof Error
+            ? `Screenshot unavailable: ${error.message}`
+            : "Screenshot unavailable",
+      };
+    }
   }
 
   #find(

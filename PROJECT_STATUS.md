@@ -13,7 +13,7 @@ One running handoff record. Updated at the end of each sprint.
 | 05 | Planning and approval | Done |
 | 06 | Chrome runner and action library | Done |
 | 07 | Execution coordinator | Done |
-| 08 | Results, defects, reruns | Not started |
+| 08 | Results, defects, reruns | Done |
 | 09 | Assistant and PDF export | Not started |
 | 10 | Release | Not started |
 
@@ -250,12 +250,53 @@ build:public` were run end to end to prove it.
    `.vercelignore` have been written fresh; both exclude `plan/`,
    `START_HERE.md`, uploads, captures and models.
 
+## Sprint 08 · observed results
+
+Commands run from the root: `npm run typecheck`, `npx eslint .`,
+`npx vitest run`, `npm run build:public`, `npx playwright test --trace off`,
+all through `npm run verify`. Observed: 14 unit files, 103 tests passed;
+51 browser specs passed; build clean.
+
+One report snapshot is built in `packages/core/src/report.ts` and nothing
+downstream recomputes a figure, so the screen, the assistant and the export
+cannot disagree. Measured on a full demo run of the VoltCart PRD, every
+category selected:
+
+- 18 tests scheduled from 10 requirements, 3 passed, 15 failed, 0 unchecked.
+  Verified pass rate 16.67%, verification coverage 100%, 17% of all tests
+  passed. Approved scope 0% and overall PRD 0%, because every requirement
+  in this shop has at least one confirmed failure: a seeded shop scores
+  badly on purpose, and the figure is measured, not written in.
+- 15 confirmed failures group into 10 defects. The SAVE10 cap group covers
+  five cases, including the adaptive boundary case, which is what grouping
+  by equivalent expected and observed wording is for.
+- Severity: 5 high, 5 medium, 0 low. Severity never changes fulfilment.
+- The executive summary is generated from those figures and is capped at 100
+  words by dropping whole sentences, so no qualification is ever cut in half.
+  A 101-word candidate is covered by a unit test.
+
+Reruns: all, failed, unchecked or selected. A rerun narrows the scope and
+hands the plan back for a fresh approval; it never starts by itself, and an
+empty scope says so instead of starting. Results the rerun did not retest are
+carried over, marked stale, and excluded from the comparison, so no old
+result is ever counted as freshly tested.
+
+Demo evidence is now real. The shop is serialised as XML into an SVG
+foreignObject and drawn to a canvas, with every typed value masked first, so
+the demo report carries actual masked screenshots with a lightbox rather than
+an apology. Where a capture genuinely fails, the panel says so and no stock
+image is substituted.
+
+Checked at 1440, 768 and 390 px: no horizontal overflow on the report or with
+the evidence panel open.
+
+Honestly labelled as not yet built: Download PDF and the assistant, both
+Sprint 09. Their controls are switched off rather than faked.
+
 ## Next dependency
 
-
-
-Sprint 08, results and defects, needs nothing new. The run snapshot it will
-read is already typed, immutable and finalised for a fully processed run.
+Sprint 09, the assistant and the PDF export, needs nothing new. Both read the
+report snapshot this sprint produced.
 
 Pending on the owner's Mac: an external run end to end from the installed
 app, with a visible Chrome window. Everything here ran headless in a Linux

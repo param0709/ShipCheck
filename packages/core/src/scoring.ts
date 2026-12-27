@@ -48,6 +48,8 @@ export interface RunScores {
   readonly approvedScope: number | null;
   /** Satisfied original requirements over every requirement extracted from the PRD. */
   readonly prdFulfilment: number | null;
+  /** Satisfied requirements that came from the PDF rather than from an edit. */
+  readonly satisfiedOriginals: number;
   readonly approvedCount: number;
   readonly originalCount: number;
   readonly excludedCount: number;
@@ -78,6 +80,14 @@ export function scoreRun(
   const byCase = new Map(outcomes.map((outcome) => [outcome.caseId, outcome]));
   const scores = requirements.map((requirement) => scoreRequirement(requirement, cases, byCase));
 
+  const byRequirement = new Map(scores.map((score) => [score.requirementId, score]));
+  // An item typed in by hand has no source span, so it counts towards the
+  // approved scope only. The PRD score keeps its own, stable denominator.
+  const originals = requirements.filter((requirement) => requirement.sourceSpans.length > 0);
+  const satisfiedOriginals = originals.filter(
+    (requirement) => byRequirement.get(requirement.id)?.status === "satisfied",
+  ).length;
+
   const approved = scores.filter((score) => score.status !== "excluded");
   const satisfied = approved.filter((score) => score.status === "satisfied").length;
   const failed = approved.filter((score) => score.status === "failed").length;
@@ -96,11 +106,12 @@ export function scoreRun(
 
   return {
     approvedScope: ratio(satisfied, approved.length),
-    prdFulfilment: ratio(satisfied, requirements.length),
+    prdFulfilment: ratio(satisfiedOriginals, originals.length),
     approvedCount: approved.length,
-    originalCount: requirements.length,
+    originalCount: originals.length,
     excludedCount: requirements.length - approved.length,
     satisfied,
+    satisfiedOriginals,
     failed,
     uncheckedRequirements,
     verifiedPassRate: ratio(passedCases, verified),

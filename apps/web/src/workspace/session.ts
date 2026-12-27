@@ -2,16 +2,21 @@ import { create } from "zustand";
 import {
   BUDGET,
   approvedRunEnvelopeSchema,
+  buildReport,
   extractRequirements,
   planTests,
   type ApprovedRunEnvelope,
   type ExtractionResult,
+  type Outcome,
   type PageText,
+  type ReportSnapshot,
   type Requirement,
   type RunSnapshot,
   type TestCase,
   type Viewport,
 } from "@shipcheck/core";
+
+export type RerunScope = "all" | "failed" | "unchecked" | "selected";
 
 export type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
@@ -43,6 +48,13 @@ export interface SessionState {
   /** Set once, at approval. Nothing may run outside it. */
   readonly envelope: ApprovedRunEnvelope | null;
   readonly snapshot: RunSnapshot | null;
+  /** The one report every screen, the assistant and the export read from. */
+  readonly report: ReportSnapshot | null;
+  readonly previousReport: ReportSnapshot | null;
+  /** Results carried over from an earlier run, never counted as freshly tested. */
+  readonly staleCaseIds: readonly string[];
+  readonly outcomes: readonly Outcome[];
+  readonly runNumber: number;
   readonly revision: number;
   readonly rankerMode: "semantic" | "limited";
   readonly rankerReason: string;
@@ -65,6 +77,8 @@ export interface SessionState {
   setRanker: (mode: "semantic" | "limited", reason: string) => void;
   approve: () => void;
   finishRun: (snapshot: RunSnapshot) => void;
+  /** Reopens the plan for a fresh approval of a narrower scope. */
+  rerun: (scope: RerunScope, ids?: readonly string[]) => boolean;
   reset: () => void;
 }
 
@@ -98,6 +112,11 @@ function base(mode: "demo" | "external"): SessionData {
     hasCompletedRun: false,
     envelope: null,
     snapshot: null,
+    report: null,
+    previousReport: null,
+    staleCaseIds: [],
+    outcomes: [],
+    runNumber: 0,
     revision: 0,
     rankerMode: "limited",
     rankerReason:
@@ -304,8 +323,75 @@ export const useSession = create<SessionState>((set, get) => ({
     set({ envelope, revision, snapshot: null, step: 6 });
   },
 
+  /**
+   * One report snapshot is built here and nowhere else. A case that this run
+   * did not touch keeps its earlier result, marked stale, so no old figure is
+   * ever presented as freshly measured.
+   */
   finishRun: (snapshot) => {
-    set({ snapshot, hasCompletedRun: true, cases: snapshot.cases });
+    const state = get();
+    const fresh = new Set(snapshot.outcomes.map((outcome) => outcome.caseId));
+    const carried = state.outcomes.filter((outcome) => !fresh.has(outcome.caseId));
+    const outcomes = [...carried, ...snapshot.outcomes];
+    const ran = new Map(snapshot.cases.map((testCase) => [testCase.id, testCase]));
+    const cases: TestCase[] = state.cases.map((testCase) => {
+      const run = ran.get(testCase.id);
+      return run ?? { ...testCase, selected: carried.some((o) => o.caseId === testCase.id) };
+    });
+    for (const added of snapshot.cases) {
+      if (!cases.some((testCase) => testCase.id === added.id)) cases.push(added);
+    }
+    const staleCaseIds = carried
+      .map((outcome) => outcome.caseId)
+      .filter((caseId) => cases.some((testCase) => testCase.id === caseId));
+    const runNumber = state.runNumber + 1;
+    const report = buildReport({
+      runId: snapshot.runId,
+      runNumber,
+      projectName: state.projectName === "" ? "This site" : state.projectName,
+      mode: state.mode,
+      origin: state.url,
+      state: snapshot.state,
+      startedAt: snapshot.startedAt,
+      finishedAt: snapshot.finishedAt,
+      durationMs: snapshot.activeMs,
+      requirements: state.requirements,
+      cases,
+      outcomes,
+      events: snapshot.events,
+      previous: state.report,
+      staleCaseIds,
+    });
+    set({
+      snapshot,
+      hasCompletedRun: true,
+      cases,
+      outcomes,
+      staleCaseIds,
+      runNumber,
+      previousReport: state.report,
+      report,
+    });
+  },
+
+  /**
+   * A rerun never starts by itself. It narrows the scope and hands the plan
+   * back for a fresh approval, and an empty scope cannot start at all.
+   */
+  rerun: (scope, ids = []) => {
+    const state = get();
+    const chosen = new Set(ids);
+    const inScope = (testCase: TestCase): boolean => {
+      const outcome = state.outcomes.find((item) => item.caseId === testCase.id);
+      if (scope === "all") return true;
+      if (scope === "selected") return chosen.has(testCase.id);
+      if (scope === "failed") return outcome?.status === "failed";
+      return outcome?.status === "unchecked";
+    };
+    const cases = state.cases.map((testCase) => ({ ...testCase, selected: inScope(testCase) }));
+    if (!cases.some((testCase) => testCase.selected)) return false;
+    set({ cases, envelope: null, snapshot: null, step: 5 });
+    return true;
   },
 
   setRanker: (mode, reason) => {
