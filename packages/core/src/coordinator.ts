@@ -2,10 +2,10 @@ import { canAddAdaptiveCase } from "./budget.js";
 import type { ApprovedRunEnvelope, Outcome, RunEvent, RunState, TestCase } from "./contracts.js";
 
 export type AttemptResult =
-  | { kind: "match"; expected: string; observed: string; evidenceRef?: string }
-  | { kind: "mismatch"; expected: string; observed: string; evidenceRef?: string }
-  | { kind: "interaction_failed"; reason: string }
-  | { kind: "blocked"; reason: string };
+  | { kind: "match"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
+  | { kind: "mismatch"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
+  | { kind: "interaction_failed"; reason: string; actions?: readonly string[] }
+  | { kind: "blocked"; reason: string; actions?: readonly string[] };
 
 export interface CaseRunner {
   /**
@@ -303,6 +303,7 @@ export class Coordinator {
         durationMs: spent(),
         retries,
         confirmed: false,
+        ...(last?.actions === undefined ? {} : { actions: [...last.actions] }),
       });
       return;
     }
@@ -317,6 +318,7 @@ export class Coordinator {
         durationMs: spent(),
         retries,
         confirmed: false,
+        ...(last.actions === undefined ? {} : { actions: [...last.actions] }),
       });
       return;
     }
@@ -331,6 +333,7 @@ export class Coordinator {
         retries,
         confirmed: false,
         ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+        ...(last.actions === undefined ? {} : { actions: [...last.actions] }),
       });
       this.#maybePropose(testCase, last);
       return;
@@ -376,6 +379,8 @@ export class Coordinator {
         retries,
         confirmed: true,
         ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+        // The steps of the replay, which is the run a reader can repeat.
+        ...(repeat.actions === undefined ? {} : { actions: [...repeat.actions] }),
       });
       this.#maybePropose(testCase, last);
       return;

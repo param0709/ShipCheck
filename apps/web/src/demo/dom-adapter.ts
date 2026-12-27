@@ -139,7 +139,18 @@ export class DomAdapter implements BrowserAdapter {
     if (!isSelect(element)) {
       return { ok: false, refusal: "target_not_found", detail: "That control has no options" };
     }
-    setValue(element, value);
+    // A person picks an option by the words they can see. A select is set by
+    // its option's value, which is usually something else entirely, so the
+    // label is resolved here rather than assumed to be the value.
+    const options = [...element.options];
+    const match =
+      options.find((option) => option.label.trim() === value.trim()) ??
+      options.find((option) => option.text.trim() === value.trim()) ??
+      options.find((option) => option.value === value);
+    if (match === undefined) {
+      return { ok: false, refusal: "target_not_found", detail: `No option reads “${value}”` };
+    }
+    setValue(element, match.value);
     return { ok: true, observation: await this.observe() };
   }
 

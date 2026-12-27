@@ -20,12 +20,34 @@ test("a shopper can search, add, apply a coupon and reach a confirmation", async
   await expect(page.getByRole("status")).toContainText("Nothing was charged");
 });
 
-test("reset returns the shop to a clean state", async ({ page }) => {
+test("reset returns the shop to a clean state, twice over", async ({ page }) => {
   await page.goto("/voltcart");
-  await page.getByRole("button", { name: "Add to cart" }).first().click();
-  await expect(page.getByText("Your cart is empty")).toHaveCount(0);
-  await page.getByRole("button", { name: "Reset shop" }).click();
-  await expect(page.getByText("Your cart is empty")).toBeVisible();
+
+  for (const pass of [1, 2]) {
+    // Leave something behind in every part of the shop that holds state.
+    await page.getByRole("button", { name: "Add to cart" }).first().click();
+    await page.getByRole("spinbutton").first().fill("3");
+    await page.getByLabel("Search products").fill("cable");
+    await page.getByLabel("Category").selectOption({ label: "Audio" });
+    await page.getByLabel("Sort by").selectOption({ label: "Price: low to high" });
+    await page.getByLabel("Coupon code").fill("SAVE10");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await page.getByLabel("Delivery pincode").fill("123");
+    await page.getByLabel("Email address").fill("not-an-email");
+    await page.getByRole("button", { name: /Place order/i }).click();
+    await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Reset shop" }).click();
+
+    await expect(page.getByText("Your cart is empty"), `pass ${String(pass)}`).toBeVisible();
+    await expect(page.getByLabel("Search products")).toHaveValue("");
+    await expect(page.getByLabel("Category")).toHaveValue("All");
+    await expect(page.getByLabel("Sort by")).toHaveValue("relevance");
+    await expect(page.getByLabel("Coupon code")).toHaveValue("");
+    await expect(page.getByLabel("Delivery pincode")).toHaveValue("");
+    await expect(page.getByLabel("Email address")).toHaveValue("");
+    await expect(page.getByText("Enter a valid email address.")).toHaveCount(0);
+  }
 });
 
 test("the shop exposes no hint of what is wrong with it", async ({ page }) => {

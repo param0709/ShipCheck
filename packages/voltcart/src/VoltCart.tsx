@@ -134,6 +134,9 @@ export function VoltCart(): JSX.Element {
   const [open, setOpen] = useState<Product | null>(null);
   const [couponInput, setCouponInput] = useState("");
   const [pincodeInput, setPincodeInput] = useState("");
+  // Bumped on reset, which remounts the checkout form so its own field and
+  // its validation message start clean too.
+  const [resetCount, setResetCount] = useState(0);
   const products = visibleProducts(state);
 
   return (
@@ -210,6 +213,7 @@ export function VoltCart(): JSX.Element {
             setOpen(null);
             setCouponInput("");
             setPincodeInput("");
+            setResetCount((count) => count + 1);
           }}
           className="rounded border border-[#E4E7EC] px-3 py-2 text-sm"
         >
@@ -388,6 +392,7 @@ export function VoltCart(): JSX.Element {
           </dl>
 
           <Checkout
+            key={resetCount}
             state={state}
             onPlaceOrder={() => {
               dispatch({ type: "placeOrder" });

@@ -156,6 +156,12 @@ export const outcomeSchema = z.object({
   confirmed: z.boolean(),
   evidenceRef: z.string().optional(),
   explanation: z.string(),
+  /**
+   * What was actually done on the page, in order and in plain words: the
+   * product, the quantity, the operation and the amounts. Private values are
+   * never written here, only the fact that a field was filled.
+   */
+  actions: z.array(z.string()).optional(),
 });
 
 export const defectSchema = z.object({

@@ -192,12 +192,19 @@ export function reproductionSteps(
   for (const precondition of testCase.preconditions) {
     if (precondition.trim() !== "") steps.push(precondition);
   }
-  const variant = variantOf(testCase);
-  steps.push(
-    variant === ""
-      ? `Work through ${subjectOf(testCase).toLowerCase()}.`
-      : `Work through ${subjectOf(testCase).toLowerCase()}, taking ${variant}.`,
-  );
+  const taken = outcome.actions ?? [];
+  if (taken.length > 0) {
+    // What the agent actually did, in order, with the products and amounts it
+    // used. Anything typed is described rather than quoted.
+    for (const action of taken) steps.push(action);
+  } else {
+    const variant = variantOf(testCase);
+    steps.push(
+      variant === ""
+        ? `Work through ${subjectOf(testCase).toLowerCase()}.`
+        : `Work through ${subjectOf(testCase).toLowerCase()}, taking ${variant}.`,
+    );
+  }
   steps.push(`Compare what the page shows with: ${outcome.expected}.`);
   steps.push(`What ShipCheck saw instead: ${outcome.observed === "" ? "nothing" : outcome.observed}.`);
   return steps;
@@ -448,7 +455,9 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       actual: outcome?.observed ?? "",
       status: outcome?.status ?? (testCase.selected ? "unchecked" : "not_run"),
       durationMs: outcome?.durationMs ?? 0,
-      steps: [...testCase.preconditions, ...testCase.allowedSteps],
+      // The steps a reader can follow: the preconditions, then what was
+      // actually done. The planner's internal step names are not published.
+      steps: [...testCase.preconditions, ...(outcome?.actions ?? [])],
       evidenceRef: outcome?.evidenceRef ?? observation?.evidenceRef ?? null,
       evidenceUnavailableReason: observation?.evidenceUnavailableReason ?? null,
       recoveryAttempts: outcome?.retries ?? 0,

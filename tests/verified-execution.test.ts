@@ -261,3 +261,121 @@ describe("a case is run on the cart it was approved for", () => {
     expect({ subtotal: shop.subtotal(), result }).toMatchObject({ subtotal: 99_900, result: { kind: "match" } });
   });
 });
+
+/**
+ * A catalogue with a sort control. `behaviour` decides what the shop does with
+ * the choice: sort it after a delay, sort it wrongly, or ignore it.
+ */
+class SortableShop implements BrowserAdapter {
+  readonly kind = "demo-dom";
+  private sorted: "no" | "yes" | "wrong" = "no";
+  private pending = 0;
+
+  constructor(private readonly behaviour: "delayed" | "wrong" | "ignored") {}
+
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async reset(): Promise<void> {
+    this.sorted = "no";
+    this.pending = 0;
+  }
+  async measureOverflow(): Promise<{ horizontalOverflowPx: number }> {
+    return { horizontalOverflowPx: 0 };
+  }
+  async captureMasked(): Promise<{ ref: string }> {
+    return { ref: "fixture" };
+  }
+
+  private order(): readonly { name: string; price: number }[] {
+    const items = [
+      { name: "Desk speaker", price: 249_900 },
+      { name: "Braided cable", price: 49_900 },
+      { name: "Carry case", price: 79_900 },
+    ];
+    if (this.sorted === "yes") return [...items].sort((a, b) => a.price - b.price);
+    if (this.sorted === "wrong") return [...items].sort((a, b) => b.price - a.price);
+    return items;
+  }
+
+  async observe(): Promise<Observation> {
+    // The page takes a moment to re-order, as a real one does.
+    if (this.pending > 0) {
+      this.pending -= 1;
+      if (this.pending === 0) this.sorted = this.behaviour === "wrong" ? "wrong" : "yes";
+    }
+    const lines = ["Shop"];
+    for (const item of this.order()) {
+      lines.push(item.name, `₹${(item.price / 100).toLocaleString("en-IN")}`);
+    }
+    return {
+      origin: "http://shop.test/",
+      viewport: "desktop" as Viewport,
+      roles: this.order().map((item) => ({ role: "heading", name: item.name })),
+      controls: [
+        {
+          role: "combobox",
+          name: "Arrange by",
+          value: this.sorted === "no" ? "relevance" : "asc",
+          options: ["Relevance", "Cheapest first", "Dearest first"],
+        },
+      ],
+      visibleText: lines.join("\n"),
+      amountsPaise: this.order().map((item) => item.price),
+      pageState: "Shop",
+      observedAt: new Date().toISOString(),
+    };
+  }
+
+  async click(): Promise<ActionResult> {
+    return { ok: true, observation: await this.observe() };
+  }
+  async fill(): Promise<ActionResult> {
+    return { ok: true, observation: await this.observe() };
+  }
+  async selectOption(_target: SemanticTarget, value: string): Promise<ActionResult> {
+    if (this.behaviour !== "ignored" && /cheap/i.test(value)) this.pending = 2;
+    return { ok: true, observation: await this.observe() };
+  }
+}
+
+const SORT = requirement({
+  id: "R04",
+  text: "Sort by price, low to high",
+  expected: "Choosing the cheapest-first option lists the products by price, cheapest first.",
+  category: "functional",
+});
+
+function sortCase(): TestCase {
+  return {
+    id: "TC10",
+    requirementIds: ["R04"],
+    title: "Sort by price, low to high: the ordinary case",
+    type: "positive",
+    category: "functional",
+    viewport: "desktop",
+    preconditions: [],
+    allowedSteps: [],
+    expectedOutcome: "the products are listed cheapest first",
+    selected: true,
+    source: "approved",
+  };
+}
+
+describe("sorting is judged on a list that settled", () => {
+  it("passes a correct list that takes a moment to re-order", async () => {
+    const result = await runnerFor(new SortableShop("delayed"), [SORT]).attempt(sortCase());
+    expect(result).toMatchObject({ kind: "match" });
+  });
+
+  it("fails a list that is visibly in the wrong order", async () => {
+    const result = await runnerFor(new SortableShop("wrong"), [SORT]).attempt(sortCase());
+    expect(result).toMatchObject({ kind: "mismatch" });
+    expect("observed" in result ? result.observed : "").toContain("₹2,499");
+  });
+
+  it("leaves a choice the shop ignored unchecked, with the reason", async () => {
+    const result = await runnerFor(new SortableShop("ignored"), [SORT]).attempt(sortCase());
+    expect(result.kind).toBe("interaction_failed");
+    expect("reason" in result ? result.reason : "").toContain("changed neither the control nor the page");
+  });
+});

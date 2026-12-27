@@ -219,7 +219,18 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if ((await locator.count()) === 0) {
       return { ok: false, refusal: "target_not_found", detail: `No list named “${target.name}”` };
     }
-    await locator.nth(target.nth ?? 0).selectOption(value);
+    // The agent names the option by its visible words; Playwright is told to
+    // match the label, and falls back to the value for a list that has none.
+    const select = locator.nth(target.nth ?? 0);
+    try {
+      await select.selectOption({ label: value });
+    } catch {
+      try {
+        await select.selectOption(value);
+      } catch {
+        return { ok: false, refusal: "target_not_found", detail: `No option reads “${value}”` };
+      }
+    }
     return { ok: true, observation: await this.observe() };
   }
 

@@ -72,11 +72,12 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         };
       }
 
-      const context: Context = { ...options, requirement, testCase, text, intent, documentText };
+      const context: Context = { ...options, requirement, testCase, text, intent, documentText, trail: [] };
       try {
-        return await RUNNERS[intent](context);
+        const result = await RUNNERS[intent](context);
+        return context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
       } catch (error) {
-        return { kind: "interaction_failed", reason: describeError(error) };
+        return { kind: "interaction_failed", reason: describeError(error), actions: [...context.trail] };
       }
     },
 
@@ -115,6 +116,13 @@ interface Context extends CaseRunnerOptions {
   readonly testCase: TestCase;
   readonly text: string;
   readonly intent: Intent;
+  /** What has been done on the page so far, in order, safe to publish. */
+  readonly trail: string[];
+}
+
+/** Records one safe action. Values a person typed are described, never quoted. */
+function note(context: Context, sentence: string): void {
+  context.trail.push(sentence);
 }
 
 const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
@@ -297,6 +305,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
     );
     const failure = resultToFailure(raised);
     if (failure !== null) return failure;
+    note(context, `Set the quantity of “${plan.item.name}” to ${String(plan.quantity)}.`);
   }
 
   const second = plan.second;
@@ -311,6 +320,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
   if (subtotal === null) {
     return { kind: "interaction_failed", reason: "The cart showed no subtotal, so the setup could not be verified." };
   }
+  note(context, `Read the subtotal before any discount: ${formatPaise(subtotal)}.`);
   if (subtotal !== target.amountPaise) {
     return {
       kind: "interaction_failed",
@@ -547,14 +557,49 @@ async function runSort(context: Context): Promise<AttemptResult> {
   const chosen = await chooseOption(context, "price low to high", /price|cheap|low/i);
   if ("refusal" in chosen) return chosen.refusal;
 
-  const after = await context.adapter.observe();
-  const prices = after.amountsPaise.filter((amount) => amount > 0);
+  // The control must actually be on the option that was chosen. A select that
+  // ignored the choice is a limitation, not a sorted or an unsorted list.
+  const after = await settled(context);
+  if (after === null) {
+    return {
+      kind: "interaction_failed",
+      reason: `The page kept changing after choosing “${chosen.option}”, so the order was never read from a settled list.`,
+    };
+  }
+  // A select reports its own value, which is rarely the words on the option,
+  // so the test is whether anything moved at all: the control's value, or the
+  // page under it. Neither changing means the choice did not take.
+  const control = after.controls.find(
+    (entry) => entry.role === chosen.control.role && entry.name === chosen.control.name,
+  );
+  const valueMoved = control !== undefined && control.value !== chosen.before.value;
+  const pageMoved = after.visibleText !== chosen.before.text;
+  if (!valueMoved && !pageMoved) {
+    return {
+      kind: "interaction_failed",
+      reason:
+        `Choosing “${chosen.option}” in “${chosen.control.name}” changed neither the control nor the ` +
+        `page, so there is no sorted list to judge.`,
+    };
+  }
+
+  // The prices of the products as they are listed, in that order. Totals and
+  // cart lines elsewhere on the page are not part of the ordering.
+  const prices = catalogueItems(after)
+    .map((item) => item.price)
+    .filter((price) => price > 0);
+  if (prices.length < 2) {
+    return {
+      kind: "interaction_failed",
+      reason: "Fewer than two products were listed after sorting, so there is no order to judge.",
+    };
+  }
   const ascending = prices.every((price, index) => index === 0 || price >= (prices[index - 1] ?? 0));
   return compare(
     context,
     `products ordered by price as a number, cheapest first, after choosing “${chosen.option}”`,
     ascending
-      ? "the prices read in ascending order"
+      ? `the prices read ${prices.slice(0, 4).map(formatPaise).join(", ")}, in ascending order`
       : `the prices read ${prices.slice(0, 4).map(formatPaise).join(", ")}`,
     ascending,
   );
@@ -719,13 +764,24 @@ async function addProduct(
   const nth = (item === undefined ? undefined : positions.get(item.name)) ?? 0;
 
   const result = await context.adapter.click({ ...chosen.target, nth });
-  return resultToFailure(result);
+  const failure = resultToFailure(result);
+  if (failure === null) {
+    note(
+      context,
+      item === undefined
+        ? `Press “${chosen.target.name}” on the first product.`
+        : `Add one “${item.name}” at ${formatPaise(item.price)} to the cart.`,
+    );
+  }
+  return failure;
 }
 
 async function applyCoupon(context: Context, code: string): Promise<AttemptResult | null> {
   const typed = await fillByMeaning(context, "coupon code", code);
   if (typed !== null) return typed;
-  return clickByMeaning(context, "button", SYNONYMS["apply_coupon"]?.[0] ?? "apply");
+  const pressed = await clickByMeaning(context, "button", SYNONYMS["apply_coupon"]?.[0] ?? "apply");
+  if (pressed === null) note(context, "Apply the coupon.");
+  return pressed;
 }
 
 async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
@@ -741,7 +797,23 @@ async function fillByMeaning(context: Context, query: string, value: string): Pr
       ? { kind: "blocked", reason: chosen.detail }
       : { kind: "interaction_failed", reason: chosen.detail };
   }
-  return resultToFailure(await context.adapter.fill(chosen.target, value));
+  const failure = resultToFailure(await context.adapter.fill(chosen.target, value));
+  if (failure === null) {
+    // What was typed can be private, so the record says which field was used
+    // and what kind of value went in, never the value itself.
+    note(context, `Type a ${describeValue(query, value)} into “${chosen.target.name}”.`);
+  }
+  return failure;
+}
+
+/** Names the kind of value a field was given, without repeating it. */
+function describeValue(query: string, value: string): string {
+  if (/coupon|promo|voucher/i.test(query)) return `coupon code (${value})`;
+  if (/email/i.test(query)) return "sample email address";
+  if (/pincode|postcode|zip/i.test(query)) return "sample pincode";
+  if (/phone|mobile/i.test(query)) return "sample phone number";
+  if (/name|address/i.test(query)) return "sample entry";
+  return "sample value";
 }
 
 async function clickByMeaning(context: Context, role: string, query: string): Promise<AttemptResult | null> {
@@ -762,7 +834,10 @@ async function chooseOption(
   context: Context,
   query: string,
   optionPattern: RegExp,
-): Promise<{ option: string } | { refusal: AttemptResult }> {
+): Promise<
+  | { option: string; control: Control; before: { value: string; text: string } }
+  | { refusal: AttemptResult }
+> {
   const observation = await context.adapter.observe();
   const selects = observation.controls.filter((control) => control.options.length > 1);
   const candidate = selects.find((select) => select.options.some((option) => optionPattern.test(option)));
@@ -778,10 +853,26 @@ async function chooseOption(
   if (option === undefined) {
     return { refusal: { kind: "interaction_failed", reason: `No option matched “${query}”.` } };
   }
+  const before = { value: candidate.value, text: observation.visibleText };
   const result = await context.adapter.selectOption({ role: candidate.role, name: candidate.name }, option);
   const failure = resultToFailure(result);
   if (failure !== null) return { refusal: failure };
-  return { option };
+  return { option, control: candidate, before };
+}
+
+/**
+ * Waits for the page to stop changing, so a list is read after it has
+ * re-ordered rather than during. Returns the settled observation, or null when
+ * it never settles, which is a limitation to report and not a result.
+ */
+async function settled(context: Context, attempts = 5): Promise<Observation | null> {
+  let previous = await context.adapter.observe();
+  for (let step = 0; step < attempts; step += 1) {
+    const next = await context.adapter.observe();
+    if (next.visibleText === previous.visibleText) return next;
+    previous = next;
+  }
+  return null;
 }
 
 /** Finds the control that offers categories and picks the one the rule names. */
