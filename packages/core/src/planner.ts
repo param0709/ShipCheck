@@ -1,6 +1,7 @@
 import { BUDGET } from "./budget.js";
 import { findThresholds } from "./extract.js";
-import type { Requirement, TestCase, Viewport } from "./contracts.js";
+import type { CaseTarget, Requirement, TestCase, Viewport } from "./contracts.js";
+import { formatPaise } from "./money.js";
 
 export interface PlanInput {
   readonly requirements: readonly Requirement[];
@@ -22,6 +23,8 @@ interface Candidate {
   readonly steps: readonly string[];
   /** 0 is first coverage for a requirement, higher is extra depth. */
   readonly depth: number;
+  /** The exact input this case must be run against, where the rule gives one. */
+  readonly target?: CaseTarget;
 }
 
 /**
@@ -70,6 +73,7 @@ export function planTests(input: PlanInput): PlanResult {
         expectedOutcome: candidate.expected,
         selected: true,
         source: "approved",
+        ...(candidate.target === undefined ? {} : { target: candidate.target }),
       });
       counter += 1;
     }
@@ -108,10 +112,23 @@ function candidatesFor(requirement: Requirement): Candidate[] {
 
   for (const threshold of thresholds) {
     const rupees = (threshold.amount / 100).toLocaleString("en-IN");
+    const target: CaseTarget = {
+      kind: "cart_subtotal",
+      amountPaise: threshold.amount,
+      comparison: "exactly",
+      basis: "before_discounts",
+      currency: "INR",
+      sourceRuleId: requirement.id,
+      ruleOperator: threshold.operator,
+      ruleAmountPaise: threshold.amount,
+    };
     list.push({
       requirement,
       type: "boundary",
-      title: `${subject}: exactly ₹${rupees}`,
+      target,
+      // The label is written from the same value the runner must reach, so the
+      // two can never drift apart.
+      title: `${subject}: exactly ${formatPaise(target.amountPaise)}`,
       expected:
         threshold.operator === "at_least"
           ? `₹${rupees} meets the condition, because the document says ${threshold.phrase}.`

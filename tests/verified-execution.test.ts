@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createCaseRunner,
+  type ActionResult,
+  type BrowserAdapter,
+  type Observation,
+  type Requirement,
+  type SemanticTarget,
+  planTests,
+  type TestCase,
+  type Viewport,
+} from "@shipcheck/core";
+
+/**
+ * A shop with two prices that matter: one item at exactly the ₹999 boundary
+ * and one far above it. It implements only what the rules under test touch,
+ * and it is deliberately correct, so any wrong answer comes from the agent.
+ */
+class FixtureShop implements BrowserAdapter {
+  readonly kind = "demo-dom";
+  private cart: { name: string; price: number; qty: number }[] = [];
+  private coupon = false;
+
+  private static readonly ITEMS = [
+    { name: "Studio headphones", price: 300_000 },
+    { name: "Replacement ear pads", price: 99_900 },
+    { name: "Braided cable", price: 49_900 },
+  ] as const;
+
+  async open(): Promise<void> {}
+  async close(): Promise<void> {}
+  async reset(): Promise<void> {
+    this.cart = [];
+    this.coupon = false;
+  }
+  async measureOverflow(): Promise<{ horizontalOverflowPx: number }> {
+    return { horizontalOverflowPx: 0 };
+  }
+  async captureMasked(): Promise<{ ref: string }> {
+    return { ref: "fixture" };
+  }
+
+  subtotal(): number {
+    return this.cart.reduce((sum, line) => sum + line.price * line.qty, 0);
+  }
+
+  private discount(): number {
+    if (!this.coupon || this.subtotal() < 99_900) return 0;
+    return Math.min(Math.round(this.subtotal() / 10), 25_000);
+  }
+
+  private delivery(): number {
+    return this.subtotal() >= 99_900 ? 0 : 9_900;
+  }
+
+  async observe(): Promise<Observation> {
+    const lines = ["VoltCart"];
+    for (const item of FixtureShop.ITEMS) {
+      lines.push(item.name, `₹${(item.price / 100).toLocaleString("en-IN")}`, "Add to cart");
+    }
+    lines.push("Cart");
+    for (const line of this.cart) lines.push(`${line.name} × ${String(line.qty)}`);
+    lines.push(`Subtotal ₹${(this.subtotal() / 100).toLocaleString("en-IN")}`);
+    if (this.discount() > 0) {
+      lines.push(
+        `Discount -₹${(this.discount() / 100).toLocaleString("en-IN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })}`,
+      );
+    }
+    lines.push(this.delivery() === 0 ? "Delivery Free" : `Delivery ₹${String(this.delivery() / 100)}`);
+    return {
+      origin: "http://shop.test/",
+      viewport: "desktop" as Viewport,
+      roles: [
+        // Each card names its product and then offers its own control, the way
+        // a rendered shop does, so the nth control can be tied to a product.
+        ...FixtureShop.ITEMS.flatMap((item) => [
+          { role: "heading", name: item.name },
+          { role: "button", name: "Add to cart" },
+        ]),
+        { role: "button", name: "Apply" },
+        { role: "button", name: "Remove" },
+      ],
+      controls: [
+        { role: "textbox", name: "Coupon code", value: "", options: [] },
+        ...this.cart.map((line) => ({
+          role: "spinbutton",
+          name: "Quantity",
+          value: String(line.qty),
+          options: [],
+        })),
+      ],
+      visibleText: lines.join("\n"),
+      amountsPaise: [this.subtotal()],
+      pageState: "Shop",
+      observedAt: new Date().toISOString(),
+    };
+  }
+
+  private async ok(): Promise<ActionResult> {
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async click(target: SemanticTarget): Promise<ActionResult> {
+    if (/add to/i.test(target.name)) {
+      const item = FixtureShop.ITEMS[target.nth ?? 0];
+      if (item !== undefined) this.cart.push({ ...item, qty: 1 });
+      return this.ok();
+    }
+    if (/apply/i.test(target.name)) {
+      this.coupon = true;
+      return this.ok();
+    }
+    if (/remove/i.test(target.name)) {
+      this.cart.shift();
+      return this.ok();
+    }
+    return { ok: false, refusal: "target_not_found", detail: target.name };
+  }
+
+  async fill(target: SemanticTarget, value: string): Promise<ActionResult> {
+    if (target.role === "spinbutton") {
+      const line = this.cart[0];
+      if (line !== undefined) line.qty = Number(value);
+    }
+    return this.ok();
+  }
+
+  async selectOption(): Promise<ActionResult> {
+    return this.ok();
+  }
+}
+
+const rank = async <T,>(query: string, items: readonly T[], key: (item: T) => string) =>
+  items
+    .map((item) => ({ item, score: key(item).toLowerCase().includes(query.toLowerCase()) ? 1 : 0.1, tied: false }))
+    .sort((a, b) => b.score - a.score);
+
+function requirement(over: Partial<Requirement> & Pick<Requirement, "id" | "text" | "expected">): Requirement {
+  return {
+    // The whole rule block, as the extractor records it.
+    sourceSpans: [{ page: 1, sourceId: "s", text: `${over.text}. ${over.expected}` }],
+    feature: "Cart",
+    category: "business_rules",
+    precondition: "",
+    constraints: [],
+    assumptions: [],
+    support: "supported",
+    supportReason: "",
+    mandatory: false,
+    selected: true,
+    ...over,
+  };
+}
+
+const COUPON = requirement({
+  id: "R01",
+  text: "Cap the SAVE10 discount at ₹250",
+  expected:
+    "The coupon SAVE10 takes 10 percent off the cart subtotal when that subtotal is ₹999 or more. The discount is capped at ₹250. On ₹999 the discount is ₹99.90.",
+});
+
+const DELIVERY = requirement({
+  id: "R02",
+  text: "Charge delivery below ₹999",
+  expected:
+    "Delivery costs ₹99 when the cart subtotal is below ₹999. Delivery is free when the subtotal is ₹999 or more. Exactly ₹999 qualifies for free delivery.",
+});
+
+/** The ₹999 boundary case the plan produced for one rule, as a PM would approve it. */
+function boundaryCaseFor(requirement: Requirement): TestCase {
+  const plan = planTests({
+    requirements: [requirement],
+    categories: ["business_rules"],
+    viewports: ["desktop"],
+  });
+  const found = plan.cases.find(
+    (testCase) => testCase.type === "boundary" && testCase.target?.amountPaise === 99_900,
+  );
+  if (found === undefined) {
+    throw new Error(`no ₹999 boundary case was planned; got ${plan.cases.map((c) => c.title).join(" | ")}`);
+  }
+  return found;
+}
+
+function runnerFor(shop: FixtureShop, requirements: readonly Requirement[]) {
+  return createCaseRunner({
+    adapter: shop,
+    rank,
+    policy: {
+      approvedOrigin: "http://shop.test/",
+      allowedActions: ["observe", "add_to_cart", "apply_coupon", "fill_field", "capture_evidence"],
+    },
+    requirements,
+    origin: "http://shop.test/",
+  });
+}
+
+describe("a case is run on the cart it was approved for", () => {
+  it("tests the SAVE10 cap on exactly ₹999, not on whatever is cheapest to reach", async () => {
+    const shop = new FixtureShop();
+    const runner = runnerFor(shop, [COUPON]);
+    const testCase = boundaryCaseFor(COUPON);
+    const result = await runner.attempt(testCase);
+
+    expect({ subtotal: shop.subtotal(), result }).toMatchObject({
+      subtotal: 99_900,
+      result: { kind: "match", expected: "₹99.90 off a subtotal of ₹999" },
+    });
+  });
+
+  it("tests free delivery on exactly ₹999, not on a cart below the threshold", async () => {
+    const shop = new FixtureShop();
+    const runner = runnerFor(shop, [DELIVERY]);
+    const testCase = boundaryCaseFor(DELIVERY);
+    const result = await runner.attempt(testCase);
+
+    expect({ subtotal: shop.subtotal(), result }).toMatchObject({ subtotal: 99_900, result: { kind: "match" } });
+  });
+});

@@ -1,7 +1,7 @@
 import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
 import type { ActionResult, BrowserAdapter } from "./browser-adapter.js";
 import type { AttemptResult, CaseRunner } from "./coordinator.js";
-import type { Control, Observation, Requirement, TestCase } from "./contracts.js";
+import type { CaseTarget, Control, Observation, Requirement, TestCase } from "./contracts.js";
 import { findThresholds } from "./extract.js";
 import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
 
@@ -156,6 +156,124 @@ export function requirementText(requirement: Requirement): string {
     .replace(/\s+/g, " ");
 }
 
+
+/* ----------------------------------------------------------------------- */
+/* Building the cart a case was approved for                                */
+/* ----------------------------------------------------------------------- */
+
+interface CartPlan {
+  readonly item: CatalogueItem;
+  readonly quantity: number;
+  readonly second?: CatalogueItem;
+}
+
+/**
+ * Finds the simplest cart of visible products that reaches the requested
+ * subtotal exactly: one item, then one item in a permitted quantity, then a
+ * pair. Nothing else is tried, because a cart nobody asked for cannot stand in
+ * for the one the case was approved with.
+ */
+export function cartPlanFor(items: readonly CatalogueItem[], target: Paise, maxQuantity = 10): CartPlan | null {
+  const usable = items.filter((item) => item.price > 0);
+  const single = usable.find((item) => item.price === target);
+  if (single !== undefined) return { item: single, quantity: 1 };
+
+  for (let quantity = 2; quantity <= maxQuantity; quantity += 1) {
+    const match = usable.find((item) => item.price * quantity === target);
+    if (match !== undefined) return { item: match, quantity };
+  }
+
+  for (let i = 0; i < usable.length; i += 1) {
+    for (let j = i; j < usable.length; j += 1) {
+      const first = usable[i];
+      const second = usable[j];
+      if (first === undefined || second === undefined) continue;
+      if (first.price + second.price === target) return { item: first, quantity: 1, second };
+    }
+  }
+  return null;
+}
+
+/** The closest subtotal the catalogue can reach, for an honest "unchecked" reason. */
+function nearestReachable(items: readonly CatalogueItem[], target: Paise): Paise | null {
+  const reachable = new Set<Paise>();
+  for (const item of items) {
+    if (item.price <= 0) continue;
+    for (let quantity = 1; quantity <= 10; quantity += 1) reachable.add(item.price * quantity);
+    for (const other of items) if (other.price > 0) reachable.add(item.price + other.price);
+  }
+  let best: Paise | null = null;
+  for (const amount of reachable) {
+    if (best === null || Math.abs(amount - target) < Math.abs(best - target)) best = amount;
+  }
+  return best;
+}
+
+/**
+ * Puts the approved cart together and reads the subtotal back from the page.
+ * Returns the verified subtotal, or an unchecked result naming what was asked
+ * for and what the shop actually showed. It never settles for a near miss.
+ */
+async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subtotal: Paise } | AttemptResult> {
+  const start = await context.adapter.observe();
+  const items = catalogueItems(start);
+  const plan = cartPlanFor(items, target.amountPaise);
+  if (plan === null) {
+    const nearest = nearestReachable(items, target.amountPaise);
+    return {
+      kind: "interaction_failed",
+      reason:
+        `This case asks for a subtotal of exactly ${formatPaise(target.amountPaise)} before discounts, ` +
+        `and no combination of the products on sale reaches it` +
+        `${nearest === null ? "" : `; the nearest the catalogue can make is ${formatPaise(nearest)}`}. ` +
+        `Nothing was tested, because a different cart would not answer this rule.`,
+    };
+  }
+
+  const added = await addProduct(context, start, (price) => price === plan.item.price, plan.item.name);
+  if (added !== null) return added;
+
+  if (plan.quantity > 1) {
+    const withLine = await context.adapter.observe();
+    const spin = withLine.controls.find((control) => control.role === "spinbutton");
+    if (spin === undefined) {
+      return {
+        kind: "interaction_failed",
+        reason:
+          `Reaching ${formatPaise(target.amountPaise)} needs ${String(plan.quantity)} of ` +
+          `“${plan.item.name}”, and the cart offers no quantity to set.`,
+      };
+    }
+    const raised = await context.adapter.fill(
+      { role: spin.role, name: spin.name, nth: 0 },
+      String(plan.quantity),
+    );
+    const failure = resultToFailure(raised);
+    if (failure !== null) return failure;
+  }
+
+  if (plan.second !== undefined) {
+    const catalogue = await context.adapter.observe();
+    const addedSecond = await addProduct(context, catalogue, (price) => price === plan.second.price, plan.second.name);
+    if (addedSecond !== null) return addedSecond;
+  }
+
+  const after = await context.adapter.observe();
+  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal);
+  if (subtotal === null) {
+    return { kind: "interaction_failed", reason: "The cart showed no subtotal, so the setup could not be verified." };
+  }
+  if (subtotal !== target.amountPaise) {
+    return {
+      kind: "interaction_failed",
+      reason:
+        `This case asks for a subtotal of exactly ${formatPaise(target.amountPaise)}, ` +
+        `and the cart settled at ${formatPaise(subtotal)}. The rule was not judged on a cart it was not written for.`,
+    };
+  }
+  return { subtotal };
+}
+
 /* ----------------------------------------------------------------------- */
 /* Intents                                                                  */
 /* ----------------------------------------------------------------------- */
@@ -165,14 +283,23 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
   if (rule === null) {
     return { kind: "blocked", reason: "The document does not state a coupon percentage, so nothing can be checked." };
   }
-  const start = await context.adapter.observe();
-  const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
-  if (added !== null) return added;
-
-  const afterAdd = await context.adapter.observe();
-  const subtotal = labelledAmount(afterAdd.visibleText, LABELS.subtotal);
-  if (subtotal === null) {
-    return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
+  const target = context.testCase.target;
+  let subtotal: Paise;
+  if (target !== undefined) {
+    // The approved input, reached exactly or not at all.
+    const built = await buildCartTo(context, target);
+    if ("kind" in built) return built;
+    subtotal = built.subtotal;
+  } else {
+    const start = await context.adapter.observe();
+    const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
+    if (added !== null) return added;
+    const afterAdd = await context.adapter.observe();
+    const read = labelledAmount(afterAdd.visibleText, LABELS.subtotal);
+    if (read === null) {
+      return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
+    }
+    subtotal = read;
   }
 
   const applied = await applyCoupon(context, rule.code);
@@ -183,7 +310,11 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
   if (observed === null) {
     return { kind: "interaction_failed", reason: `No discount line appeared after applying ${rule.code}.` };
   }
-  const expected = cappedPercentDiscount(subtotal, rule);
+  // Worked out from the approved rule and the verified subtotal, never from
+  // the figure the page happens to be showing.
+  const expected = meetsThreshold(subtotal, rule.threshold, rule.operator)
+    ? cappedPercentDiscount(subtotal, rule)
+    : 0;
   return compare(
     context,
     `${formatPaise(expected)} off a subtotal of ${formatPaise(subtotal)}`,
@@ -310,22 +441,22 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
     return { kind: "blocked", reason: "The document does not state both a delivery threshold and a charge." };
   }
 
-  const start = await context.adapter.observe();
-  // A boundary case wants the cart as close under the threshold as the
-  // catalogue allows; the ordinary case takes whatever is first.
-  const nearest = catalogueItems(start)
-    .filter((item) => item.price > 0 && !meetsThreshold(item.price, threshold.amount, threshold.operator))
-    .sort((a, b) => b.price - a.price)[0];
-  const wanted =
-    context.testCase.type === "boundary" && nearest !== undefined
-      ? (price: Paise) => price === nearest.price
-      : () => true;
-  const added = await addProduct(context, start, wanted);
-  if (added !== null) return added;
+  const target = context.testCase.target;
+  let subtotal: Paise;
+  if (target !== undefined) {
+    const built = await buildCartTo(context, target);
+    if ("kind" in built) return built;
+    subtotal = built.subtotal;
+  } else {
+    const start = await context.adapter.observe();
+    const added = await addProduct(context, start, () => true);
+    if (added !== null) return added;
+    const read = labelledAmount((await context.adapter.observe()).visibleText, LABELS.subtotal);
+    if (read === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
+    subtotal = read;
+  }
 
   const after = await context.adapter.observe();
-  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal);
-  if (subtotal === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
   const charged = labelledAmount(after.visibleText, LABELS.delivery);
   const free = /free/i.test(lineWith(after.visibleText, LABELS.delivery) ?? "");
   const expected = meetsThreshold(subtotal, threshold.amount, threshold.operator) ? 0 : fee;

@@ -239,13 +239,21 @@ export function findThresholds(text: string): ExtractedThreshold[] {
       before === "at least" ||
       before === "from";
     const exclusive = before === "above" || before === "over" || before === "more than";
-    if (!inclusive && !exclusive) continue;
+    // "below ₹999" and "₹999 or more" draw the same line. A rule stated from
+    // the losing side still has a boundary, and the case that checks it is the
+    // one at the amount itself, so the complement is recorded rather than
+    // dropped: everything from ₹999 up qualifies.
+    const complementInclusive = before === "below" || before === "under" || before === "less than";
+    // "₹999 or less" qualifies above the amount but not at it.
+    const complementExclusive = after.startsWith("or less") || after.startsWith("or below");
+    if (!inclusive && !exclusive && !complementInclusive && !complementExclusive) continue;
+    const operator: ExtractedThreshold["operator"] =
+      inclusive || complementInclusive ? "at_least" : "greater_than";
 
-    found.push({
-      amount,
-      operator: inclusive ? "at_least" : "greater_than",
-      phrase: match[0].trim().replace(/\s+/g, " "),
-    });
+    const phrase = match[0].trim().replace(/\s+/g, " ");
+    // One boundary per amount: a document usually states it from both sides.
+    if (found.some((entry) => entry.amount === amount && entry.operator === operator)) continue;
+    found.push({ amount, operator, phrase });
   }
   return found;
 }

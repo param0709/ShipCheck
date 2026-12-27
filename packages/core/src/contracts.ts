@@ -62,6 +62,25 @@ export const requirementSchema = z.object({
   selected: z.boolean(),
 });
 
+/**
+ * What a case must be run against. The rule in the document (for example "a
+ * subtotal of ₹999 or more") and the input one case uses (exactly ₹999) are
+ * different things, so they are stored separately and never re-derived from
+ * whatever the page happened to show.
+ */
+export const caseTargetSchema = z.object({
+  kind: z.literal("cart_subtotal"),
+  /** Integer paise. The cart must reach this exactly, before any discount. */
+  amountPaise: z.number().int().nonnegative(),
+  comparison: z.literal("exactly"),
+  basis: z.literal("before_discounts"),
+  currency: z.literal("INR"),
+  /** The rule this input was derived from, and the operator that rule states. */
+  sourceRuleId: idSchema,
+  ruleOperator: z.enum(["at_least", "greater_than"]),
+  ruleAmountPaise: z.number().int().nonnegative(),
+});
+
 export const testCaseSchema = z.object({
   id: idSchema,
   requirementIds: z.array(idSchema).min(1),
@@ -75,6 +94,7 @@ export const testCaseSchema = z.object({
   selected: z.boolean(),
   source: z.enum(["approved", "adaptive"]),
   adaptiveReason: z.string().optional(),
+  target: caseTargetSchema.optional(),
 });
 
 /** A control as a shopper sees it, including what a select offers. */
@@ -168,6 +188,7 @@ export const approvedRunEnvelopeSchema = z.object({
 export type Project = z.infer<typeof projectSchema>;
 export type Requirement = z.infer<typeof requirementSchema>;
 export type TestCase = z.infer<typeof testCaseSchema>;
+export type CaseTarget = z.infer<typeof caseTargetSchema>;
 export type Observation = z.infer<typeof observationSchema>;
 export type Control = z.infer<typeof controlSchema>;
 export type RunEvent = z.infer<typeof eventSchema>;
