@@ -68,7 +68,17 @@ export function useRuntime(): RuntimeState {
   return state;
 }
 
-/** Where "Get Started" and "Test My Website" lead from here. */
+/**
+ * Where the main call to action leads. On the hosted site the thing a visitor
+ * can actually do is the demo, so that is where it goes; the Mac install is
+ * offered beside it. Running locally, the workspace is the point.
+ */
 export function startHref(state: RuntimeState): string {
-  return state === "hosted" ? "/install" : localHref("/workspace");
+  return state === "hosted" ? localHref("/demo") : localHref("/workspace");
+}
+
+/** A section of the public page, reachable from any route. */
+export function sectionHref(section: "features" | "how-it-works"): string {
+  const home = localHref("/");
+  return `${home}${home.includes("?") ? "" : ""}#${section}`;
 }

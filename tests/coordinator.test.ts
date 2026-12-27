@@ -356,12 +356,32 @@ describe("A19 · adaptive cases stay inside the approved budget", () => {
   it("adds one justified case, refuses a duplicate and keeps the identifiers", async () => {
     const clock = new TestClock();
     const cases = [makeCase("TC01"), makeCase("TC02")];
+    // A real adaptive case is a different scenario, not a renamed one: this
+    // probes the boundary of the same rule, with its own input.
     const extra = makeCase("TC01a", {
       source: "adaptive",
       adaptiveReason: "the discount exceeded its cap, so the cap is worth probing at the boundary",
       requirementIds: ["R-TC01"],
+      type: "boundary",
+      expectedOutcome: "the cap holds at exactly ₹999",
+      target: {
+        kind: "cart_subtotal",
+        amountPaise: 99_900,
+        comparison: "exactly",
+        basis: "before_discounts",
+        currency: "INR",
+        sourceRuleId: "R-TC01",
+        ruleOperator: "at_least",
+        ruleAmountPaise: 99_900,
+      },
     });
-    const duplicate = makeCase("TC02a", { source: "adaptive", title: extra.title });
+    // Same scenario as TC02 in every way that matters, under another title and
+    // another identifier. Neither makes it a new check.
+    const duplicate = makeCase("TC02a", {
+      source: "adaptive",
+      title: "A completely different-sounding title",
+      requirementIds: ["R-TC02"],
+    });
     const runner = new ScriptedRunner(
       clock,
       {
@@ -386,6 +406,33 @@ describe("A19 · adaptive cases stay inside the approved budget", () => {
     expect(added?.action).toContain("worth probing at the boundary");
     const refused = snapshot.events.find((e) => e.action.startsWith("No extra case"));
     expect(refused?.action).toContain("already in the plan");
+  });
+
+  it("does not bring back a case the plan deselected, whatever it is called", async () => {
+    const clock = new TestClock();
+    const dropped = makeCase("TC02", { selected: false });
+    const cases = [makeCase("TC01"), dropped];
+    const revival = makeCase("TC02b", {
+      source: "adaptive",
+      title: "One more look at the second rule",
+      requirementIds: dropped.requirementIds,
+      type: dropped.type,
+      expectedOutcome: dropped.expectedOutcome,
+    });
+    const runner = new ScriptedRunner(clock, { TC01: { results: [match] } }, { TC01: revival });
+    const snapshot = await new Coordinator({
+      runId: "run1",
+      envelope: makeEnvelope(cases),
+      cases,
+      runner,
+      clock,
+    }).run();
+
+    expect(snapshot.addedCases).toBe(0);
+    // The deselected case is neither run nor revived under a new name.
+    expect(snapshot.cases.map((c) => c.id)).toEqual(["TC01"]);
+    const refused = snapshot.events.find((e) => e.action.startsWith("No extra case"));
+    expect(refused?.action).toContain("taken out of the plan");
   });
 
   it("stops adding after five extra cases", async () => {

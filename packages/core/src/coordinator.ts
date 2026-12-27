@@ -83,6 +83,7 @@ export class Coordinator {
   readonly #options: CoordinatorOptions;
   readonly #clock: Clock;
   readonly #queue: TestCase[];
+  readonly #deselected: readonly TestCase[];
   readonly #outcomes: Outcome[] = [];
   readonly #events: RunEvent[] = [];
   readonly #blockedRequirements = new Set<string>();
@@ -117,6 +118,8 @@ export class Coordinator {
     }
 
     this.#queue = selected.map((testCase) => ({ ...testCase }));
+    // Kept so adaptation can see what the plan deliberately left out.
+    this.#deselected = options.cases.filter((testCase) => !testCase.selected).map((testCase) => ({ ...testCase }));
   }
 
   get progress(): Progress {
@@ -398,7 +401,7 @@ export class Coordinator {
     const candidate = runner.propose(testCase, result);
     if (candidate === null) return;
 
-    const decision = canAddAdaptiveCase(this.#queue, candidate);
+    const decision = canAddAdaptiveCase([...this.#queue, ...this.#deselected], candidate);
     if (!decision.ok) {
       this.#emit(testCase.id, "running", `No extra case was added: ${describeRefusal(decision.reason)}`, 0);
       return;
@@ -471,10 +474,14 @@ function describeStatus(status: Outcome["status"]): string {
   return "unchecked";
 }
 
-function describeRefusal(reason: "initial_cap" | "adaptive_cap" | "total_cap" | "duplicate"): string {
+function describeRefusal(
+  reason: "initial_cap" | "adaptive_cap" | "total_cap" | "duplicate" | "deselected",
+): string {
   switch (reason) {
     case "duplicate":
       return "the same check is already in the plan";
+    case "deselected":
+      return "that check was taken out of the plan, and adaptation does not put it back";
     case "adaptive_cap":
       return "the five extra checks are used up";
     case "total_cap":

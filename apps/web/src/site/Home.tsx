@@ -177,12 +177,25 @@ export function Home(): JSX.Element {
             against its requirements.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <LinkButton href={startHref(runtime)}>
-              Test My Website <span aria-hidden="true">→</span>
-            </LinkButton>
-            <LinkButton href={localHref("/demo")} variant="secondary">
-              <span aria-hidden="true">▷</span> Try Interactive Demo
-            </LinkButton>
+            {runtime === "hosted" ? (
+              <>
+                <LinkButton href={localHref("/demo")}>
+                  <span aria-hidden="true">▷</span> Try Interactive Demo
+                </LinkButton>
+                <LinkButton href={localHref("/install")} variant="secondary">
+                  Install for Mac
+                </LinkButton>
+              </>
+            ) : (
+              <>
+                <LinkButton href={startHref(runtime)}>
+                  Test My Website <span aria-hidden="true">→</span>
+                </LinkButton>
+                <LinkButton href={localHref("/demo")} variant="secondary">
+                  <span aria-hidden="true">▷</span> Try Interactive Demo
+                </LinkButton>
+              </>
+            )}
           </div>
           <p className="mt-6 text-sm text-muted">
             For authorised e-commerce sites. External testing runs on your Mac.

@@ -131,6 +131,13 @@ function ApprovalModal({ onClose }: { readonly onClose: () => void }): JSX.Eleme
             </dd>
           </div>
           <div>
+            <dt className="text-muted">Permission</dt>
+            <dd className="mt-1">
+              You are confirming that you own this shop or have permission to test it. ShipCheck
+              needs no account on the shop and no access to its admin.
+            </dd>
+          </div>
+          <div>
             <dt className="text-muted">Actions it may take</dt>
             <dd className="mt-1">
               Look at the page, click a visible control, type synthetic text, choose an option, read
@@ -150,6 +157,8 @@ function ApprovalModal({ onClose }: { readonly onClose: () => void }): JSX.Eleme
           <button
             type="button"
             onClick={() => {
+              // One approval, and the permission reminder above is part of it.
+              session.setField({ authorised: true });
               session.approve();
             }}
             className="rounded-card bg-action px-4 py-2 text-sm font-semibold text-white"

@@ -37,7 +37,11 @@ export interface SessionState {
   readonly pages: readonly PageText[];
   readonly extraction: ExtractionResult | null;
   readonly requirements: readonly Requirement[];
-  readonly domainConfirmed: boolean;
+  /**
+   * ShipCheck tests e-commerce and nothing else, so the industry is not a
+   * question put to the person. It is set here and shown as a fact.
+   */
+  readonly domain: "ecommerce";
   readonly error: string | null;
 
   readonly categories: readonly Requirement["category"][];
@@ -72,7 +76,6 @@ export interface SessionState {
   setError: (message: string | null) => void;
   acceptDocument: (facts: FileFacts, pages: readonly PageText[]) => void;
   clearDocument: () => void;
-  confirmDomain: () => void;
   updateRequirement: (id: string, patch: Partial<Requirement>) => void;
   addRequirement: () => void;
   deleteRequirement: (id: string) => void;
@@ -114,7 +117,7 @@ function base(mode: "demo" | "external"): SessionData {
     pages: [],
     extraction: null,
     requirements: [],
-    domainConfirmed: false,
+    domain: "ecommerce",
     error: null,
     categories: [],
     viewports: ["desktop"],
@@ -168,18 +171,13 @@ export const useSession = create<SessionState>((set, get) => ({
       pages,
       extraction,
       requirements: extraction.requirements,
-      domainConfirmed: false,
       error: null,
     });
   },
 
   // An edit upstream invalidates everything derived from it.
   clearDocument: () => {
-    set({ file: null, pages: [], extraction: null, requirements: [], domainConfirmed: false });
-  },
-
-  confirmDomain: () => {
-    set({ domainConfirmed: true });
+    set({ file: null, pages: [], extraction: null, requirements: [] });
   },
 
   updateRequirement: (id, patch) => {

@@ -1,12 +1,19 @@
 import { readSiteUrl } from "./site-url.js";
 import { useSession } from "./session.js";
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 export function Step1Details(): JSX.Element {
   const session = useSession();
-  const ready =
-    session.projectName.trim() !== "" &&
-    session.url.trim() !== "" &&
-    (session.mode === "demo" || session.authorised);
+  // The address is all this step needs. Permission is confirmed once, inside
+  // the plan approval, so there is no second screen and no registration.
+  const ready = session.url.trim() !== "";
 
   return (
     <div className="max-w-2xl">
@@ -30,14 +37,19 @@ export function Step1Details(): JSX.Element {
               session.setError(site.remedy);
               return;
             }
-            session.setField({ url: site.url });
+            // A name is a convenience, not a question worth asking: the host
+            // the person typed is the obvious one.
+            session.setField({
+              url: site.url,
+              ...(session.projectName.trim() === "" ? { projectName: hostOf(site.url) } : {}),
+            });
           }
           session.goTo(2);
         }}
       >
         <div>
           <label htmlFor="project-name" className="block text-sm font-medium">
-            Website name
+            Website name <span className="font-normal text-muted">(optional)</span>
           </label>
           <input
             id="project-name"
@@ -82,20 +94,10 @@ export function Step1Details(): JSX.Element {
         </div>
 
         {session.mode === "external" ? (
-          <div className="flex items-start gap-3 rounded-card border border-hairline p-4">
-            <input
-              id="authorised"
-              type="checkbox"
-              checked={session.authorised}
-              onChange={(event) => {
-                session.setField({ authorised: event.target.checked });
-              }}
-              className="mt-1 h-4 w-4"
-            />
-            <label htmlFor="authorised" className="text-sm">
-              I own this website or have written permission to test it.
-            </label>
-          </div>
+          <p className="rounded-card border border-hairline p-4 text-sm text-muted">
+            Testing this shop needs your permission to test it, not an account on it. You confirm
+            that once, when you approve the plan.
+          </p>
         ) : null}
 
         <button

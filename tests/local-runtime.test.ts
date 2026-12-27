@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "@shipcheck/agent";
-import { detectRuntime, launchCapability, localHref, startHref } from "../apps/web/src/local/runtime.js";
+import { detectRuntime, launchCapability, localHref, sectionHref, startHref } from "../apps/web/src/local/runtime.js";
 import { readSiteUrl } from "../apps/web/src/workspace/site-url.js";
 
 const servers: ReturnType<typeof buildServer>[] = [];
@@ -44,11 +44,17 @@ describe("links", () => {
     expect(localHref("/workspace", "")).toBe("/workspace");
   });
 
-  it("send only the hosted site to the installation page", () => {
-    expect(startHref("hosted")).toBe("/install");
+  it("send the hosted site to the demo and a local one to the workspace", () => {
+    // The hosted site can run the demo, so that is what its main action does.
+    expect(startHref("hosted")).toBe("/demo");
     for (const state of ["checking", "locked", "connected"] as const) {
       expect(startHref(state)).toBe("/workspace");
     }
+  });
+
+  it("point section links at the home page, so they work from any route", () => {
+    expect(sectionHref("features")).toBe("/#features");
+    expect(sectionHref("how-it-works")).toBe("/#how-it-works");
   });
 });
 

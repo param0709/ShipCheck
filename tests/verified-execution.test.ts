@@ -199,6 +199,46 @@ function runnerFor(shop: FixtureShop, requirements: readonly Requirement[]) {
   });
 }
 
+describe("the runner checks the case it was handed", () => {
+  it("refuses an approved input the rule no longer states", async () => {
+    const shop = new FixtureShop();
+    const approved = boundaryCaseFor(DELIVERY);
+    // The PM edits the rule after approval: ₹999 becomes ₹1,500. A rerun sends
+    // the old case back, and it must not be run at a figure nobody approved.
+    const edited = requirement({
+      id: "R02",
+      text: "Charge delivery below ₹1,500",
+      expected:
+        "Delivery costs ₹99 when the cart subtotal is below ₹1,500. Delivery is free when the subtotal is ₹1,500 or more.",
+    });
+    const result = await runnerFor(shop, [edited]).attempt(approved);
+
+    expect(result).toMatchObject({ kind: "interaction_failed" });
+    expect("reason" in result ? result.reason : "").toContain("₹999");
+    expect(shop.subtotal()).toBe(0);
+  });
+
+  it("reports the requested and the observed amount when the cart cannot be made", async () => {
+    const shop = new FixtureShop();
+    const impossible = requirement({
+      id: "R03",
+      text: "Free delivery from ₹1,000",
+      expected: "Delivery is free when the subtotal is ₹1,000 or more, and costs ₹99 below ₹1,000.",
+    });
+    const testCase = planTests({
+      requirements: [impossible],
+      categories: ["business_rules"],
+      viewports: ["desktop"],
+    }).cases.find((entry) => entry.target?.amountPaise === 100_000);
+    expect(testCase).toBeDefined();
+    if (testCase === undefined) return;
+
+    const result = await runnerFor(shop, [impossible]).attempt(testCase);
+    expect(result.kind).toBe("interaction_failed");
+    expect("reason" in result ? result.reason : "").toContain("₹1,000");
+  });
+});
+
 describe("a case is run on the cart it was approved for", () => {
   it("tests the SAVE10 cap on exactly ₹999, not on whatever is cheapest to reach", async () => {
     const shop = new FixtureShop();

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { localHref, startHref, useRuntime } from "../local/runtime.js";
+import { localHref, sectionHref, startHref, useRuntime } from "../local/runtime.js";
 import { Logo } from "../ui/Logo.js";
 import { LinkButton, useHideOnScroll } from "../ui/primitives.js";
 
@@ -28,12 +28,12 @@ export function Nav(): JSX.Element {
         </a>
         <ul className="mx-auto hidden items-center gap-8 text-sm font-medium md:flex">
           <li>
-            <a className="hover:text-action" href="#how-it-works">
+            <a className="hover:text-action" href={sectionHref("how-it-works")}>
               How it works
             </a>
           </li>
           <li>
-            <a className="hover:text-action" href="#features">
+            <a className="hover:text-action" href={sectionHref("features")}>
               Features
             </a>
           </li>
@@ -44,8 +44,12 @@ export function Nav(): JSX.Element {
           </li>
         </ul>
         <div className="ml-auto flex items-center gap-3 md:ml-0">
-          <LinkButton href={localHref("/demo")} variant="secondary">
-            Try Demo
+          <LinkButton
+            href={localHref("/install")}
+            variant="secondary"
+            className="hidden sm:inline-flex"
+          >
+            Install for Mac
           </LinkButton>
           <LinkButton href={startHref(runtime)}>
             Get Started <span aria-hidden="true">→</span>

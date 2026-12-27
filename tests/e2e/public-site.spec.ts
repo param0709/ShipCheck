@@ -17,13 +17,27 @@ test("the hero matches the approved wording and both calls to action work", asyn
     page.getByText("For authorised e-commerce sites. External testing runs on your Mac."),
   ).toBeVisible();
 
+  // The thing a visitor can do here is the demo, so it leads.
   await page.getByRole("link", { name: "Try Interactive Demo" }).click();
   await expect(page).toHaveURL(/\/demo$/);
   await expect(page.getByText("Demo mode")).toBeVisible();
 
   await page.goto("/");
-  await page.getByRole("link", { name: "Test My Website" }).click();
+  await page.getByRole("link", { name: "Install for Mac" }).first().click();
   await expect(page).toHaveURL(/\/install$/);
+
+  // Get Started goes to the demo too, and the section links work from the
+  // installation page, not only from the home page.
+  await page.goto("/");
+  await page.getByRole("link", { name: "Get Started" }).click();
+  await expect(page).toHaveURL(/\/demo$/);
+
+  await page.goto("/install");
+  await expect(page.getByRole("link", { name: "Features" })).toHaveAttribute("href", "/#features");
+  await expect(page.getByRole("link", { name: "How it works" })).toHaveAttribute(
+    "href",
+    "/#how-it-works",
+  );
 });
 
 test("the preview opens on Results, switches tabs by keyboard and stays labelled", async ({

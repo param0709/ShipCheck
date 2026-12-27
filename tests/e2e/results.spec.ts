@@ -121,11 +121,21 @@ test("rerunning failed tests needs fresh approval and compares like with like", 
   const before = await page.getByText(/of \d+ tests shown/).innerText();
   const total = Number(/of (\d+) tests/.exec(before)?.[1] ?? "-1");
 
-  // Nothing is unchecked in this run, so that rerun cannot start at all.
+  // This run does have unchecked tests: the two whose approved subtotal the
+  // catalogue cannot reach. A rerun of them is a real scope, and it still has
+  // to come back for approval rather than starting on its own.
   await page.getByText("Rerun tests").click();
   await page.getByRole("button", { name: "Rerun unchecked tests" }).click();
-  await expect(page.getByRole("alert")).toContainText("no unchecked tests");
+  await expect(page.getByRole("heading", { name: "Review test plan" })).toBeVisible();
+  await expect(page.getByText(/[1-9]\d* tests selected/)).toBeVisible();
+  await page.getByRole("button", { name: "Back to preferences" }).click();
+  await page.getByRole("button", { name: "Generate test plan" }).click();
+  await page.getByRole("button", { name: "Review & approve" }).click();
+  await page.getByRole("button", { name: "Approve & start testing" }).click();
+  await expect(page.getByRole("button", { name: "See the report" })).toBeVisible({ timeout: 120_000 });
+  await page.getByRole("button", { name: "See the report" }).click();
 
+  await page.getByText("Rerun tests").click();
   await page.getByRole("button", { name: "Rerun failed tests" }).click();
   // A rerun never starts by itself: the plan comes back for a fresh approval.
   await expect(page.getByRole("heading", { name: "Review test plan" })).toBeVisible();
@@ -134,8 +144,9 @@ test("rerunning failed tests needs fresh approval and compares like with like", 
   await expect(page.getByRole("button", { name: "See the report" })).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: "See the report" }).click();
 
-  await expect(page.getByText("Run 02")).toBeVisible();
-  await expect(page.getByText(/Compared with run 1/)).toBeVisible();
+  // Run 01 was the full run, run 02 the unchecked rerun, run 03 this one.
+  await expect(page.getByText("Run 03")).toBeVisible();
+  await expect(page.getByText(/Compared with run 2/)).toBeVisible();
   await expect(page.getByText(/comparable tests?:/)).toBeVisible();
   await expect(page.getByText(/carried over from the earlier run and marked/)).toBeVisible();
 

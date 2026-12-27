@@ -136,6 +136,22 @@ function candidatesFor(requirement: Requirement): Candidate[] {
       steps: ["observe", "act", "observe", "compare"],
       depth: 1,
     });
+    // The other half of the pair: one rupee under the line, where the rule
+    // must not apply. Both inputs come from the rule itself, not from any
+    // shop's catalogue.
+    if (threshold.operator === "at_least" && threshold.amount > 100) {
+      const under: CaseTarget = { ...target, amountPaise: threshold.amount - 100 };
+      list.push({
+        requirement,
+        type: "boundary",
+        target: under,
+        title: `${subject}: just under at ${formatPaise(under.amountPaise)}`,
+        expected: `${formatPaise(under.amountPaise)} does not meet the condition, because the document says ${threshold.phrase}.`,
+        steps: ["observe", "act", "observe", "compare"],
+        depth: 1,
+      });
+    }
+
     list.push({
       requirement,
       type: "edge_case",

@@ -3,6 +3,7 @@ import type { ActionResult, BrowserAdapter } from "./browser-adapter.js";
 import type { AttemptResult, CaseRunner } from "./coordinator.js";
 import type { CaseTarget, Control, Observation, Requirement, TestCase } from "./contracts.js";
 import { findThresholds } from "./extract.js";
+import { testCaseSchema } from "./contracts.js";
 import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
 
 export interface Ranked<T> {
@@ -61,6 +62,8 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       if (offOrigin !== null) return { kind: "blocked", reason: offOrigin.detail };
 
       const text = requirementText(requirement);
+      const invalid = checkCaseSpec(requirement, testCase, text);
+      if (invalid !== null) return invalid;
       const intent = deriveIntent(requirement, testCase, text);
       if (intent === null) {
         return {
@@ -157,6 +160,50 @@ export function requirementText(requirement: Requirement): string {
 }
 
 
+
+/**
+ * The guard at the runner's door. Every case is checked here, however it
+ * arrived: approved in the plan, added by adaptation, or sent back by a rerun.
+ * A case whose input no longer matches the rule it came from is not run at a
+ * value nobody approved; it is returned unchecked, with both figures named.
+ */
+export function checkCaseSpec(
+  requirement: Requirement,
+  testCase: TestCase,
+  text = requirementText(requirement),
+): AttemptResult | null {
+  const parsed = testCaseSchema.safeParse(testCase);
+  if (!parsed.success) {
+    return {
+      kind: "blocked",
+      reason: `${testCase.id} is not a valid test case, so nothing was attempted.`,
+    };
+  }
+  const target = testCase.target;
+  if (target === undefined) return null;
+  if (!testCase.requirementIds.includes(target.sourceRuleId)) {
+    return {
+      kind: "blocked",
+      reason: `${testCase.id} asks for an input taken from ${target.sourceRuleId}, which this case does not test.`,
+    };
+  }
+  const thresholds = findThresholds(text);
+  const still = thresholds.some(
+    (threshold) =>
+      threshold.amount === target.ruleAmountPaise && threshold.operator === target.ruleOperator,
+  );
+  if (!still) {
+    return {
+      kind: "interaction_failed",
+      reason:
+        `This case was approved against ${formatPaise(target.ruleAmountPaise)} in ` +
+        `${requirement.id}, and the requirement no longer states that figure. ` +
+        `Nothing was run, because the approved input no longer belongs to the rule.`,
+    };
+  }
+  return null;
+}
+
 /* ----------------------------------------------------------------------- */
 /* Building the cart a case was approved for                                */
 /* ----------------------------------------------------------------------- */
@@ -252,9 +299,10 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
     if (failure !== null) return failure;
   }
 
-  if (plan.second !== undefined) {
+  const second = plan.second;
+  if (second !== undefined) {
     const catalogue = await context.adapter.observe();
-    const addedSecond = await addProduct(context, catalogue, (price) => price === plan.second.price, plan.second.name);
+    const addedSecond = await addProduct(context, catalogue, (price) => price === second.price, second.name);
     if (addedSecond !== null) return addedSecond;
   }
 

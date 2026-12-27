@@ -80,12 +80,19 @@ test("the agent finds the seeded defects without ever being told about them", as
       ` · unchecked ${String(unchecked)}`,
   );
 
-  // The record in docs/benchmark.md says all ten, no false positives, nothing
-  // unchecked. If a run stops matching that, the record is wrong, not the test.
   expect(missed).toEqual([]);
   expect(found).toHaveLength(VOLTCART_GOLD.length);
   expect(unmapped).toEqual([]);
-  expect(unchecked).toBe(0);
+
+  // Unchecked is no longer expected to be zero, and that is the point of this
+  // sprint: a case whose approved input the catalogue cannot reach is reported
+  // as unchecked rather than run on a cart nobody approved. Every one of them
+  // must say which amount was asked for and why nothing was run.
+  await page.getByRole("tab", { name: /^Unchecked/ }).click();
+  const uncheckedText = await page.getByRole("tabpanel").innerText();
+  const reasons = new Set([...uncheckedText.matchAll(/exactly (₹[\d,]+)/gu)].map((match) => match[1]));
+  expect([...reasons].sort()).toEqual(["₹1,000", "₹500"]);
+  expect(uncheckedText).toMatch(/no combination of the products on sale reaches it/u);
 });
 
 /**

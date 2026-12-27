@@ -286,22 +286,7 @@ export function Step3Requirements(): JSX.Element {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="rounded-card border border-hairline px-3 py-2 text-sm">
-            {session.extraction?.suggestedDomain === "ecommerce" ? "E-commerce" : "Domain unclear"}
-          </span>
-          {session.domainConfirmed ? (
-            <span className="text-sm text-[#027A48]">✓ Confirmed</span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                session.confirmDomain();
-              }}
-              className="rounded-card border border-hairline px-3 py-2 text-sm font-semibold"
-            >
-              Confirm domain
-            </button>
-          )}
+          <span className="rounded-card border border-hairline px-3 py-2 text-sm">E-commerce</span>
           <button
             type="button"
             onClick={() => {

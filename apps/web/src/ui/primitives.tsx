@@ -11,16 +11,19 @@ const BUTTON_STYLES: Record<ButtonVariant, string> = {
 export function LinkButton({
   href,
   variant = "primary",
+  className = "",
   children,
 }: {
   readonly href: string;
   readonly variant?: ButtonVariant;
+  /** Extra layout classes, such as hiding a secondary action on a phone. */
+  readonly className?: string;
   readonly children: ReactNode;
 }): JSX.Element {
   return (
     <a
       href={href}
-      className={`inline-flex items-center gap-2 rounded-card px-5 py-3 text-sm font-semibold transition-colors ${BUTTON_STYLES[variant]}`}
+      className={`inline-flex items-center gap-2 rounded-card px-5 py-3 text-sm font-semibold transition-colors ${BUTTON_STYLES[variant]} ${className}`}
     >
       {children}
     </a>
