@@ -14,7 +14,7 @@ One running handoff record. Updated at the end of each sprint.
 | 06 | Chrome runner and action library | Done |
 | 07 | Execution coordinator | Done |
 | 08 | Results, defects, reruns | Done |
-| 09 | Assistant and PDF export | Not started |
+| 09 | Assistant and PDF export | Done |
 | 10 | Release | Not started |
 
 ## Sprint 01 · observed results
@@ -309,13 +309,62 @@ image is substituted.
 Checked at 1440, 768 and 390 px: no horizontal overflow on the report or with
 the evidence panel open.
 
-Honestly labelled as not yet built: Download PDF and the assistant, both
-Sprint 09. Their controls are switched off rather than faked.
+Honestly labelled as not yet built at the time: Download PDF and the
+assistant. Their controls were switched off rather than faked, and both were
+built in Sprint 09 below.
+
+## Sprint 09 · observed results
+
+Commands run from the root through `npm run verify`: typecheck, lint,
+`npx vitest run`, `npm run build:public`, `npx playwright test --trace off`.
+Observed: 16 unit files, 121 tests passed; 54 browser specs passed.
+
+The assistant reads; it never acts. It answers from the requirements, the
+plan and the report snapshot, cites what it used as links to that item, and
+refuses in its own words when asked to change the project or start a run. It
+says "I have no record of TC99" rather than inventing one, and reports no
+result before a run has finished. Checked in the browser against a real run:
+what failed, why one case failed, an unsupported question, an edit request
+and a rerun request.
+
+The optional local model is offered and never assumed. ShipCheck downloads no
+weights and asks for no key; the person points it at a llama.cpp service they
+started on loopback, and only a loopback address is accepted. Anything it
+writes is checked before it is shown: every figure must appear in the facts
+it was given, every identifier must exist in the project, and advice about
+releasing is rejected. Any failure falls back to the verified answer with the
+reason shown. Tested against a stub that speaks the same API, in eight unit
+tests. **No real inference was measured here: no weights are in this
+container.** That is the one pending check for the owner's Mac, alongside the
+external run.
+
+The export is real. `@react-pdf/renderer` and the two DejaVu faces are loaded
+only when Download PDF is pressed, so the first paint is unaffected. A full
+demo run produced an 11-page, 719 KB `VoltCart_Validation_Report.pdf` in
+about 0.6 s: cover with the run score, summary, outcome bar, requirement
+crosswalk with sources, every test, defects with steps and bounded masked
+screenshots, unchecked reasons and assumptions. Text extracts cleanly,
+`₹` renders on every page, and each page after the cover carries a running
+head and "n of 11". Checked the first, middle and last page by eye. A failure
+to build shows inline with a retry and leaves the rest of the report alone.
+
+Leaving is warned about: the browser is asked to confirm a reload or close
+while a project is open, and Exit, Home and New project each explain that
+nothing is stored and offer the download first. A check in the browser found
+localStorage, sessionStorage and cookies all empty after a full run.
+
+Two layout fixes came out of this: a drawer now starts below the header, so
+the controls there stay reachable while it is open, and the header wraps
+instead of overflowing at 390 px.
 
 ## Next dependency
 
-Sprint 09, the assistant and the PDF export, needs nothing new. Both read the
-report snapshot this sprint produced.
+Sprint 10, release and the blinded benchmark, needs nothing new.
+
+Known and deferred to Sprint 10: `npm audit` reports advisories in
+`@fastify/static`, `zod`, and the test and build tooling. None affect the
+deployed static site, and the zod fix is a major version. They belong with
+the release sprint, not with a feature commit.
 
 Pending on the owner's Mac: an external run end to end from the installed
 app, with a visible Chrome window. Everything here ran headless in a Linux

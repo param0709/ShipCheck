@@ -1,5 +1,9 @@
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
+
+import { AssistantDrawer } from "../assistant/AssistantDrawer.js";
 import { Step7Report } from "../report/Step7Report.js";
+import { ExitGuard } from "./ExitGuard.js";
+
 import { Samples } from "../site/Samples.js";
 import { Step1Details } from "./Step1Details.js";
 import { Step2Upload } from "./Step2Upload.js";
@@ -38,6 +42,7 @@ function ShopPreview(): JSX.Element {
 export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX.Element | null {
   const session = useSession();
   const { enter } = session;
+  const [leaving, setLeaving] = useState(false);
 
   // The route decides the mode, never the typed address or a setting.
   useLayoutEffect(() => {
@@ -74,6 +79,33 @@ export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX
       step={session.step}
       completed={completed}
       {...(session.error === null ? {} : { error: session.error })}
+      {...(session.requirements.length === 0 && session.report === null
+        ? {}
+        : {
+            onExit: () => {
+              setLeaving(true);
+            },
+          })}
+      {...(session.requirements.length === 0
+        ? {}
+        : {
+            assistant: (
+              <button
+                type="button"
+                onClick={() => {
+                  session.toggleAssistant();
+                }}
+                aria-expanded={session.assistantOpen}
+                className="flex items-center gap-2 rounded-card border border-hairline px-3 py-1.5 text-sm font-semibold"
+              >
+                <span aria-hidden="true" className="text-action">
+                  ✦
+                </span>
+                <span className="hidden sm:inline">AI Assistant</span>
+                <span className="sr-only sm:hidden">AI Assistant</span>
+              </button>
+            ),
+          })}
     >
       <div className={sideBySide ? "grid gap-10 lg:grid-cols-[1fr_minmax(0,1fr)]" : ""}>
         <div>
@@ -87,6 +119,13 @@ export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX
         </div>
         {sideBySide && session.mode === "demo" ? <ShopPreview /> : null}
       </div>
+      <AssistantDrawer />
+      <ExitGuard
+        asking={leaving}
+        onClose={() => {
+          setLeaving(false);
+        }}
+      />
     </WorkspaceFrame>
   );
 }

@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
+
 import { localHref } from "../local/runtime.js";
-import { useState } from "react";
 import { formatDuration } from "@shipcheck/core";
 
 import { RightPanel } from "../workspace/WorkspaceFrame.js";
@@ -10,6 +11,7 @@ import { CaseDetail, DefectDetail } from "./EvidencePanel.js";
 import { OverviewTab } from "./OverviewTab.js";
 import { RequirementsTab } from "./RequirementsTab.js";
 import { UncheckedTab } from "./UncheckedTab.js";
+import { buildReportPdf, downloadBlob, safeFileName } from "./pdf/export.js";
 
 type TabName = "overview" | "requirements" | "cases" | "defects" | "unchecked";
 
@@ -31,7 +33,34 @@ export function Step7Report(): JSX.Element {
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [requirementFilter, setRequirementFilter] = useState("");
   const [rerunNote, setRerunNote] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<null | "reset" | "edit">(null);
+  const [confirming, setConfirming] = useState<null | "reset" | "edit" | "home">(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [downloaded, setDownloaded] = useState(false);
+
+  // Only one drawer at a time: opening the assistant puts this panel away.
+  const assistantOpen = session.assistantOpen;
+  useEffect(() => {
+    if (assistantOpen) setPanel(null);
+  }, [assistantOpen]);
+
+  // A citation followed in the assistant lands on the thing it names.
+  const focus = session.focus;
+  const setFocus = session.setFocus;
+  useEffect(() => {
+    if (focus === null) return;
+    if (focus.kind === "requirement") {
+      setRequirementFilter(focus.id);
+      setTab("cases");
+    } else if (focus.kind === "case") {
+      setTab("cases");
+      setPanel({ kind: "case", id: focus.id });
+    } else {
+      setTab("defects");
+      setPanel({ kind: "defect", id: focus.id });
+    }
+    setFocus(null);
+  }, [focus, setFocus]);
 
   if (report === null) {
     return (
@@ -42,9 +71,11 @@ export function Step7Report(): JSX.Element {
   }
 
   const openCase = (caseId: string): void => {
+    session.toggleAssistant(false);
     setPanel({ kind: "case", id: caseId });
   };
   const openDefect = (defectId: string): void => {
+    session.toggleAssistant(false);
     setTab("defects");
     setPanel({ kind: "defect", id: defectId });
   };
@@ -107,19 +138,48 @@ export function Step7Report(): JSX.Element {
           </details>
           <button
             type="button"
-            disabled
-            title="The PDF export arrives with the next sprint."
-            className="rounded-card bg-action px-4 py-2 text-sm font-semibold text-white opacity-50"
+            disabled={exporting}
+            onClick={() => {
+              setExporting(true);
+              setExportError(null);
+              void buildReportPdf(report)
+                .then((blob) => {
+                  downloadBlob(blob, safeFileName(report.projectName));
+                  setDownloaded(true);
+                })
+                .catch((error: unknown) => {
+                  setExportError(
+                    error instanceof Error
+                      ? `The export could not be built: ${error.message}`
+                      : "The export could not be built.",
+                  );
+                })
+                .finally(() => {
+                  setExporting(false);
+                });
+            }}
+            className="rounded-card bg-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
           >
-            Download PDF
+            {exporting ? "Building the PDF…" : "Download PDF"}
           </button>
         </div>
       </div>
 
-      <p className="mt-2 text-xs text-muted">
-        The PDF export and the assistant are not built yet, so those two controls are switched off
-        rather than pretending to work.
-      </p>
+      {exportError === null ? null : (
+        <p role="alert" className="mt-3 rounded-card bg-[#FEF3F2] px-4 py-2 text-sm text-[#B42318]">
+          {exportError}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              setExportError(null);
+            }}
+            className="underline"
+          >
+            Dismiss
+          </button>{" "}
+          and try again. Nothing else in the report is affected.
+        </p>
+      )}
 
       {rerunNote === null ? null : (
         <p role="alert" className="mt-3 rounded-card bg-[#FFFAEB] px-4 py-2 text-sm text-[#B54708]">
@@ -209,9 +269,15 @@ export function Step7Report(): JSX.Element {
         >
           New project
         </button>
-        <a href={localHref("/")} className="text-muted underline">
+        <button
+          type="button"
+          onClick={() => {
+            setConfirming("home");
+          }}
+          className="text-muted underline"
+        >
           Home
-        </a>
+        </button>
         <span className="text-muted">
           Nothing in this session is stored. Leaving this page ends it and the report cannot be
           recovered.
@@ -221,21 +287,31 @@ export function Step7Report(): JSX.Element {
       {confirming === null ? null : (
         <div role="alertdialog" aria-label="Confirm" className="mt-4 rounded-card border border-[#FDA29B] bg-[#FFFBFA] p-4">
           <p className="text-sm">
-            {confirming === "reset"
-              ? "Starting a new project clears this report and every requirement in this session. There is no copy to come back to."
+            {confirming === "home"
+              ? `Going back to the home page ends this session and clears this report.${downloaded ? " Your downloaded PDF is not affected." : " Download the PDF first if you want to keep it."}`
+              : confirming === "reset"
+              ? `Starting a new project clears this report and every requirement in this session. There is no copy to come back to.${downloaded ? " Your downloaded PDF is not affected." : " Download the PDF first if you want to keep it."}`
               : "Editing requirements clears this report, because the plan is rebuilt from the requirements you approve."}
           </p>
           <div className="mt-3 flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => {
+                const choice = confirming;
                 setConfirming(null);
-                if (confirming === "reset") session.reset();
+                if (choice === "home") {
+                  session.reset();
+                  globalThis.location.assign(localHref("/"));
+                } else if (choice === "reset") session.reset();
                 else session.goTo(3);
               }}
               className="rounded-card bg-action px-3 py-1.5 text-sm font-semibold text-white"
             >
-              {confirming === "reset" ? "Start a new project" : "Edit requirements"}
+              {confirming === "home"
+                ? "Leave and clear this session"
+                : confirming === "reset"
+                  ? "Start a new project"
+                  : "Edit requirements"}
             </button>
             <button
               type="button"

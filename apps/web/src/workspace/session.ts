@@ -58,6 +58,12 @@ export interface SessionState {
   readonly revision: number;
   readonly rankerMode: "semantic" | "limited";
   readonly rankerReason: string;
+  /** The assistant drawer. Only one drawer is ever open at a time. */
+  readonly assistantOpen: boolean;
+  /** Set when a citation is followed, read and cleared by the report. */
+  readonly focus: { readonly kind: "requirement" | "case" | "defect"; readonly id: string } | null;
+  /** An optional llama.cpp service the person started themselves, on loopback. */
+  readonly localEndpoint: string | null;
 
   /** Opens a clean session for this mode, or keeps the one already open in it. */
   enter: (mode: "demo" | "external") => void;
@@ -77,6 +83,9 @@ export interface SessionState {
   toggleCase: (id: string) => void;
   removeCase: (id: string) => void;
   setRanker: (mode: "semantic" | "limited", reason: string) => void;
+  toggleAssistant: (open?: boolean) => void;
+  setFocus: (focus: SessionState["focus"]) => void;
+  setLocalEndpoint: (endpoint: string | null) => void;
   approve: () => void;
   finishRun: (snapshot: RunSnapshot) => void;
   /** Reopens the plan for a fresh approval of a narrower scope. */
@@ -123,6 +132,9 @@ function base(mode: "demo" | "external"): SessionData {
     rankerMode: "limited",
     rankerReason:
       "Limited functionality: the local model has not been loaded yet, so ranking uses wording alone.",
+    assistantOpen: false,
+    focus: null,
+    localEndpoint: null,
   };
 }
 
@@ -402,6 +414,18 @@ export const useSession = create<SessionState>((set, get) => ({
 
   setRanker: (mode, reason) => {
     set({ rankerMode: mode, rankerReason: reason });
+  },
+
+  toggleAssistant: (open) => {
+    set((state) => ({ assistantOpen: open ?? !state.assistantOpen }));
+  },
+
+  setFocus: (focus) => {
+    set({ focus });
+  },
+
+  setLocalEndpoint: (endpoint) => {
+    set({ localEndpoint: endpoint });
   },
 
   reset: () => {

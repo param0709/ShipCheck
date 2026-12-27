@@ -10,6 +10,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/geist-mono": "^6.0.1",
+    "@react-pdf/renderer": "^4.9.2",
     "@shipcheck/core": "*",
     "@shipcheck/intelligence": "*",
     "@shipcheck/voltcart": "*",

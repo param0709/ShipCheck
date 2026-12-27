@@ -95,7 +95,8 @@ export function RightPanel({
       aria-label={title}
       aria-modal="false"
       tabIndex={-1}
-      className="fixed inset-y-0 right-0 z-20 w-full overflow-y-auto border-l border-hairline bg-white p-6 shadow-xl md:w-1/3"
+      // Below the header, so the toggles there stay reachable while it is open.
+      className="fixed bottom-0 right-0 top-[73px] z-20 w-full overflow-y-auto border-l border-hairline bg-white p-6 shadow-xl md:w-1/3"
     >
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-bold">{title}</h2>
@@ -115,6 +116,7 @@ export function WorkspaceFrame({
   completed,
   error,
   assistant,
+  onExit,
   children,
 }: {
   readonly projectName: string;
@@ -123,26 +125,34 @@ export function WorkspaceFrame({
   readonly completed: readonly CompletedStep[];
   readonly error?: string;
   readonly assistant?: ReactNode;
+  /** When given, leaving is confirmed first instead of following the link. */
+  readonly onExit?: () => void;
   readonly children: ReactNode;
 }): JSX.Element {
   return (
     <div className="min-h-screen">
       <header className="border-b border-hairline">
-        <div className="mx-auto flex max-w-shell items-center gap-4 px-6 py-4">
+        <div className="mx-auto flex max-w-shell flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4">
           <a href={localHref("/")} aria-label="ShipCheck home">
             <Logo size={24} />
           </a>
-          <div className="mx-auto flex items-center gap-3">
-            <span className="text-lg font-bold">{projectName}</span>
+          <div className="mx-auto flex min-w-0 items-center gap-3">
+            <span className="truncate text-lg font-bold">{projectName}</span>
             <span className="rounded-full bg-[#EEF4FF] px-3 py-1 text-xs font-semibold text-action">
               {mode === "demo" ? "Demo mode" : "External mode"}
             </span>
           </div>
           <div className="flex items-center gap-4 text-sm">
             {assistant}
-            <a href={localHref("/")} className="text-muted hover:text-ink">
-              Exit
-            </a>
+            {onExit === undefined ? (
+              <a href={localHref("/")} className="text-muted hover:text-ink">
+                Exit
+              </a>
+            ) : (
+              <button type="button" onClick={onExit} className="text-muted hover:text-ink">
+                Exit
+              </button>
+            )}
           </div>
         </div>
       </header>
