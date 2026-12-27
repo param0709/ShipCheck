@@ -14,12 +14,12 @@ test("the hero matches the approved wording and both calls to action work", asyn
     "Your AI-powered product validation agent",
   );
   await expect(
-    page.getByText("For authorised e-commerce sites. External testing runs on your Mac."),
+    page.getByText("For authorised e-commerce sites only. External testing runs on your Mac."),
   ).toBeVisible();
 
-  // Testing a site of your own runs on the Mac, so the main action leads there.
+  // Preparing a run works here; only the run itself needs the local app.
   await page.getByRole("link", { name: "Test My Website" }).click();
-  await expect(page).toHaveURL(/\/install$/);
+  await expect(page).toHaveURL(/\/workspace$/);
 
   await page.goto("/");
   await page.getByRole("link", { name: "Try Interactive Demo" }).click();
@@ -30,7 +30,7 @@ test("the hero matches the approved wording and both calls to action work", asyn
   // from the installation page, not only from the home page.
   await page.goto("/");
   await page.getByRole("link", { name: "Get Started" }).click();
-  await expect(page).toHaveURL(/\/install$/);
+  await expect(page).toHaveURL(/\/workspace$/);
 
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Install for Mac" })).toHaveCount(0);
@@ -49,13 +49,10 @@ test("the home page shows no made-up sample results", async ({ page }) => {
   await expect(page.getByText("Sample data, shown to illustrate")).toHaveCount(0);
 });
 
-test("only e-commerce is offered as executable", async ({ page }) => {
+test("the home page no longer advertises domains it cannot test", async ({ page }) => {
   await page.goto("/");
-  const industries = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Where it applies" }) });
-  await expect(industries.getByText("Testing supported")).toHaveCount(1);
-  await expect(industries.getByText("Reference only · testing unavailable")).toHaveCount(3);
+  await expect(page.getByRole("heading", { name: "Where it applies" })).toHaveCount(0);
+  await expect(page.getByText("Reference only · testing unavailable")).toHaveCount(0);
 });
 
 test("the FAQ opens and closes from the keyboard", async ({ page }) => {

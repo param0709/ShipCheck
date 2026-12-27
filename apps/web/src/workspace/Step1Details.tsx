@@ -1,4 +1,5 @@
 import { readSiteUrl } from "./site-url.js";
+import { useRuntime } from "../local/runtime.js";
 import { useSession } from "./session.js";
 
 function hostOf(url: string): string {
@@ -11,6 +12,7 @@ function hostOf(url: string): string {
 
 export function Step1Details(): JSX.Element {
   const session = useSession();
+  const runtime = useRuntime();
   // The address is all this step needs. Permission is confirmed once, inside
   // the plan approval, so there is no second screen and no registration.
   const ready = session.url.trim() !== "";
@@ -97,6 +99,9 @@ export function Step1Details(): JSX.Element {
           <p className="rounded-card border border-hairline p-4 text-sm text-muted">
             Testing this shop needs your permission to test it, not an account on it. You confirm
             that once, when you approve the plan.
+            {runtime === "hosted"
+              ? " You can prepare the whole run here. The run itself drives a real Chrome window, so it happens on your own Mac."
+              : ""}
           </p>
         ) : null}
 

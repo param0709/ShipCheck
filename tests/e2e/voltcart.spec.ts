@@ -73,7 +73,6 @@ test("the demo embeds the shop same-origin and offers its own tab", async ({ pag
 
 test("every sample document on offer downloads, and only those", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Reference only · testing unavailable")).toHaveCount(3);
   await expect(page.getByRole("link", { name: "Travel example" })).toHaveCount(0);
   const gone = await page.request.get("/samples/Reference_Travel_PRD.pdf");
   expect(gone.headers()["content-type"] ?? "").not.toContain("pdf");

@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { localHref, sectionHref, startHref, useRuntime } from "../local/runtime.js";
+import { localHref, sectionHref, startHref } from "../local/runtime.js";
 import { Logo } from "../ui/Logo.js";
 import { LinkButton, useHideOnScroll } from "../ui/primitives.js";
 
 export function Nav(): JSX.Element {
-  const runtime = useRuntime();
   const hiddenByScroll = useHideOnScroll();
   const [focusWithin, setFocusWithin] = useState(false);
   const hidden = hiddenByScroll && !focusWithin;
@@ -47,7 +46,7 @@ export function Nav(): JSX.Element {
           <LinkButton href={localHref("/demo")} variant="secondary" className="hidden sm:inline-flex">
             Try Demo
           </LinkButton>
-          <LinkButton href={startHref(runtime)}>
+          <LinkButton href={startHref()}>
             Get Started <span aria-hidden="true">→</span>
           </LinkButton>
         </div>

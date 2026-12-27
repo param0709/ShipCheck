@@ -69,12 +69,12 @@ export function useRuntime(): RuntimeState {
 }
 
 /**
- * Where "Test My Website" and "Get Started" lead. Testing a site of your own
- * runs on your Mac, so the hosted site sends you to the install; running
- * locally, it opens the workspace. The demo has its own button beside it.
+ * Where "Test My Website" and "Get Started" lead: the workspace, wherever you
+ * are. The hosted site prepares the whole run and hands the run itself to the
+ * local app, which is the only place that can drive another website.
  */
-export function startHref(state: RuntimeState): string {
-  return state === "hosted" ? localHref("/install") : localHref("/workspace");
+export function startHref(): string {
+  return localHref("/workspace");
 }
 
 /** A section of the public page, reachable from any route. */

@@ -1,17 +1,16 @@
-import { useEffect } from "react";
 import { localHref, useRuntime } from "../local/runtime.js";
 import { Workspace } from "./Workspace.js";
 import { WorkspaceFrame } from "./WorkspaceFrame.js";
 
-/** The external workspace. It opens only on the local app, in a tab holding its capability. */
+/**
+ * The external workspace. Everything up to the run itself works anywhere, so
+ * the hosted site prepares the run and hands it over; only the run needs the
+ * local app, in a tab holding its capability.
+ */
 export function LocalWorkspace(): JSX.Element | null {
   const runtime = useRuntime();
 
-  useEffect(() => {
-    if (runtime === "hosted") window.location.replace("/install");
-  }, [runtime]);
-
-  if (runtime === "connected") return <Workspace mode="external" />;
+  if (runtime === "connected" || runtime === "hosted") return <Workspace mode="external" />;
   if (runtime !== "locked") return null;
 
   return (

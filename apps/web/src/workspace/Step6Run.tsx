@@ -8,6 +8,8 @@ import {
   type RunSnapshot,
 } from "@shipcheck/core";
 
+import { localHref, useRuntime } from "../local/runtime.js";
+import { CLONE_COMMANDS, REPO_URL } from "../site/config.js";
 import { startRun, type RunSession } from "../run/run-session.js";
 import { useSession } from "./session.js";
 
@@ -86,8 +88,52 @@ function Counter({
   );
 }
 
+/**
+ * What the hosted site can honestly offer at this step. The plan is ready, but
+ * driving another site needs a real browser on the person's own machine, so
+ * the run is handed over rather than faked here.
+ */
+function HandOver({ cases, site }: { readonly cases: number; readonly site: string }): JSX.Element {
+  return (
+    <div className="max-w-3xl">
+      <h1 className="text-3xl font-bold tracking-tight">Finish this run on your Mac</h1>
+      <p className="mt-3 text-muted">
+        Your plan is approved: {cases} {cases === 1 ? "test" : "tests"} against{" "}
+        <span className="font-semibold">{site === "" ? "your site" : site}</span>. ShipCheck drives
+        a real Chrome window to run them, and a browser cannot drive another website from this
+        page, so the run itself happens on your own machine. Nothing is tested here, and no result
+        is invented in the meantime.
+      </p>
+      {REPO_URL === null ? (
+        <p className="mt-6 text-muted">
+          This build was given no repository address, so there is no command to copy here.
+        </p>
+      ) : (
+        <>
+          <p className="mt-6 text-sm font-semibold">Run these four commands, then open the address they print:</p>
+          <pre className="mt-3 overflow-x-auto rounded-card bg-[#101828] p-5 font-mono text-sm text-white">
+            <code>{CLONE_COMMANDS(REPO_URL).join("\n")}</code>
+          </pre>
+        </>
+      )}
+      <p className="mt-6 text-sm text-muted">
+        The local app opens this same workspace, where you upload the document again and approve
+        the plan before anything runs.{" "}
+        <a href={localHref("/install")} className="text-action underline">
+          Full installation notes
+        </a>{" "}
+        ·{" "}
+        <a href={localHref("/demo")} className="text-action underline">
+          Try the demo instead
+        </a>
+      </p>
+    </div>
+  );
+}
+
 export function Step6Run(): JSX.Element {
   const session = useSession();
+  const runtime = useRuntime();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const runRef = useRef<RunSession | null>(null);
   const startedRef = useRef(false);
@@ -99,8 +145,10 @@ export function Step6Run(): JSX.Element {
 
   const envelope = session.envelope;
 
+  const handOver = runtime === "hosted" && session.mode === "external";
+
   useEffect(() => {
-    if (envelope === null || startedRef.current) return;
+    if (envelope === null || startedRef.current || handOver) return;
     startedRef.current = true;
 
     let ticking = 0;
@@ -156,7 +204,7 @@ export function Step6Run(): JSX.Element {
     };
     // The run is bound to one approval and must not restart on every render,
     // so the store's own setters are deliberately not dependencies.
-  }, [envelope]);
+  }, [envelope, handOver]);
 
   if (envelope === null) {
     return (
@@ -167,6 +215,10 @@ export function Step6Run(): JSX.Element {
         </p>
       </div>
     );
+  }
+
+  if (handOver) {
+    return <HandOver cases={session.cases.filter((testCase) => testCase.selected).length} site={session.url} />;
   }
 
   const percent = percentProcessed(progress);

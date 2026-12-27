@@ -44,12 +44,9 @@ describe("links", () => {
     expect(localHref("/workspace", "")).toBe("/workspace");
   });
 
-  it("send the hosted site to the demo and a local one to the workspace", () => {
-    // The hosted site can run the demo, so that is what its main action does.
-    expect(startHref("hosted")).toBe("/install");
-    for (const state of ["checking", "locked", "connected"] as const) {
-      expect(startHref(state)).toBe("/workspace");
-    }
+  it("sends the main action to the workspace, wherever it is read", () => {
+    // Preparing a run works anywhere; only the run itself needs the local app.
+    expect(startHref()).toBe("/workspace");
   });
 
   it("point section links at the home page, so they work from any route", () => {

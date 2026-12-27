@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { localHref, startHref, useRuntime } from "../local/runtime.js";
+import { localHref, startHref } from "../local/runtime.js";
 import { Accordion, Badge, LinkButton, Section } from "../ui/primitives.js";
 import { Samples } from "./Samples.js";
 
@@ -31,33 +30,6 @@ const STEPS = [
   { title: "Upload PRD", body: "One English text PDF, up to five pages and 5 MB." },
   { title: "Execute tests", body: "Approve the plan once, then watch the run as it happens." },
   { title: "Review findings", body: "Trace each conclusion to the requirement and the evidence behind it." },
-] as const;
-
-const INDUSTRIES = [
-  {
-    id: "ecommerce",
-    name: "E-commerce",
-    supported: true,
-    body: "Catalogue search, cart behaviour, discounts and checkout constraints. This is the only domain ShipCheck can execute against.",
-  },
-  {
-    id: "quick-commerce",
-    name: "Quick commerce",
-    supported: false,
-    body: "Delivery windows and slot rules. Sample requirements only.",
-  },
-  {
-    id: "travel",
-    name: "Travel",
-    supported: false,
-    body: "Fare rules and passenger forms. Sample requirements only.",
-  },
-  {
-    id: "food-delivery",
-    name: "Food delivery",
-    supported: false,
-    body: "Menu availability and order totals. Sample requirements only.",
-  },
 ] as const;
 
 const FAQ = [
@@ -115,46 +87,7 @@ function Steps(): JSX.Element {
   );
 }
 
-function Industries(): JSX.Element {
-  const [open, setOpen] = useState<string>("ecommerce");
-  return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      {INDUSTRIES.map((industry) => {
-        const expanded = open === industry.id;
-        return (
-          <div key={industry.id} className="rounded-card border border-hairline p-5">
-            <button
-              type="button"
-              aria-expanded={expanded}
-              aria-controls={`industry-${industry.id}`}
-              onClick={() => {
-                setOpen(industry.id);
-              }}
-              className="flex w-full items-center justify-between gap-3 text-left"
-            >
-              <span className="text-lg font-bold">{industry.name}</span>
-              {industry.supported ? (
-                <span className="rounded-full bg-[#ECFDF3] px-3 py-1 text-xs font-semibold text-[#027A48]">
-                  Testing supported
-                </span>
-              ) : (
-                <span className="rounded-full bg-[#F2F4F7] px-3 py-1 text-xs font-semibold text-muted">
-                  Reference only · testing unavailable
-                </span>
-              )}
-            </button>
-            <p id={`industry-${industry.id}`} hidden={!expanded} className="mt-3 text-muted">
-              {industry.body}
-            </p>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 export function Home(): JSX.Element {
-  const runtime = useRuntime();
   return (
     <main>
       <div className="relative overflow-hidden">
@@ -176,7 +109,7 @@ export function Home(): JSX.Element {
             against its requirements.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <LinkButton href={startHref(runtime)}>
+            <LinkButton href={startHref()}>
               Test My Website <span aria-hidden="true">→</span>
             </LinkButton>
             <LinkButton href={localHref("/demo")} variant="secondary">
@@ -184,7 +117,7 @@ export function Home(): JSX.Element {
             </LinkButton>
           </div>
           <p className="mt-6 text-sm text-muted">
-            For authorised e-commerce sites. External testing runs on your Mac.
+            For authorised e-commerce sites only. External testing runs on your Mac.
           </p>
         </div>
       </div>
@@ -205,13 +138,6 @@ export function Home(): JSX.Element {
 
       <Section id="how-it-works" title="How it works">
         <Steps />
-      </Section>
-
-      <Section
-        title="Where it applies"
-        lead="E-commerce is the only domain ShipCheck can execute against. The others show example requirements so you can see the shape of the work."
-      >
-        <Industries />
       </Section>
 
       <Section title="About">

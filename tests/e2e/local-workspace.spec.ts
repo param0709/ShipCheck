@@ -91,7 +91,10 @@ for (const [name, query] of [["no", ""], ["an old", "?cap=b2xk"]] as const) {
   });
 }
 
-test("the hosted build sends the workspace address to the installation page", async ({ page }) => {
+test("the hosted build prepares an external run and hands the run itself over", async ({ page }) => {
   await page.goto("/workspace");
-  await expect(page).toHaveURL(/\/install$/);
+  await expect(page).toHaveURL(/\/workspace$/);
+  await expect(page.getByText("Step 1 of 7")).toBeVisible();
+  await expect(page.getByLabel("Address")).toBeVisible();
+  await expect(page.getByText("happens on your own Mac")).toBeVisible();
 });
