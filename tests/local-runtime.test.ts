@@ -46,7 +46,7 @@ describe("links", () => {
 
   it("send the hosted site to the demo and a local one to the workspace", () => {
     // The hosted site can run the demo, so that is what its main action does.
-    expect(startHref("hosted")).toBe("/demo");
+    expect(startHref("hosted")).toBe("/install");
     for (const state of ["checking", "locked", "connected"] as const) {
       expect(startHref(state)).toBe("/workspace");
     }

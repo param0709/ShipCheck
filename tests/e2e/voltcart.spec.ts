@@ -71,15 +71,14 @@ test("the demo embeds the shop same-origin and offers its own tab", async ({ pag
   );
 });
 
-test("every sample document downloads and the unsupported ones say so", async ({ page }) => {
+test("every sample document on offer downloads, and only those", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Reference only · testing unavailable")).toHaveCount(6);
+  await expect(page.getByText("Reference only · testing unavailable")).toHaveCount(3);
+  await expect(page.getByRole("link", { name: "Travel example" })).toHaveCount(0);
+  const gone = await page.request.get("/samples/Reference_Travel_PRD.pdf");
+  expect(gone.headers()["content-type"] ?? "").not.toContain("pdf");
 
-  for (const file of [
-    "VoltCart_Sample_PRD.pdf",
-    "PRD_Blank_Template.pdf",
-    "Reference_Travel_PRD.pdf",
-  ]) {
+  for (const file of ["VoltCart_Sample_PRD.pdf", "PRD_Blank_Template.pdf"]) {
     const response = await page.request.get(`/samples/${file}`);
     expect(response.status(), file).toBe(200);
     expect(response.headers()["content-type"]).toContain("pdf");

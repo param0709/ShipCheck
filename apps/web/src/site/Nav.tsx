@@ -44,12 +44,8 @@ export function Nav(): JSX.Element {
           </li>
         </ul>
         <div className="ml-auto flex items-center gap-3 md:ml-0">
-          <LinkButton
-            href={localHref("/install")}
-            variant="secondary"
-            className="hidden sm:inline-flex"
-          >
-            Install for Mac
+          <LinkButton href={localHref("/demo")} variant="secondary" className="hidden sm:inline-flex">
+            Try Demo
           </LinkButton>
           <LinkButton href={startHref(runtime)}>
             Get Started <span aria-hidden="true">→</span>

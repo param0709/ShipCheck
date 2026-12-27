@@ -17,20 +17,23 @@ test("the hero matches the approved wording and both calls to action work", asyn
     page.getByText("For authorised e-commerce sites. External testing runs on your Mac."),
   ).toBeVisible();
 
-  // The thing a visitor can do here is the demo, so it leads.
+  // Testing a site of your own runs on the Mac, so the main action leads there.
+  await page.getByRole("link", { name: "Test My Website" }).click();
+  await expect(page).toHaveURL(/\/install$/);
+
+  await page.goto("/");
   await page.getByRole("link", { name: "Try Interactive Demo" }).click();
   await expect(page).toHaveURL(/\/demo$/);
   await expect(page.getByText("Demo mode")).toBeVisible();
 
-  await page.goto("/");
-  await page.getByRole("link", { name: "Install for Mac" }).first().click();
-  await expect(page).toHaveURL(/\/install$/);
-
-  // Get Started goes to the demo too, and the section links work from the
-  // installation page, not only from the home page.
+  // Get Started leads the same way as the hero, and the section links work
+  // from the installation page, not only from the home page.
   await page.goto("/");
   await page.getByRole("link", { name: "Get Started" }).click();
-  await expect(page).toHaveURL(/\/demo$/);
+  await expect(page).toHaveURL(/\/install$/);
+
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Install for Mac" })).toHaveCount(0);
 
   await page.goto("/install");
   await expect(page.getByRole("link", { name: "Features" })).toHaveAttribute("href", "/#features");
@@ -40,21 +43,10 @@ test("the hero matches the approved wording and both calls to action work", asyn
   );
 });
 
-test("the preview opens on Results, switches tabs by keyboard and stays labelled", async ({
-  page,
-}) => {
+test("the home page shows no made-up sample results", async ({ page }) => {
   await page.goto("/");
-  const results = page.getByRole("tab", { name: "Results" });
-  await expect(results).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByText("Sample data, shown to illustrate")).toBeVisible();
-
-  await results.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Requirements" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await expect(page.getByRole("cell", { name: "Cap SAVE10 discount at ₹200" })).toBeVisible();
+  await expect(page.getByRole("tab")).toHaveCount(0);
+  await expect(page.getByText("Sample data, shown to illustrate")).toHaveCount(0);
 });
 
 test("only e-commerce is offered as executable", async ({ page }) => {

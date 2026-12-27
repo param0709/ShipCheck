@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { parseRupees } from "@shipcheck/core";
 
@@ -57,17 +57,14 @@ describe("the VoltCart sample PRD", () => {
     }
   });
 
-  it("ships a blank template and three reference documents marked unsupported", async () => {
+  it("ships a blank template, and no sample for a domain it cannot test", async () => {
     const template = await pagesOf("PRD_Blank_Template.pdf");
     expect(template.join(" ")).toContain("R01");
 
-    for (const file of [
-      "Reference_QuickCommerce_PRD.pdf",
-      "Reference_Travel_PRD.pdf",
-      "Reference_FoodDelivery_PRD.pdf",
-    ]) {
-      const pages = await pagesOf(file);
-      expect(pages.join(" ")).toContain("Testing unavailable");
-    }
+    const published = await readdir(SAMPLES);
+    expect(published.filter((file) => file.endsWith(".pdf")).sort()).toEqual([
+      "PRD_Blank_Template.pdf",
+      "VoltCart_Sample_PRD.pdf",
+    ]);
   });
 });

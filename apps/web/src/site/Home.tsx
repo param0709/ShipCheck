@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { localHref, startHref, useRuntime } from "../local/runtime.js";
-import { Accordion, Badge, LinkButton, SampleLabel, Section } from "../ui/primitives.js";
-import { Preview } from "./Preview.js";
+import { Accordion, Badge, LinkButton, Section } from "../ui/primitives.js";
 import { Samples } from "./Samples.js";
 
 const CAPABILITIES = [
@@ -177,32 +176,16 @@ export function Home(): JSX.Element {
             against its requirements.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            {runtime === "hosted" ? (
-              <>
-                <LinkButton href={localHref("/demo")}>
-                  <span aria-hidden="true">▷</span> Try Interactive Demo
-                </LinkButton>
-                <LinkButton href={localHref("/install")} variant="secondary">
-                  Install for Mac
-                </LinkButton>
-              </>
-            ) : (
-              <>
-                <LinkButton href={startHref(runtime)}>
-                  Test My Website <span aria-hidden="true">→</span>
-                </LinkButton>
-                <LinkButton href={localHref("/demo")} variant="secondary">
-                  <span aria-hidden="true">▷</span> Try Interactive Demo
-                </LinkButton>
-              </>
-            )}
+            <LinkButton href={startHref(runtime)}>
+              Test My Website <span aria-hidden="true">→</span>
+            </LinkButton>
+            <LinkButton href={localHref("/demo")} variant="secondary">
+              <span aria-hidden="true">▷</span> Try Interactive Demo
+            </LinkButton>
           </div>
           <p className="mt-6 text-sm text-muted">
             For authorised e-commerce sites. External testing runs on your Mac.
           </p>
-        </div>
-        <div className="mx-auto mt-10 max-w-shell px-6 pb-16 text-left">
-          <Preview />
         </div>
       </div>
 
@@ -241,10 +224,9 @@ export function Home(): JSX.Element {
             It is deliberately narrow. One domain, one browser, a bounded run, and a report that
             stops at what was observed. Anything it could not check is named rather than rounded up.
           </p>
-          <SampleLabel>
-            ShipCheck reports observations, never a go or no-go verdict. The launch decision is
-            yours.
-          </SampleLabel>
+          <p>
+            It reports observations, never a go or no-go verdict. The launch decision stays yours.
+          </p>
         </div>
       </Section>
 

@@ -11,24 +11,6 @@ export const SAMPLE_FILES = [
     note: "An empty document in the shape ShipCheck reads best.",
     supported: true,
   },
-  {
-    file: "Reference_QuickCommerce_PRD.pdf",
-    name: "Quick commerce example",
-    note: "Reference only · testing unavailable",
-    supported: false,
-  },
-  {
-    file: "Reference_Travel_PRD.pdf",
-    name: "Travel example",
-    note: "Reference only · testing unavailable",
-    supported: false,
-  },
-  {
-    file: "Reference_FoodDelivery_PRD.pdf",
-    name: "Food delivery example",
-    note: "Reference only · testing unavailable",
-    supported: false,
-  },
 ] as const;
 
 export function Samples(): JSX.Element {
