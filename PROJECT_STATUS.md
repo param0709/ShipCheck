@@ -470,6 +470,26 @@ in 37.5 s; typecheck, lint and the public build all exit 0. Two of those
 browser tests are new this sprint: the blinded benchmark and the control
 shop. Container disk stayed at 17 % used.
 
+### Signed-out production receipt (A27)
+
+Checked on the public domain, in a clean browser profile with no account and
+no local agent, against the deployment of `d70e019`:
+
+- `/`, `/install`, `/voltcart` and `/demo` all answer 200.
+- `/samples/VoltCart_Sample_PRD.pdf` answers 200 as `application/pdf`,
+  15,794 bytes.
+- A full guided run: sample PRD read in the browser, 10 requirements
+  extracted, four categories chosen, 17 tests planned, approved, and
+  "18 of 18 tests complete" in 9 seconds, reaching "Run 01 · 0m 09s ·
+  10 requirements" on the report.
+- Download PDF produced `VoltCart_Validation_Report.pdf`, 719,230 bytes,
+  11 pages, selectable text, `₹` rendering, and the report opens with
+  "ShipCheck reports what it observed. It gives no release recommendation."
+- No HTTP response of 400 or above at any point in the session.
+
+The public domain is the portfolio link. The hashed per-deployment URLs are
+not.
+
 ## Outstanding limitations
 
 - No macOS or Intel verification. Everything ran headless in a Linux
