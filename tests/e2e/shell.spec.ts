@@ -10,7 +10,7 @@ test("the public shell serves its routes and observes a real DOM change", async 
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Run ShipCheck");
 
   // Unfinished flows must say so rather than show a fabricated result.
-  await page.goto("/voltcart");
+  await page.goto("/demo");
   await expect(page.getByRole("status")).toContainText("In progress");
 });
 

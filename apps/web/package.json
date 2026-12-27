@@ -14,7 +14,8 @@
     "pdfjs-dist": "^4.9.155",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "zustand": "^5.0.2"
+    "zustand": "^5.0.2",
+    "@shipcheck/voltcart": "*"
   },
   "devDependencies": {
     "@types/react": "^18.3.17",

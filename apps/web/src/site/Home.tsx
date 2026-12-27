@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Accordion, Badge, LinkButton, SampleLabel, Section } from "../ui/primitives.js";
 import { Preview } from "./Preview.js";
+import { Samples } from "./Samples.js";
 
 const CAPABILITIES = [
   {
@@ -230,6 +231,13 @@ export function Home(): JSX.Element {
             yours.
           </SampleLabel>
         </div>
+      </Section>
+
+      <Section
+        title="Sample documents"
+        lead="Download one of these to see what ShipCheck reads. The VoltCart PRD matches the demo shop."
+      >
+        <Samples />
       </Section>
 
       <Section title="Questions">

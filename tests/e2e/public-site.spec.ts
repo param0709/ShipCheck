@@ -45,8 +45,11 @@ test("the preview opens on Results, switches tabs by keyboard and stays labelled
 
 test("only e-commerce is offered as executable", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Testing supported")).toHaveCount(1);
-  await expect(page.getByText("Reference only · testing unavailable")).toHaveCount(3);
+  const industries = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Where it applies" }) });
+  await expect(industries.getByText("Testing supported")).toHaveCount(1);
+  await expect(industries.getByText("Reference only · testing unavailable")).toHaveCount(3);
 });
 
 test("the FAQ opens and closes from the keyboard", async ({ page }) => {

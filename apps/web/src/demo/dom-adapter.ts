@@ -1,0 +1,210 @@
+import type {
+  ActionResult,
+  BrowserAdapter,
+  Observation,
+  SemanticTarget,
+  Viewport,
+} from "@shipcheck/core";
+import { VIEWPORT_SIZES } from "@shipcheck/core";
+
+/**
+ * The in-page half of the one observe/act interface. It talks to a same-origin
+ * VoltCart iframe through ordinary DOM, exactly as the Playwright runner will
+ * talk to a real page. It holds no reference to the shop's state, so a demo run
+ * has no more access than an external one.
+ */
+export class DomAdapter implements BrowserAdapter {
+  readonly kind = "demo-dom" as const;
+  #frame: HTMLIFrameElement;
+  #origin = "";
+
+  constructor(frame: HTMLIFrameElement) {
+    this.#frame = frame;
+  }
+
+  get #document(): Document {
+    const document_ = this.#frame.contentDocument;
+    if (document_ === null) throw new Error("The demo frame is not available");
+    return document_;
+  }
+
+  async open(origin: string, viewport: Viewport): Promise<void> {
+    this.#origin = origin;
+    const size = VIEWPORT_SIZES[viewport];
+    // True CSS dimensions. Only the preview around it is scaled.
+    this.#frame.style.width = `${String(size.width)}px`;
+    this.#frame.style.height = `${String(size.height)}px`;
+    await this.#load(origin);
+  }
+
+  async reset(): Promise<void> {
+    await this.#load(this.#origin);
+  }
+
+  async close(): Promise<void> {
+    this.#frame.setAttribute("src", "about:blank");
+    await Promise.resolve();
+  }
+
+  #load(url: string): Promise<void> {
+    return new Promise((resolve) => {
+      const onLoad = (): void => {
+        this.#frame.removeEventListener("load", onLoad);
+        resolve();
+      };
+      this.#frame.addEventListener("load", onLoad);
+      this.#frame.setAttribute("src", url);
+    });
+  }
+
+  async observe(): Promise<Observation> {
+    const document_ = this.#document;
+    const body = document_.body;
+    const text = body.innerText;
+    return {
+      origin: this.#origin,
+      viewport: this.#frame.clientWidth > 700 ? "desktop" : "mobile",
+      roles: namedElements(document_).map((element) => ({
+        role: roleOf(element),
+        name: accessibleName(element),
+      })),
+      visibleText: text,
+      amountsPaise: readAmounts(text),
+      pageState: document_.title,
+      observedAt: new Date().toISOString(),
+    };
+  }
+
+  async click(target: SemanticTarget): Promise<ActionResult> {
+    const found = this.#find(target);
+    if ("refusal" in found) return found;
+    found.element.click();
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async fill(target: SemanticTarget, value: string): Promise<ActionResult> {
+    const found = this.#find(target);
+    if ("refusal" in found) return found;
+    const element = found.element;
+    if (!(element instanceof HTMLInputElement) && !(element instanceof HTMLTextAreaElement)) {
+      return { ok: false, refusal: "target_not_found", detail: "That control takes no text" };
+    }
+    setValue(element, value);
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async selectOption(target: SemanticTarget, value: string): Promise<ActionResult> {
+    const found = this.#find(target);
+    if ("refusal" in found) return found;
+    const element = found.element;
+    if (!(element instanceof HTMLSelectElement)) {
+      return { ok: false, refusal: "target_not_found", detail: "That control has no options" };
+    }
+    setValue(element, value);
+    return { ok: true, observation: await this.observe() };
+  }
+
+  async measureOverflow(): Promise<{ horizontalOverflowPx: number }> {
+    const root = this.#document.documentElement;
+    return { horizontalOverflowPx: Math.max(0, root.scrollWidth - root.clientWidth) };
+  }
+
+  async captureMasked(): Promise<{ ref: string } | { unavailableReason: string }> {
+    // Rasterising a cross-document tree is not reliable in every browser. When
+    // it is not possible, the run keeps the redacted observation instead and the
+    // report says "Screenshot unavailable". No stock image is ever substituted.
+    await Promise.resolve();
+    return { unavailableReason: "In-page capture arrives with the runner in Sprint 06" };
+  }
+
+  #find(
+    target: SemanticTarget,
+  ): { element: HTMLElement } | { ok: false; refusal: "ambiguous_target" | "target_not_found"; detail: string } {
+    const candidates = namedElements(this.#document).filter(
+      (element) =>
+        roleOf(element) === target.role &&
+        accessibleName(element).toLowerCase() === target.name.toLowerCase(),
+    );
+    const picked = target.nth === undefined ? candidates[0] : candidates[target.nth];
+    if (candidates.length === 0 || picked === undefined) {
+      return { ok: false, refusal: "target_not_found", detail: `No ${target.role} named “${target.name}”` };
+    }
+    if (candidates.length > 1 && target.nth === undefined) {
+      return {
+        ok: false,
+        refusal: "ambiguous_target",
+        detail: `${String(candidates.length)} controls share that name`,
+      };
+    }
+    return { element: picked };
+  }
+}
+
+function namedElements(document_: Document): HTMLElement[] {
+  return [...document_.querySelectorAll<HTMLElement>("button, a, input, select, textarea, [role]")];
+}
+
+function roleOf(element: HTMLElement): string {
+  const explicit = element.getAttribute("role");
+  if (explicit !== null) return explicit;
+  switch (element.tagName) {
+    case "BUTTON":
+      return "button";
+    case "A":
+      return "link";
+    case "SELECT":
+      return "combobox";
+    case "TEXTAREA":
+      return "textbox";
+    case "INPUT": {
+      const type = (element as HTMLInputElement).type;
+      if (type === "number") return "spinbutton";
+      if (type === "search") return "searchbox";
+      if (type === "checkbox" || type === "radio") return type;
+      return "textbox";
+    }
+    default:
+      return "generic";
+  }
+}
+
+function accessibleName(element: HTMLElement): string {
+  const label = element.getAttribute("aria-label");
+  if (label !== null) return label.trim();
+  const labelledBy = element.getAttribute("aria-labelledby");
+  if (labelledBy !== null) {
+    const target = element.ownerDocument.getElementById(labelledBy);
+    if (target !== null) return (target.textContent ?? "").trim();
+  }
+  if (element.id !== "") {
+    const explicit = element.ownerDocument.querySelector(`label[for="${element.id}"]`);
+    if (explicit !== null) return (explicit.textContent ?? "").trim();
+  }
+  return (element.textContent ?? "").trim();
+}
+
+/** Reads every ₹ amount on the page as integer paise. */
+function readAmounts(text: string): number[] {
+  const amounts: number[] = [];
+  for (const match of text.matchAll(/₹\s?([0-9][0-9,]*)(?:\.([0-9]{2}))?/g)) {
+    const whole = match[1];
+    if (whole === undefined) continue;
+    const rupees = Number.parseInt(whole.replace(/,/g, ""), 10);
+    amounts.push(rupees * 100 + Number.parseInt(match[2] ?? "0", 10));
+  }
+  return amounts;
+}
+
+/** React listens for the native input event, so the value must be set this way. */
+function setValue(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
+  const prototype =
+    element instanceof HTMLSelectElement
+      ? HTMLSelectElement.prototype
+      : element instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  setter?.call(element, value);
+  element.dispatchEvent(new Event("input", { bubbles: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+}

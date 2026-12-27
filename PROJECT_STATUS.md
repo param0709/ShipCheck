@@ -8,7 +8,7 @@ One running handoff record. Updated at the end of each sprint.
 | --- | --- | --- |
 | 01 | Foundation, contracts, feasibility | Done, with two open items below |
 | 02 | Public site and design system | Done |
-| 03 | VoltCart and sample PRDs | Not started |
+| 03 | VoltCart and sample PRDs | Done |
 | 04 | Intake and requirement review | Not started |
 | 05 | Planning and approval | Not started |
 | 06 | Chrome runner and action library | Not started |
@@ -40,7 +40,7 @@ Feasibility evidence, as required by A01:
 - **Real PDF text extraction.** `tests/pdf-extraction.test.ts` builds a one-page
   PDF and reads its text back through `pdfjs-dist`, keeping the page number and
   the wording `Rs 500 or more`. The rupee glyph is not yet proved; a base-14
-  font cannot carry it, so it is checked in Sprint 03 against the real sample PRD.
+  font cannot carry it. Sprint 03 proves ₹ end to end with the real sample PRD.
 - **Real browser interaction.** `tests/e2e/feasibility.spec.ts` drives installed
   Chrome, clicks a control chosen by accessible role and name, re-observes the
   changed subtotal and captures a JPEG, proving masked-evidence capture works.
@@ -73,16 +73,38 @@ frame. Gates all pass: 19 unit tests and 14 Playwright specs.
   is configured yet. `VITE_SHIPCHECK_REPO_URL` turns both on once one exists.
 - No horizontal overflow at 1440, 1280, 768 or 390 px on any of the four routes.
 
+## Sprint 03 · observed results
+
+VoltCart, the sample documents and the demo adapter foundation. Gates all pass:
+41 unit tests in 7 files and 19 Playwright specs.
+
+- Ten synthetic products in two categories, Studio headphones at ₹3,000 and
+  Wireless earbuds at ₹1,200, drawn as local SVG in the navy and orange shop
+  accent. Real search, category filter, price sorting, product details,
+  quantities, cart, coupon, delivery pincode, email validation and a simulated
+  confirmation that charges nothing.
+- Exactly ten intentional defects, each traceable to one numbered requirement
+  in the sample PRD. The gold list lives in `tests/qa/voltcart-gold.ts`, is
+  imported by tests alone, and a Playwright spec asserts that no word of it,
+  and no query parameter, reveals anything in the shop.
+- `VoltCart_Sample_PRD.pdf`: three pages, ten requirements, R03 on page 2 as
+  the plan requires. Built by `scripts/build-sample-prds.mjs` with the bundled
+  DejaVu Sans, so the rupee sign extracts cleanly through PDF.js. A test reads
+  the file back and checks the pages, the amounts and that no defect is named.
+- A blank template and three cross-domain reference documents, each marked
+  "Testing unavailable".
+- `apps/web/src/demo/dom-adapter.ts` implements the shared `BrowserAdapter`
+  against a same-origin frame, choosing controls by accessible role and name,
+  reading ₹ amounts as paise and measuring real overflow. Masked capture
+  reports its reason for being unavailable rather than substituting an image.
+
 ## Open risks and blockers
 
-1. **The MiniLM model cannot be downloaded here.** `huggingface.co` is refused
-   by this environment's network allowlist (HTTP 403 at the proxy). Semantic
-   ranking is a Sprint 05 dependency. Either the host is allowed, or the pinned
-   quantised weights are vendored from an allowed mirror. Until then the planner
-   can only be built against its lexical "Limited functionality" fallback.
-2. **No Git remote.** No GitHub account is connected to this session, so the
-   work exists only as local commits. Deployment to Vercel (A02) is blocked on
-   the same thing. Nothing is published, and no URL is claimed.
+1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
+   pinned quantised MiniLM is in `models/all-MiniLM-L6-v2`, outside Git.
+2. **Partly resolved.** The remote is `param0709/ShipCheck` and the work is
+   pushed to `build/mvp`. Main still holds only the planning commits. Nothing
+   is deployed, and no URL is claimed.
 3. **Node version.** The plan pins Node 24.x; this container has 22.24.0. No
    24.x-only feature is used, but the lockfile should be regenerated on 24.x
    before release.
@@ -94,6 +116,6 @@ frame. Gates all pass: 19 unit tests and 14 Playwright specs.
 
 ## Next dependency
 
-Sprint 03, VoltCart and the sample PRDs, needs nothing new.
 
-Sprint 02 needs nothing new. Sprint 05 needs the MiniLM decision in risk 1.
+
+Sprint 04, PRD intake and requirement review, needs nothing new.

@@ -4,22 +4,60 @@ import { Nav } from "./site/Nav.js";
 import { Footer } from "./site/Footer.js";
 import { Home } from "./site/Home.js";
 import { Install } from "./site/Install.js";
+import { Samples } from "./site/Samples.js";
 import { WorkspaceFrame } from "./workspace/WorkspaceFrame.js";
+import { VoltCart } from "@shipcheck/voltcart";
 import { routeFromPath, type Route } from "./router.js";
 
 function DemoWorkspace(): JSX.Element {
   return (
     <WorkspaceFrame projectName="VoltCart" mode="demo" step={1} completed={[]}>
-      <h1 className="text-3xl font-bold tracking-tight">Website details</h1>
-      <p className="mt-3 max-w-2xl text-muted">
-        The demo tests VoltCart, a deliberately imperfect shop that runs in this page. Nothing you
-        do here reaches another site, and nothing is stored.
-      </p>
-      <div className="mt-8 max-w-2xl">
-        <InProgress
-          feature="The seven-step workspace: upload, requirement review, preferences, the test plan, the live run and the report"
-          sprint="Sprints 04 to 09"
-        />
+      <div className="grid gap-8 lg:grid-cols-[1fr_minmax(0,1.1fr)]">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Website details</h1>
+          <p className="mt-3 text-muted">
+            The demo tests VoltCart, a small shop that runs in this page. Nothing you do here
+            reaches another site, and nothing is stored.
+          </p>
+          <dl className="mt-6 space-y-3 text-sm">
+            <div>
+              <dt className="font-medium text-muted">Website name</dt>
+              <dd className="mt-1 rounded-card border border-hairline px-3 py-2">VoltCart</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-muted">Address</dt>
+              <dd className="mt-1 rounded-card border border-hairline px-3 py-2 font-mono text-xs">
+                /voltcart
+              </dd>
+            </div>
+          </dl>
+          <div className="mt-6">
+            <InProgress
+              feature="Upload, requirement review, preferences, the test plan, the live run and the report"
+              sprint="Sprints 04 to 09"
+            />
+          </div>
+          <h2 className="mt-8 text-lg font-bold">Sample documents</h2>
+          <div className="mt-3">
+            <Samples />
+          </div>
+        </div>
+        <div>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-bold">VoltCart preview</h2>
+            <a href="/voltcart" target="_blank" rel="noreferrer" className="text-sm text-action underline">
+              Open in a new tab
+            </a>
+          </div>
+          <p className="mt-1 text-sm text-muted">
+            The shop runs in its own frame. Browsing it here is separate from a test run.
+          </p>
+          <iframe
+            title="VoltCart demo storefront"
+            src="/voltcart"
+            className="mt-3 h-[600px] w-full rounded-card border border-hairline"
+          />
+        </div>
       </div>
     </WorkspaceFrame>
   );
@@ -27,15 +65,8 @@ function DemoWorkspace(): JSX.Element {
 
 function VoltCartPage(): JSX.Element {
   return (
-    <main className="mx-auto max-w-shell px-6 py-16">
-      <h1 className="text-4xl font-bold tracking-tight">VoltCart</h1>
-      <p className="mt-3 max-w-2xl text-muted">
-        A small synthetic electronics shop, built so ShipCheck has something real and imperfect to
-        test. It takes no payment and places no order.
-      </p>
-      <div className="mt-8 max-w-2xl">
-        <InProgress feature="The VoltCart storefront" sprint="Sprint 03" />
-      </div>
+    <main>
+      <VoltCart />
     </main>
   );
 }
@@ -54,6 +85,8 @@ export function App(): JSX.Element {
   }, []);
 
   if (route === "/demo") return <DemoWorkspace />;
+  // Served bare so it can be framed same-origin and observed as its own page.
+  if (route === "/voltcart") return <VoltCartPage />;
 
   return (
     <div className="min-h-screen">
@@ -67,7 +100,6 @@ export function App(): JSX.Element {
       <div id="content">
         {route === "/" ? <Home /> : null}
         {route === "/install" ? <Install /> : null}
-        {route === "/voltcart" ? <VoltCartPage /> : null}
       </div>
       <Footer />
     </div>

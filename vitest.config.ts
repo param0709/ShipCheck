@@ -8,6 +8,7 @@ export default defineConfig({
     alias: {
       "@shipcheck/core": `${here}packages/core/src/index.ts`,
       "@shipcheck/agent": `${here}apps/agent/src/index.ts`,
+      "@shipcheck/voltcart": `${here}packages/voltcart/src/index.ts`,
     },
   },
   test: {
