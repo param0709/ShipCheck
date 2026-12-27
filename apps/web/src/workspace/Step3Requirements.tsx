@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { Requirement } from "@shipcheck/core";
-import { InProgress } from "../ui/InProgress.js";
 import { blockingRequirements, useSession } from "./session.js";
 
 const CATEGORY_LABELS: Record<Requirement["category"], string> = {
@@ -381,10 +380,6 @@ export function Step3Requirements(): JSX.Element {
         )}
       </div>
 
-      <div className="mt-8 max-w-2xl">
-        <InProgress feature="Testing preferences and the test plan" sprint="Sprint 05" />
-      </div>
-
       <div className="mt-6 flex gap-3">
         <button
           type="button"
@@ -397,8 +392,10 @@ export function Step3Requirements(): JSX.Element {
         </button>
         <button
           type="button"
-          disabled
-          title="Testing preferences arrive in Sprint 05"
+          disabled={blocked.length > 0 || session.requirements.length === 0}
+          onClick={() => {
+            session.goTo(4);
+          }}
           className="rounded-card bg-action px-5 py-3 text-sm font-semibold text-white disabled:opacity-40"
         >
           Continue to testing preferences <span aria-hidden="true">→</span>

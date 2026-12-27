@@ -8,7 +8,14 @@ export default tseslint.config(
   {
     languageOptions: {
       parserOptions: { ecmaVersion: 2022, sourceType: "module" },
-      globals: { console: "readonly", process: "readonly", window: "readonly", document: "readonly" },
+      globals: {
+        console: "readonly",
+        process: "readonly",
+        window: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        URL: "readonly",
+      },
     },
     rules: {
       "@typescript-eslint/explicit-function-return-type": "off",

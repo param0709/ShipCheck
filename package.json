@@ -13,8 +13,10 @@
   "scripts": {
     "dev": "npm run dev --workspace @shipcheck/web",
     "build:public": "npm run build --workspace @shipcheck/web",
+    "build:samples": "node scripts/build-sample-prds.mjs",
     "build": "npm run build --workspace @shipcheck/core && npm run build --workspace @shipcheck/web && npm run build --workspace @shipcheck/agent",
     "start:local": "npm run build --workspace @shipcheck/core && npm run build --workspace @shipcheck/web && node apps/agent/dist/start-local.js",
+    "fetch:model": "node scripts/fetch-model.mjs",
     "typecheck": "tsc --build --force tsconfig.build.json",
     "lint": "eslint .",
     "test": "vitest run",
@@ -31,5 +33,8 @@
     "typescript": "^5.7.2",
     "typescript-eslint": "^8.18.1",
     "vitest": "^2.1.8"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.8.1"
   }
 }

@@ -10,7 +10,7 @@ One running handoff record. Updated at the end of each sprint.
 | 02 | Public site and design system | Done |
 | 03 | VoltCart and sample PRDs | Done |
 | 04 | Intake and requirement review | Done |
-| 05 | Planning and approval | Not started |
+| 05 | Planning and approval | Done |
 | 06 | Chrome runner and action library | Not started |
 | 07 | Execution coordinator | Not started |
 | 08 | Results, defects, reruns | Not started |
@@ -119,6 +119,32 @@ in 8 files and 27 Playwright specs.
 - Editing, adding, deleting and merging all preserve the original IDs and
   source spans; a merge keeps both mappings so the PRD score stays honest.
 
+## Sprint 05 · observed results
+
+Workspace steps 4 and 5, the planner and real semantic ranking. Gates all pass:
+64 unit tests in 10 files and 35 Playwright specs.
+
+- `packages/core/src/planner.ts` spreads first coverage across every selected
+  requirement before adding depth, so a budget that runs out costs depth rather
+  than whole requirements. A test with 15 threshold requirements proves it:
+  20 cases, all 15 requirements covered, every gap explained.
+- A boundary case is built from the document's own wording. "₹500 or more"
+  produces a case that expects ₹500 to qualify; "above ₹2,000" produces one
+  that expects ₹2,000 not to. Changing the document changes the plan.
+- `packages/intelligence` loads the pinned quantised MiniLM from our own files
+  through Transformers.js, with `allowRemoteModels` off. Measured on this
+  machine: "Add to bag" ranks "Add to cart" at 0.56 against 0.10 for an
+  unrelated action, with no word in common. Two candidates within 0.05 are
+  marked tied, and a tie never triggers an action.
+- When the model is absent the ranker says "Limited functionality" and ranks on
+  wording alone. It never claims a model ran. `npm run fetch:model` downloads
+  the weights; they are deliberately not committed.
+- Six category tiles, nothing selected by default, one checkbox each, and
+  regression disabled until a run has finished with the reason shown.
+- One approval modal states the origin, the selected scope, both viewports, the
+  adaptive allowance, the time limits and the actions allowed. Editing a
+  requirement or a preference clears the plan built from it.
+
 ## Open risks and blockers
 
 1. **Resolved.** `huggingface.co` and `us.aws.cdn.hf.co` are allowed, and the
@@ -139,4 +165,4 @@ in 8 files and 27 Playwright specs.
 
 
 
-Sprint 05, testing preferences and the test plan, needs nothing new. The MiniLM weights are already in place for its semantic ranking.
+Sprint 06, the Chrome runner and the e-commerce action library, needs nothing new.

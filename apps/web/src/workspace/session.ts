@@ -1,9 +1,12 @@
 import { create } from "zustand";
 import {
   extractRequirements,
+  planTests,
   type ExtractionResult,
   type PageText,
   type Requirement,
+  type TestCase,
+  type Viewport,
 } from "@shipcheck/core";
 
 export type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -28,6 +31,14 @@ export interface SessionState {
   readonly domainConfirmed: boolean;
   readonly error: string | null;
 
+  readonly categories: readonly Requirement["category"][];
+  readonly viewports: readonly Viewport[];
+  readonly cases: readonly TestCase[];
+  readonly gaps: readonly { readonly requirementId: string; readonly reason: string }[];
+  readonly hasCompletedRun: boolean;
+  readonly rankerMode: "semantic" | "limited";
+  readonly rankerReason: string;
+
   setField: (patch: Partial<Pick<SessionState, "projectName" | "url" | "description" | "authorised">>) => void;
   goTo: (step: Step) => void;
   setError: (message: string | null) => void;
@@ -38,6 +49,12 @@ export interface SessionState {
   addRequirement: () => void;
   deleteRequirement: (id: string) => void;
   mergeRequirements: (intoId: string, fromId: string) => void;
+  toggleCategory: (category: Requirement["category"]) => void;
+  toggleViewport: (viewport: Viewport) => void;
+  generatePlan: () => void;
+  toggleCase: (id: string) => void;
+  removeCase: (id: string) => void;
+  setRanker: (mode: "semantic" | "limited", reason: string) => void;
   reset: () => void;
 }
 
@@ -46,11 +63,11 @@ const DEMO_DEFAULTS = {
   url: `${globalThis.location?.origin ?? ""}/voltcart`,
 } as const;
 
-function base(mode: "demo" | "external"): Omit<
-  SessionState,
-  | "setField" | "goTo" | "setError" | "acceptDocument" | "clearDocument" | "confirmDomain"
-  | "updateRequirement" | "addRequirement" | "deleteRequirement" | "mergeRequirements" | "reset"
-> {
+type SessionData = Omit<SessionState, {
+  [K in keyof SessionState]: SessionState[K] extends (...args: never[]) => unknown ? K : never;
+}[keyof SessionState]>;
+
+function base(mode: "demo" | "external"): SessionData {
   return {
     mode,
     step: 1,
@@ -64,6 +81,14 @@ function base(mode: "demo" | "external"): Omit<
     requirements: [],
     domainConfirmed: false,
     error: null,
+    categories: [],
+    viewports: ["desktop"],
+    cases: [],
+    gaps: [],
+    hasCompletedRun: false,
+    rankerMode: "limited",
+    rankerReason:
+      "Limited functionality: the local model has not been loaded yet, so ranking uses wording alone.",
   };
 }
 
@@ -108,7 +133,10 @@ export const useSession = create<SessionState>((set, get) => ({
   },
 
   updateRequirement: (id, patch) => {
+    // Any edit here invalidates the plan built from it.
     set((state) => ({
+      cases: [],
+      gaps: [],
       requirements: state.requirements.map((requirement) =>
         // Original ID and source spans survive every edit.
         requirement.id === id
@@ -151,6 +179,8 @@ export const useSession = create<SessionState>((set, get) => ({
 
   deleteRequirement: (id) => {
     set((state) => ({
+      cases: [],
+      gaps: [],
       requirements: state.requirements.filter((requirement) => requirement.id !== id),
     }));
   },
@@ -178,6 +208,52 @@ export const useSession = create<SessionState>((set, get) => ({
           .filter((requirement) => requirement.id !== fromId),
       };
     });
+  },
+
+  toggleCategory: (category) => {
+    set((state) => ({
+      cases: [],
+      gaps: [],
+      categories: state.categories.includes(category)
+        ? state.categories.filter((item) => item !== category)
+        : [...state.categories, category],
+    }));
+  },
+
+  toggleViewport: (viewport) => {
+    set((state) => ({
+      cases: [],
+      gaps: [],
+      viewports: state.viewports.includes(viewport)
+        ? state.viewports.filter((item) => item !== viewport)
+        : [...state.viewports, viewport],
+    }));
+  },
+
+  generatePlan: () => {
+    const state = get();
+    const plan = planTests({
+      requirements: state.requirements,
+      categories: state.categories,
+      viewports: state.viewports,
+    });
+    set({ cases: plan.cases, gaps: plan.gaps, step: 5 });
+  },
+
+  toggleCase: (id) => {
+    set((state) => ({
+      cases: state.cases.map((testCase) =>
+        testCase.id === id ? { ...testCase, selected: !testCase.selected } : testCase,
+      ),
+    }));
+  },
+
+  removeCase: (id) => {
+    set((state) => ({ cases: state.cases.filter((testCase) => testCase.id !== id) }));
+  },
+
+  setRanker: (mode, reason) => {
+    set({ rankerMode: mode, rankerReason: reason });
   },
 
   reset: () => {
