@@ -32,7 +32,16 @@ const MAX_OUTPUT_TOKENS = 900;
 const MAX_BODY_CHARS = 60_000;
 
 /** One provider gets this long before the next one is tried. */
-const PROVIDER_TIMEOUT_MS = 12_000;
+const PROVIDER_TIMEOUT_MS = 20_000;
+
+/**
+ * The provider's own words, kept to the server's log where an operator can
+ * read them. Nothing from here is ever returned to the browser.
+ */
+function logFailure(provider: Provider, status: number | null, detail: string): void {
+  const head = detail.replace(/\s+/gu, " ").slice(0, 300);
+  console.error(`[assistant] ${provider} ${status === null ? "timeout/network" : String(status)}: ${head}`);
+}
 
 const INSTRUCTION = [
   "You are the assistant inside ShipCheck, a tool that tests a website against its product requirements document.",
@@ -229,11 +238,15 @@ export async function askGemini(
         response = await call(model);
       }
     }
-  } catch {
+  } catch (error) {
+    logFailure("gemini", null, String(error));
     return { kind: "retryable", reason: describeFailure("gemini", null) };
   }
 
-  if (!response.ok) return { kind: "retryable", reason: describeFailure("gemini", response.status) };
+  if (!response.ok) {
+    logFailure("gemini", response.status, await response.text());
+    return { kind: "retryable", reason: describeFailure("gemini", response.status) };
+  }
 
   const text = readGeminiAnswer(await response.json());
   if (text === null) return { kind: "retryable", reason: "Gemini returned no text." };
@@ -275,11 +288,15 @@ export async function askGroq(
         }),
       options.timeoutMs ?? PROVIDER_TIMEOUT_MS,
     );
-  } catch {
+  } catch (error) {
+    logFailure("groq", null, String(error));
     return { kind: "retryable", reason: describeFailure("groq", null) };
   }
 
-  if (!response.ok) return { kind: "retryable", reason: describeFailure("groq", response.status) };
+  if (!response.ok) {
+    logFailure("groq", response.status, await response.text());
+    return { kind: "retryable", reason: describeFailure("groq", response.status) };
+  }
 
   const text = readChatAnswer(await response.json());
   if (text === null) return { kind: "retryable", reason: "Groq returned no text." };
