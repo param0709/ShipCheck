@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { buildServer, WEB_DIST } from "./server.js";
 import { readEnv, serviceEnvSchema, ConfigError } from "./container-config.js";
 import { createLogger } from "./logging.js";
+import { checkModelAssets } from "./model-assets.js";
 
 /**
  * The HTTP entrypoint for a container: the same API the desktop build serves,
@@ -26,6 +27,20 @@ async function main(): Promise<void> {
   }
 
   const log = createLogger(env.LOG_LEVEL, { component: "service" });
+
+  // A container carries the ranking model inside its image, so a missing or
+  // truncated model is a misconfigured container, not a degraded one. It stops
+  // here rather than ranking by keyword and reporting results as though a
+  // model had been used.
+  const model = checkModelAssets(env.SHIPCHECK_MODEL_PATH);
+  if (model.problems.length > 0) {
+    log.error("the ranking model is not usable", {
+      modelPath: env.SHIPCHECK_MODEL_PATH,
+      problems: model.problems,
+    });
+    process.exit(78); // EX_CONFIG
+  }
+
   const served = existsSync(WEB_DIST);
   const { app, runs } = buildServer({
     port: env.PORT,

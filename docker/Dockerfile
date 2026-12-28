@@ -11,6 +11,12 @@
 # ONNX runtime both want glibc.
 ARG PLAYWRIGHT_VERSION=1.66.1
 ARG BASE_IMAGE=mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
+# Declared here, before the first FROM, because a FROM line can only use a
+# build argument from this global scope. Declared inside a stage it would be
+# empty where it is needed and the model stage would resolve to "model-".
+# remote: fetch the pinned weights during the build.
+# local:  copy the models/ directory from the build context.
+ARG MODEL_SOURCE=remote
 
 # ---------------------------------------------------------------------------
 # base — the shared starting point for every stage below
@@ -86,7 +92,6 @@ COPY scripts/check-model.mjs scripts/
 COPY models/ /app/models/
 RUN node scripts/check-model.mjs /app/models
 
-ARG MODEL_SOURCE=remote
 FROM model-${MODEL_SOURCE} AS model
 
 # ---------------------------------------------------------------------------

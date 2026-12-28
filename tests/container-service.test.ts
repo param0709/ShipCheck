@@ -166,3 +166,39 @@ describe("container logging", () => {
     expect(lines).toHaveLength(1);
   });
 });
+
+describe("the ranking model a container carries", () => {
+  it("reports a complete model as usable", async () => {
+    const { checkModelAssets } = await import("@shipcheck/agent");
+    // The repository's own model directory, which the images copy or fetch.
+    expect(checkModelAssets("models").problems).toEqual([]);
+  });
+
+  it("names every missing file rather than falling back quietly", async () => {
+    const { checkModelAssets } = await import("@shipcheck/agent");
+    const check = checkModelAssets("no-such-directory");
+    expect(check.problems).toHaveLength(4);
+    expect(check.problems.join(" ")).toContain("model_quantized.onnx is missing");
+  });
+
+  it("refuses a truncated model file", async () => {
+    const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const { checkModelAssets } = await import("@shipcheck/agent");
+    const dir = await mkdtemp(join(tmpdir(), "shipcheck-model-"));
+    const model = join(dir, "all-MiniLM-L6-v2");
+    await mkdir(join(model, "onnx"), { recursive: true });
+    await writeFile(join(model, "config.json"), "x".repeat(500), "utf8");
+    await writeFile(join(model, "tokenizer.json"), "x".repeat(200_000), "utf8");
+    await writeFile(join(model, "tokenizer_config.json"), "x".repeat(200), "utf8");
+    await writeFile(join(model, "onnx/model_quantized.onnx"), "x".repeat(1_000), "utf8");
+    try {
+      const problems = checkModelAssets(dir).problems;
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain("smaller than a complete file");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

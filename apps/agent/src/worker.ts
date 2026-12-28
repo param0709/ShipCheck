@@ -2,6 +2,7 @@ import { RunService } from "./run-service.js";
 import { fileJobSource, fileResultSink, workerJobSchema, type JobSource, type ResultSink } from "./worker-io.js";
 import { ConfigError, readEnv, workerEnvSchema } from "./container-config.js";
 import { createLogger, type Logger } from "./logging.js";
+import { checkModelAssets } from "./model-assets.js";
 
 /**
  * Exit codes, chosen so an orchestrator can tell the two kinds of failure
@@ -233,6 +234,18 @@ export async function main(): Promise<number> {
     component: "worker",
     ...(env.SHIPCHECK_JOB_ID === undefined ? {} : { workerJobId: env.SHIPCHECK_JOB_ID }),
   });
+  // The image carries the model: a job that cannot find it would rank by
+  // keyword and report its findings as though a model had run. That is not a
+  // job this worker will take.
+  const model = checkModelAssets(env.SHIPCHECK_MODEL_PATH);
+  if (model.problems.length > 0) {
+    log.error("the ranking model is not usable", {
+      modelPath: env.SHIPCHECK_MODEL_PATH,
+      problems: model.problems,
+    });
+    return EXIT.configuration;
+  }
+
   const outcome = await runJob({
     source: fileJobSource(env.SHIPCHECK_JOB_FILE),
     sink: fileResultSink(env.SHIPCHECK_RESULT_FILE),

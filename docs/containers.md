@@ -208,6 +208,59 @@ These are prerequisites, not things the container can do for itself:
 - Fixture origins stay in the test configuration. Production destination
   restrictions were not relaxed to make any container check pass.
 
+## Building on Google Cloud Build
+
+`cloudbuild.yaml` builds both targets with BuildKit and publishes them to the
+existing Artifact Registry repository. It **builds only**: no Cloud Run
+service or job is created or updated, and no IAM, Secret Manager or network
+setting is touched.
+
+```bash
+gcloud builds submit --config cloudbuild.yaml \
+  --substitutions=_REVISION=$(git rev-parse --short HEAD)
+```
+
+- Tags are immutable and name their source: `service:<revision>` and
+  `service:build-<build id>`, likewise for the worker. There is no `latest`
+  tag, so a deployment always names the exact image it runs.
+- `_MODEL_SOURCE` defaults to `local`, which uses the `models/` directory in
+  the build context, so the build needs no Hugging Face egress. `remote`
+  fetches the pinned revision during the build instead.
+- The build stops before publishing if `_REVISION` is empty or if
+  `_MODEL_SOURCE=local` and the model is not in the context.
+- After the images are built, the pipeline runs them: each image must report a
+  complete model, and Chromium must launch inside the worker image as `pwuser`
+  with its own sandbox on. A limited-functionality fallback fails the build
+  rather than shipping quietly.
+- `.gcloudignore` keeps `.git`, `node_modules`, build output, every `.env` but
+  the example, keys, PDFs, reports, screenshots, the planning kit and the test
+  suite out of the uploaded context. Because that file exists, gcloud ignores
+  `.gitignore`, so `models/` — which git ignores — does reach the build.
+
+## Cloud Run compatibility
+
+What the engine already does, and what it needs from the platform:
+
+| Concern | Where it stands |
+| --- | --- |
+| Port contract | `PORT`, default 8080, bound to `0.0.0.0`. |
+| Startup | 583 ms to a ready probe natively, with no browser opened to answer a probe. |
+| Cancellation | SIGTERM cancels the run, closes Chromium and removes the profile; a job exits 75, a service exits 0. |
+| Filesystem | Read-only root is supported: only `/tmp` and the browser account's home need to be writable, and `SHIPCHECK_TMPDIR` names the scratch directory. Nothing durable is written. |
+| Isolation | One run at a time per instance; each run gets a fresh browser context and a throwaway profile directory. Concurrency stays at 1. |
+| Memory | Chromium plus the ONNX runtime is the floor; 2 GiB for the service and 4 GiB for a job are the estimates in the table above, not measurements on Cloud Run. |
+| Model | Inside the image, loaded offline (`allowRemoteModels` is false). No job downloads anything. |
+
+**Chromium's sandbox on Cloud Run is the open question.** Nothing in these
+images disables it and no extra capability is requested. Whether the inner
+sandbox can start depends on the execution environment the service or job is
+configured with, and this has not been verified, because nothing here has been
+deployed. If it turns out that Chromium cannot start its own sandbox there,
+the remedy is an explicit `SHIPCHECK_BROWSER_ARGS=--no-sandbox` on that
+service, recorded as a decision, with the platform's own sandbox as the
+boundary — not a change to the images that hides the trade-off. Verify this on
+the first deployment and write down which way it went.
+
 ## The container test matrix
 
 `scripts/container-verify.sh` runs the checks that need a container runtime:
@@ -263,12 +316,14 @@ so concurrency above 1 is not supported by the service as it stands.
 | 503 `service_not_configured` | No `SHIPCHECK_SERVICE_TOKEN` is set. |
 | 401 `authorisation_required` | Missing or wrong bearer token. |
 | Exit 64 | The job does not match the version-1 contract. |
-| `rankerMode: "limited"` in a result | The model directory is missing or incomplete; run `node scripts/check-model.mjs`. |
+| Exit 78 with "the ranking model is not usable" | The image's model directory is missing or truncated; the entrypoints refuse to run rather than ranking by keyword. Run `node scripts/check-model.mjs`. |
 | Chromium will not start | The image's own browser is being bypassed: check `SHIPCHECK_BROWSER_CHANNEL` is `chromium` or empty. |
 | `scripts/container-build.sh` exits 69 | No container runtime answered. |
 
 ## Limitations
 
+- Cloud Build configuration and the Cloud Run guidance above are written but
+  unexecuted: nothing has been submitted to Google Cloud from here.
 - No image has been built or run: this environment has the Docker CLI, buildx
   and Compose but no daemon, so every figure above is from the native runtime
   and the container matrix items that need a daemon were not performed.

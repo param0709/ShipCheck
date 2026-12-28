@@ -1,0 +1,127 @@
+# Builds both ShipCheck images and publishes them to Artifact Registry.
+#
+# It builds. It does not deploy: no Cloud Run service or job is created or
+# updated here, and no IAM, Secret Manager or network setting is touched.
+#
+#   gcloud builds submit --config cloudbuild.yaml \
+#     --substitutions=_REVISION=ab4fdba
+#
+# Tags are immutable and name their source revision. There is no "latest" tag:
+# a deployment should name the exact image it runs.
+
+substitutions:
+  # The commit this source came from. Required: a build whose image cannot be
+  # traced back to a revision is not one to deploy.
+  _REVISION: ""
+  _REGION: asia-south1
+  _REPOSITORY: shipcheck
+  # local: use the models/ directory in this build context (the archived
+  # MiniLM). remote: fetch the pinned revision from Hugging Face during the
+  # build, which needs egress from the build worker.
+  _MODEL_SOURCE: local
+  _PLAYWRIGHT_VERSION: 1.66.1
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  # The build compiles four workspaces and copies a model; the default machine
+  # works, a larger one is simply faster.
+  machineType: E2_HIGHCPU_8
+  env:
+    # The Dockerfile uses BuildKit cache mounts and a syntax directive.
+    - DOCKER_BUILDKIT=1
+
+timeout: 2400s
+
+steps:
+  # The revision is part of every tag, so a build without one stops here
+  # rather than publishing an image nobody can trace.
+  - id: check-revision
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        if [ -z "${_REVISION}" ]; then
+          echo "Pass --substitutions=_REVISION=<commit sha> so the images carry their source revision." >&2
+          exit 1
+        fi
+        if [ "${_MODEL_SOURCE}" = "local" ] && [ ! -f models/all-MiniLM-L6-v2/onnx/model_quantized.onnx ]; then
+          echo "_MODEL_SOURCE=local needs models/all-MiniLM-L6-v2 in the build context." >&2
+          exit 1
+        fi
+
+  - id: build-service
+    name: gcr.io/cloud-builders/docker
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - build
+      - --file=docker/Dockerfile
+      - --target=service
+      - --platform=linux/amd64
+      - --build-arg=MODEL_SOURCE=${_MODEL_SOURCE}
+      - --build-arg=PLAYWRIGHT_VERSION=${_PLAYWRIGHT_VERSION}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:${_REVISION}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:build-$BUILD_ID
+      - .
+
+  - id: build-worker
+    name: gcr.io/cloud-builders/docker
+    env:
+      - DOCKER_BUILDKIT=1
+    args:
+      - build
+      - --file=docker/Dockerfile
+      - --target=worker
+      - --platform=linux/amd64
+      - --build-arg=MODEL_SOURCE=${_MODEL_SOURCE}
+      - --build-arg=PLAYWRIGHT_VERSION=${_PLAYWRIGHT_VERSION}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:${_REVISION}
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:build-$BUILD_ID
+      - .
+
+  # Both images must carry a usable model. The entrypoints refuse to start
+  # without one, and this check proves it before anything is published.
+  - id: check-model-in-images
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        for target in service worker; do
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
+            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$target:${_REVISION}" \
+            node -e "
+              import('/app/apps/agent/dist/model-assets.js').then(({checkModelAssets})=>{
+                const {path,problems}=checkModelAssets('/app/models');
+                if(problems.length){console.error(path+': '+problems.join(' '));process.exit(1)}
+                console.log('model complete in '+path);
+              })"
+        done
+
+  # Chromium must start inside the worker image, as the unprivileged user the
+  # image runs as, with its own sandbox left on.
+  - id: check-chromium
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
+          "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:${_REVISION}" \
+          node -e "
+            const {chromium}=require('playwright');
+            const started=Date.now();
+            chromium.launch({headless:true}).then(async (browser)=>{
+              console.log('chromium '+browser.version()+' launched in '+(Date.now()-started)+' ms');
+              await browser.close();
+            }).catch((error)=>{console.error(error.message);process.exit(1)})"
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:${_REVISION}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:build-$BUILD_ID
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:${_REVISION}
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:build-$BUILD_ID

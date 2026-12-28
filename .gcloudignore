@@ -1,0 +1,62 @@
+# What never leaves this machine for a Cloud Build context.
+#
+# gcloud uploads the whole directory unless it is listed here, and once a file
+# is in a build context it is in Google's storage bucket. Nothing private, and
+# nothing the build does not need, goes up.
+#
+# Note: with this file present, gcloud ignores .gitignore entirely, so
+# everything the build needs but git ignores — the models/ directory above all —
+# must stay out of this list.
+
+# Version control and tooling state
+.git/
+.gitignore
+.github/
+.vercel/
+.claude/
+
+# Dependencies and build output: npm ci and tsc rebuild these inside the image
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+**/dist-types/
+**/*.tsbuildinfo
+
+# Credentials and private environment files. The example stays, since it holds
+# placeholders only and documents the variables.
+.env
+.env.*
+!.env.container.example
+*.pem
+*.key
+*.p12
+credentials.json
+service-account*.json
+
+# Private documents, reports and evidence
+*.pdf
+docs/reports/
+reports/
+screenshots/
+test-results/
+playwright-report/
+traces/
+plan/
+START_HERE.md
+PROJECT_STATUS.md
+
+# Tests and fixtures: no container stage copies them, and the fixture PRDs are
+# private documents.
+tests/
+**/*.test.ts
+**/*.spec.ts
+
+# Local container configuration
+.env.container
+docker/compose.yaml
+
+# Editor and OS noise
+.DS_Store
+*.swp
+*.log

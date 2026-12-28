@@ -21,3 +21,4 @@ export {
   type WorkerJob,
 } from "./worker-io.js";
 export { RunService, startRunSchema, type StartRunRequest } from "./run-service.js";
+export { checkModelAssets, type ModelCheck } from "./model-assets.js";
