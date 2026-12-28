@@ -264,6 +264,21 @@ export function multiplyMoney(money: Money, factor: number): Money {
   return { amount: money.amount * factor, currency: money.currency };
 }
 
+/**
+ * One whole unit of a currency, counted in its minor units: 100 paise to the
+ * rupee, 100 cents to the dollar, and 1 to the yen, which has no minor unit.
+ * This is the step a "just under the threshold" case moves by, so the step is
+ * a unit a shop can actually charge rather than a hard-coded hundred.
+ */
+export function majorUnit(currency: CurrencyCode): number {
+  return 10 ** CURRENCIES[currency].decimals;
+}
+
+/** Every mark a currency is written with, for building a text pattern. */
+export function currencyMarks(): readonly { readonly mark: string; readonly currency: CurrencyCode }[] {
+  return MARKS;
+}
+
 /** An INR amount as the rest of the engine still holds it. */
 export function toPaise(money: Money): Paise | null {
   return money.currency === "INR" ? money.amount : null;

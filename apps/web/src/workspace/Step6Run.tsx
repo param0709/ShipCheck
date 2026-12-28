@@ -162,6 +162,8 @@ export function Step6Run(): JSX.Element {
 
     void startRun({
       mode: session.mode,
+      // The same consent the assistant asks for, and nothing beyond it.
+      allowModelPlanning: session.aiConsent,
       frame: frameRef.current,
       origin: session.url,
       envelope,

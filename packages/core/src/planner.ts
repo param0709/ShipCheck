@@ -1,7 +1,7 @@
 import { BUDGET } from "./budget.js";
 import { findThresholds } from "./extract.js";
 import type { CaseTarget, Requirement, TestCase, Viewport } from "./contracts.js";
-import { formatPaise } from "./money.js";
+import { formatMoney, majorUnit, type Money } from "./money.js";
 
 export interface PlanInput {
   readonly requirements: readonly Requirement[];
@@ -111,13 +111,18 @@ function candidatesFor(requirement: Requirement): Candidate[] {
   ];
 
   for (const threshold of thresholds) {
-    const rupees = (threshold.amount / 100).toLocaleString("en-IN");
+    // Written in the currency the document used, in that currency's own
+    // smallest unit. Nothing is converted and nothing is assumed: an ambiguous
+    // mark travels with the case and is settled from the shop's evidence.
+    const figure: Money = { amount: threshold.amount, currency: threshold.currency };
+    const written = formatMoney(figure);
     const target: CaseTarget = {
       kind: "cart_subtotal",
       amountPaise: threshold.amount,
       comparison: "exactly",
       basis: "before_discounts",
-      currency: "INR",
+      currency: threshold.currency,
+      ambiguousCurrency: threshold.ambiguous.length > 1 ? [...threshold.ambiguous] : [],
       sourceRuleId: requirement.id,
       ruleOperator: threshold.operator,
       ruleAmountPaise: threshold.amount,
@@ -128,25 +133,27 @@ function candidatesFor(requirement: Requirement): Candidate[] {
       target,
       // The label is written from the same value the runner must reach, so the
       // two can never drift apart.
-      title: `${subject}: exactly ${formatPaise(target.amountPaise)}`,
+      title: `${subject}: exactly ${written}`,
       expected:
         threshold.operator === "at_least"
-          ? `₹${rupees} meets the condition, because the document says ${threshold.phrase}.`
-          : `₹${rupees} does not meet the condition, because the document says ${threshold.phrase}.`,
+          ? `${written} meets the condition, because the document says ${threshold.phrase}.`
+          : `${written} does not meet the condition, because the document says ${threshold.phrase}.`,
       steps: ["observe", "act", "observe", "compare"],
       depth: 1,
     });
     // The other half of the pair: one rupee under the line, where the rule
     // must not apply. Both inputs come from the rule itself, not from any
     // shop's catalogue.
-    if (threshold.operator === "at_least" && threshold.amount > 100) {
-      const under: CaseTarget = { ...target, amountPaise: threshold.amount - 100 };
+    const step = majorUnit(threshold.currency);
+    if (threshold.operator === "at_least" && threshold.amount > step) {
+      const under: CaseTarget = { ...target, amountPaise: threshold.amount - step };
+      const underWritten = formatMoney({ amount: under.amountPaise, currency: under.currency });
       list.push({
         requirement,
         type: "boundary",
         target: under,
-        title: `${subject}: just under at ${formatPaise(under.amountPaise)}`,
-        expected: `${formatPaise(under.amountPaise)} does not meet the condition, because the document says ${threshold.phrase}.`,
+        title: `${subject}: just under at ${underWritten}`,
+        expected: `${underWritten} does not meet the condition, because the document says ${threshold.phrase}.`,
         steps: ["observe", "act", "observe", "compare"],
         depth: 1,
       });
@@ -155,7 +162,7 @@ function candidatesFor(requirement: Requirement): Candidate[] {
     list.push({
       requirement,
       type: "edge_case",
-      title: `${subject}: well past ₹${rupees}`,
+      title: `${subject}: well past ${written}`,
       expected: `The rule still holds above the threshold, including any cap the document states.`,
       steps: ["observe", "act", "observe", "compare"],
       depth: 2,

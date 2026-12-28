@@ -1,5 +1,5 @@
 import type { CatalogueProduct } from "./catalogue.js";
-import { formatMoney, type CurrencyCode, type Money } from "./money.js";
+import { formatMoney, parseMoney, type CurrencyCode, type Money } from "./money.js";
 
 /**
  * Whether the cart a case needs can be built at all. "Infeasible" is only ever
@@ -31,36 +31,116 @@ export interface Feasibility {
   readonly explanation: string;
 }
 
+/** Where a bound came from, which decides what it is allowed to prove. */
+export type LimitSource =
+  /** The site itself says so, and it was observed saying it. */
+  | "site"
+  /** The approval says so: the person running the test set it. */
+  | "approval"
+  /** ShipCheck chose it to keep the work bounded. Proves nothing about a shop. */
+  | "internal";
+
+export interface Bound {
+  readonly value: number;
+  readonly source: LimitSource;
+  /** How it was established, where that is worth saying in a report. */
+  readonly reason?: string;
+}
+
 export interface FeasibilityLimits {
   /** The most units of any one product a cart may hold. */
-  readonly maxQuantityPerProduct: number;
+  readonly quantityPerProduct: Bound;
   /** The most distinct products a cart may hold. */
-  readonly maxDistinctProducts: number;
+  readonly distinctProducts: Bound;
   /** The most units in the whole cart. */
-  readonly maxUnits: number;
+  readonly units: Bound;
   /** A ceiling on the work, so a large catalogue cannot stall a run. */
+  readonly combinations: Bound;
+}
+
+/** The older numeric shape, still accepted so existing callers keep working. */
+export interface LegacyFeasibilityLimits {
+  readonly maxQuantityPerProduct: number;
+  readonly maxDistinctProducts: number;
+  readonly maxUnits: number;
   readonly maxCombinations: number;
 }
 
+/**
+ * ShipCheck's own bounds. Every one of them is internal, which is the whole
+ * point: a search cut short by one of these has proved nothing about the shop,
+ * so the answer is "the search was exhausted", never "this is impossible".
+ */
 export const DEFAULT_FEASIBILITY_LIMITS: FeasibilityLimits = {
-  maxQuantityPerProduct: 10,
-  maxDistinctProducts: 4,
-  maxUnits: 10,
-  maxCombinations: 200_000,
+  quantityPerProduct: { value: 10, source: "internal" },
+  distinctProducts: { value: 4, source: "internal" },
+  units: { value: 10, source: "internal" },
+  combinations: { value: 200_000, source: "internal" },
 };
+
+function asBound(value: number, source: LimitSource = "internal"): Bound {
+  return { value, source };
+}
+
+/** Accepts either shape, so a caller that passes plain numbers still works. */
+export function normaliseLimits(
+  limits: FeasibilityLimits | LegacyFeasibilityLimits | undefined,
+): FeasibilityLimits {
+  if (limits === undefined) return DEFAULT_FEASIBILITY_LIMITS;
+  if ("quantityPerProduct" in limits) return limits;
+  return {
+    quantityPerProduct: asBound(limits.maxQuantityPerProduct),
+    distinctProducts: asBound(limits.maxDistinctProducts),
+    units: asBound(limits.maxUnits),
+    combinations: asBound(limits.maxCombinations),
+  };
+}
+
+export interface CatalogueEvidence {
+  /**
+   * Whether the catalogue was read in full. A page that was still arriving, or
+   * one whose prices could not all be read, cannot support a proof that a
+   * figure is out of reach.
+   */
+  readonly complete?: boolean;
+  readonly reason?: string;
+}
+
+/** What a search ran into, so the answer can say what it rests on. */
+interface SearchState {
+  examined: number;
+  nearest: number | null;
+  /** The combination ceiling was reached: the space was not fully walked. */
+  exhausted: boolean;
+  /** A bound ShipCheck chose cut a branch that could still have reached it. */
+  prunedInternally: boolean;
+  /** Which bounds did the cutting, for the explanation. */
+  readonly cuts: Set<string>;
+}
 
 /**
  * An exact-subtotal search over what the shop is actually selling. It is exact
  * by construction: every total is a sum of integer minor units, so nothing is
  * ever rounded towards the target and ₹499 is never offered in place of ₹500.
+ *
+ * What it will and will not claim is the careful part. "Proven infeasible" is
+ * said only when every cart allowed by the site's own rules and the approval
+ * was examined and none reached the figure. If one of ShipCheck's own bounds
+ * cut a branch that was still under the target, or the work ceiling was
+ * reached, the answer is "the search was exhausted" — which is a statement
+ * about the search, not about the shop.
  */
 export function assessCartTarget(
   products: readonly CatalogueProduct[],
   target: Money,
-  limits: FeasibilityLimits = DEFAULT_FEASIBILITY_LIMITS,
+  limits: FeasibilityLimits | LegacyFeasibilityLimits = DEFAULT_FEASIBILITY_LIMITS,
+  evidence: CatalogueEvidence = {},
 ): Feasibility {
-  const usable = products
-    .filter((product): product is CatalogueProduct & { price: Money } => product.price !== null)
+  const bounds = normaliseLimits(limits);
+  const priced = products.filter(
+    (product): product is CatalogueProduct & { price: Money } => product.price !== null,
+  );
+  const usable = priced
     .filter((product) => product.price.amount > 0 && product.available !== false)
     .filter((product) => product.price.currency === target.currency);
 
@@ -83,9 +163,16 @@ export function assessCartTarget(
   // Cheapest first, so the search reaches a small target without walking the
   // whole catalogue, and so the nearest miss is found early.
   const sorted = [...usable].sort((a, b) => a.price.amount - b.price.amount);
-  const state = { examined: 0, nearest: null as number | null, exhausted: false };
+  const cheapest = sorted[0]?.price.amount ?? 0;
+  const state: SearchState = {
+    examined: 0,
+    nearest: null,
+    exhausted: false,
+    prunedInternally: false,
+    cuts: new Set<string>(),
+  };
 
-  const found = search(sorted, target.amount, limits, state, 0, [], 0, 0);
+  const found = search(sorted, target.amount, bounds, state, 0, [], 0, 0, cheapest);
   if (found !== null) {
     return {
       status: "feasible",
@@ -97,7 +184,26 @@ export function assessCartTarget(
   }
 
   const nearest = state.nearest === null ? null : { amount: state.nearest, currency: target.currency };
-  if (state.exhausted) {
+  const closest = nearest === null ? "" : ` The closest it reached was ${formatMoney(nearest)}.`;
+
+  // A catalogue that was not read in full cannot support a proof either way.
+  const unknownPrices = priced.length !== products.length;
+  if (evidence.complete === false || unknownPrices) {
+    return {
+      status: "insufficient_information",
+      lines: [],
+      nearest,
+      examined: state.examined,
+      explanation:
+        `Nothing in what could be read of the catalogue reaches exactly ${formatMoney(target)}, but the ` +
+        `catalogue itself was not read in full${evidence.reason === undefined ? "" : `: ${evidence.reason}`}` +
+        `${unknownPrices ? ", and some products showed no price" : ""}. ` +
+        `Whether the figure can be reached is therefore not known.${closest}`,
+    };
+  }
+
+  if (state.exhausted || state.prunedInternally) {
+    const cuts = [...state.cuts];
     return {
       status: "search_exhausted",
       lines: [],
@@ -105,9 +211,12 @@ export function assessCartTarget(
       examined: state.examined,
       explanation:
         `ShipCheck examined ${String(state.examined)} combinations of the products on sale without reaching ` +
-        `${formatMoney(target)}, and stopped before exploring every one. This is not a proof that the figure is impossible.`,
+        `exactly ${formatMoney(target)}, and stopped at a limit of its own` +
+        `${cuts.length === 0 ? "" : ` (${cuts.join(", ")})`}. ` +
+        `This is not a proof that the figure is impossible.${closest}`,
     };
   }
+
   return {
     status: "infeasible",
     lines: [],
@@ -120,68 +229,7 @@ export function assessCartTarget(
   };
 }
 
-/** Depth-first over distinct products, bounded on every axis that can grow. */
-function search(
-  products: readonly (CatalogueProduct & { price: Money })[],
-  target: number,
-  limits: FeasibilityLimits,
-  state: { examined: number; nearest: number | null; exhausted: boolean },
-  index: number,
-  lines: readonly CartLine[],
-  total: number,
-  units: number,
-): readonly CartLine[] | null {
-  if (total === target && lines.length > 0) return lines;
-  if (state.exhausted) return null;
-  if (total > target) return null;
-  if (index >= products.length) return null;
-  if (lines.length >= limits.maxDistinctProducts) return null;
-  if (units >= limits.maxUnits) return null;
-
-  for (let position = index; position < products.length; position += 1) {
-    const product = products[position];
-    if (product === undefined) continue;
-    const unit = product.price.amount;
-    // Even a product that overshoots on its own is the nearest a cart can get,
-    // and a reader is owed that figure rather than silence.
-    const overshoot = total + unit;
-    if (state.nearest === null || Math.abs(overshoot - target) < Math.abs(state.nearest - target)) {
-      state.nearest = overshoot;
-    }
-    const room = Math.min(
-      limits.maxQuantityPerProduct,
-      limits.maxUnits - units,
-      Math.floor((target - total) / unit),
-    );
-    for (let quantity = 1; quantity <= room; quantity += 1) {
-      state.examined += 1;
-      if (state.examined > limits.maxCombinations) {
-        state.exhausted = true;
-        return null;
-      }
-      const subtotal = total + unit * quantity;
-      if (state.nearest === null || Math.abs(subtotal - target) < Math.abs(state.nearest - target)) {
-        state.nearest = subtotal;
-      }
-      const next = [...lines, { name: product.name, unitPrice: product.price, quantity }];
-      if (subtotal === target) return next;
-      const deeper = search(
-        products,
-        target,
-        limits,
-        state,
-        position + 1,
-        next,
-        subtotal,
-        units + quantity,
-      );
-      if (deeper !== null) return deeper;
-      if (state.exhausted) return null;
-    }
-  }
-  return null;
-}
-
+/** The cart in words, as a reader would describe it. */
 function describe(lines: readonly CartLine[]): string {
   return lines
     .map((line) =>
@@ -192,7 +240,110 @@ function describe(lines: readonly CartLine[]): string {
     .join(" plus ");
 }
 
-/** The currency a target figure is stated in, where the document names one. */
+/** Keeps the closest total the search has seen, over or under the target. */
+function record(state: SearchState, subtotal: number, target: number): void {
+  if (state.nearest === null || Math.abs(subtotal - target) < Math.abs(state.nearest - target)) {
+    state.nearest = subtotal;
+  }
+}
+
+/** Notes that a bound stopped a branch, and whether that bound was ours. */
+function cut(state: SearchState, bound: Bound, label: string): void {
+  if (bound.source !== "internal") return;
+  state.prunedInternally = true;
+  state.cuts.add(label);
+}
+
+function search(
+  products: readonly (CatalogueProduct & { price: Money })[],
+  target: number,
+  bounds: FeasibilityLimits,
+  state: SearchState,
+  index: number,
+  lines: readonly CartLine[],
+  total: number,
+  units: number,
+  cheapest: number,
+): readonly CartLine[] | null {
+  if (total === target && lines.length > 0) return lines;
+  if (state.exhausted) return null;
+  if (total > target) return null;
+  if (index >= products.length) return null;
+
+  // A bound only hides something when there was still room under the target:
+  // stopping at four products matters only if a fifth could have fitted.
+  const roomLeft = total + cheapest <= target;
+  if (lines.length >= bounds.distinctProducts.value) {
+    if (roomLeft) cut(state, bounds.distinctProducts, `${String(bounds.distinctProducts.value)} distinct products`);
+    return null;
+  }
+  if (units >= bounds.units.value) {
+    if (roomLeft) cut(state, bounds.units, `${String(bounds.units.value)} units in a cart`);
+    return null;
+  }
+
+  for (let position = index; position < products.length; position += 1) {
+    const product = products[position];
+    if (product === undefined) continue;
+    const unit = product.price.amount;
+
+    const byTarget = Math.floor((target - total) / unit);
+    const perProduct = bounds.quantityPerProduct.value;
+    const perCart = bounds.units.value - units;
+    const byBounds = Math.min(perProduct, perCart);
+    const room = Math.min(byTarget, byBounds);
+    if (byBounds < byTarget) {
+      // Only the bound that actually did the cutting is credited with it.
+      if (perProduct <= perCart) {
+        cut(state, bounds.quantityPerProduct, `${String(perProduct)} of one product`);
+      }
+      if (perCart <= perProduct) {
+        cut(state, bounds.units, `${String(bounds.units.value)} units in a cart`);
+      }
+    }
+
+    // The nearest reachable total can be above the figure as well as below it:
+    // two of a ₹300 product is the closest cart to ₹500, not one.
+    const overshoot = byTarget + 1;
+    if (overshoot <= byBounds) record(state, total + unit * overshoot, target);
+    else if (byBounds >= 1) record(state, total + unit * byBounds, target);
+
+    for (let quantity = 1; quantity <= room; quantity += 1) {
+      state.examined += 1;
+      if (state.examined > bounds.combinations.value) {
+        state.exhausted = true;
+        state.cuts.add(`${String(bounds.combinations.value)} combinations examined`);
+        return null;
+      }
+      const subtotal = total + unit * quantity;
+      record(state, subtotal, target);
+      const next = [...lines, { name: product.name, unitPrice: product.price, quantity }];
+      if (subtotal === target) return next;
+      const deeper = search(
+        products,
+        target,
+        bounds,
+        state,
+        position + 1,
+        next,
+        subtotal,
+        units + quantity,
+        cheapest,
+      );
+      if (deeper !== null) return deeper;
+      if (state.exhausted) return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The currency a written figure is in, read from the figure itself. The
+ * fallback is used only where the text carries no mark at all; a mark that
+ * names several currencies is not resolved here, because only the page can
+ * settle it.
+ */
 export function targetCurrency(amountText: string, fallback: CurrencyCode): CurrencyCode {
-  return amountText.includes("₹") ? "INR" : fallback;
+  const parsed = parseMoney(amountText, fallback);
+  return parsed === null ? fallback : parsed.money.currency;
 }

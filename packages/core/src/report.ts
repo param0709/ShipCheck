@@ -180,7 +180,10 @@ function symptomKey(outcome: Outcome): string {
   return `${clean(outcome.expected)}→${clean(outcome.observed)}`;
 }
 
-const MONEY = /₹|\brupee|\bprice|\bdiscount|\btotal|\bsubtotal|\bdelivery charge|\bamount/iu;
+// Any currency ShipCheck reads, not only rupees: a wrong figure is a wrong
+// figure whichever market it is in.
+const MONEY =
+  /[₹$€£¥]|\b(?:inr|usd|eur|gbp|aed|cad|aud|jpy|rs\.?)\b|\brupee|\bdollar|\beuro|\bprice|\bdiscount|\btotal|\bsubtotal|\bdelivery charge|\bamount/iu;
 
 /**
  * Severity describes reach, never fulfilment. A wrong amount of money or a

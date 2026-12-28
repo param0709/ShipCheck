@@ -225,11 +225,21 @@ describe("a model may suggest a capability, and never a verdict", () => {
     observedAt: new Date().toISOString(),
     headings: ["Catalogue"],
   };
+  const APPROVED = [
+    "observe",
+    "search_catalogue",
+    "filter_category",
+    "open_product",
+    "fill_field",
+    "measure_layout",
+  ] as const;
   const context = {
     observation,
-    allowedActions: ["observe"],
+    policy: { approvedOrigin: "http://fixture.test/", allowedActions: [...APPROVED] },
     permitted: GENERIC_INTENTS,
-    actionsLeft: 2,
+    objective:
+      "A visitor can look for a title in the catalogue. Searching for bridges shows the matching titles.",
+    actionsLeft: 12,
     timeLeftMs: 20_000,
   };
 
@@ -264,6 +274,80 @@ describe("a model may suggest a capability, and never a verdict", () => {
     for (const raw of rejections) {
       expect(validateProposal(raw, context).accepted, JSON.stringify(raw)).toBe(false);
     }
+  });
+
+  it("refuses a capability the approval does not cover", () => {
+    // Searching needs an approved search action. Without it the capability is
+    // not available to this run, however well the proposal is written.
+    const narrow = {
+      ...context,
+      policy: { approvedOrigin: "http://fixture.test/", allowedActions: ["observe"] },
+    };
+    const verdict = validateProposal({ intent: "search_content", controls: ["Find a title"] }, narrow);
+    expect(verdict.accepted).toBe(false);
+    expect("reason" in verdict ? verdict.reason : "").toContain("not approved for");
+  });
+
+  it("refuses a capability the approved plan did not list for this case", () => {
+    const planned = { ...context, allowedSteps: ["observe", "measure_layout"] };
+    expect(validateProposal({ intent: "search_content" }, planned).accepted).toBe(false);
+    expect(validateProposal({ intent: "locate_content" }, planned).accepted).toBe(true);
+  });
+
+  it("reads a plan's steps as the plan wrote them", () => {
+    // A plan usually describes the shape of a pass rather than naming actions.
+    // "act" is permission to do something, bounded by the approval itself.
+    const shaped = { ...context, allowedSteps: ["observe", "act", "observe", "compare"] };
+    expect(validateProposal({ intent: "search_content" }, shaped).accepted).toBe(true);
+    // A plan that names no acting step at all permits nothing but looking.
+    const readOnly = { ...context, allowedSteps: ["observe", "compare"] };
+    expect(validateProposal({ intent: "search_content" }, readOnly).accepted).toBe(false);
+    expect(validateProposal({ intent: "locate_content" }, readOnly).accepted).toBe(true);
+  });
+
+  it("refuses a page outside the approved origin", () => {
+    const elsewhere = {
+      ...context,
+      observation: { ...observation, origin: "http://somewhere-else.test/" },
+    };
+    const verdict = validateProposal({ intent: "locate_content" }, elsewhere);
+    expect(verdict.accepted).toBe(false);
+    expect("reason" in verdict ? verdict.reason : "").toContain("outside the approved origin");
+  });
+
+  it("refuses an easier objective the model found on the page", () => {
+    // “Opening hours” is on the page and is not what the approver asked about.
+    const verdict = validateProposal(
+      { intent: "locate_content", subject: "Opening hours" },
+      context,
+    );
+    expect(verdict.accepted).toBe(false);
+    expect("reason" in verdict ? verdict.reason : "").toContain("does not mention");
+    // The approved subject is accepted.
+    expect(validateProposal({ intent: "locate_content", subject: "bridges" }, context).accepted).toBe(
+      true,
+    );
+  });
+
+  it("refuses a control that is disabled or that ShipCheck never touches", () => {
+    const guarded = {
+      ...context,
+      observation: {
+        ...observation,
+        roles: [
+          ...observation.roles,
+          { role: "button", name: "Reserve selected" },
+          { role: "textbox", name: "Password" },
+        ],
+        disabledControls: ["Reserve selected"],
+      },
+    };
+    expect(
+      validateProposal({ intent: "locate_content", controls: ["Reserve selected"] }, guarded).accepted,
+    ).toBe(false);
+    expect(
+      validateProposal({ intent: "locate_content", controls: ["Password"] }, guarded).accepted,
+    ).toBe(false);
   });
 
   it("refuses any proposal once the budget is gone", () => {

@@ -355,9 +355,11 @@ test("a structured proposal is validated against the real page before it is used
 
   const context = {
     observation,
-    allowedActions: ACTIONS,
+    policy: { approvedOrigin: INFO, allowedActions: ACTIONS },
     permitted: GENERIC_INTENTS,
-    actionsLeft: 2,
+    objective:
+      "Visitors can look for a title in the catalogue. A visitor can look for a title and see what matched, including bridges.",
+    actionsLeft: 12,
     timeLeftMs: 30_000,
   };
   const good = validateProposal(
@@ -495,4 +497,160 @@ test("a provider that fails or answers nonsense changes nothing", async ({ page 
   // The deterministic reading of the requirement stands on its own.
   expect(result.kind, "reason" in result ? result.reason : "").toBe("match");
   await ranker.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// G — the same rule, one shop, four currencies, through the production path
+//     (requirement → planner → approved input → case runner → real Chrome)
+// ---------------------------------------------------------------------------
+
+const SHOP = `${SITES}/shop`;
+
+/** The whole production path for one monetary rule on one shop. */
+async function runMonetaryRule(
+  page: Page,
+  url: string,
+  rule: Requirement,
+  figure: number,
+): Promise<{ readonly kind: string; readonly detail: string; readonly title: string }> {
+  const plan = planTests({
+    requirements: [rule],
+    categories: ["business_rules"],
+    viewports: ["desktop"],
+  });
+  const exact = plan.cases.find((entry) => entry.target?.amountPaise === figure);
+  expect(exact, `no case at exactly ${String(figure)} was planned`).toBeDefined();
+  if (exact === undefined) throw new Error("unreachable");
+
+  const ranker = await createRanker({ modelPath: "models" });
+  const adapter = adapterFor(page, url);
+  const runner = createCaseRunner({
+    adapter,
+    rank: ranker.rank.bind(ranker),
+    policy: { approvedOrigin: url, allowedActions: [...ACTIONS, "set_quantity", "check_delivery"] },
+    requirements: [rule],
+    origin: url,
+    evidenceTrust: "trusted",
+  });
+  await adapter.open(url, "desktop");
+  const result = await runner.attempt(exact, 0, Date.now() + 50_000);
+  await ranker.dispose();
+  return {
+    kind: result.kind,
+    detail:
+      "reason" in result
+        ? result.reason
+        : `${"expected" in result ? result.expected : ""} / ${"observed" in result ? result.observed : ""}`,
+    title: exact.title,
+  };
+}
+
+const deliveryRule = (id: string, written: string): Requirement =>
+  requirement({
+    id,
+    text: `Free delivery on orders of ${written} or more`,
+    expected: `An order whose goods reach ${written} is delivered free, and delivery costs the stated charge below that.`,
+    category: "business_rules",
+    feature: "Delivery",
+    constraints: [`Delivery otherwise costs ${written.startsWith("₹") ? "₹4.95" : written.includes("€") ? "4,95 €" : "US$4.95"}.`],
+  });
+
+test("G: a dollar rule is planned, built and judged in dollars on a dollar shop", async ({
+  page,
+}) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd`,
+    deliveryRule("R200", "US$25.00"),
+    2500,
+  );
+  // The case was written, and named, in the document's own currency.
+  expect(outcome.title).toContain("$25");
+  expect(outcome.kind, outcome.detail).toBe("match");
+  expect(outcome.detail).toContain("$25");
+  // Nothing rupee-shaped travelled with it.
+  expect(outcome.detail).not.toContain("₹");
+});
+
+test("G: the same rule in euros, with decimal commas and a suffix mark", async ({ page }) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=eur`,
+    requirement({
+      id: "R201",
+      text: "Free delivery on orders of 25,00 € or more",
+      expected:
+        "An order whose goods reach 25,00 € is delivered free, and delivery costs the stated charge below that.",
+      category: "business_rules",
+      feature: "Delivery",
+      constraints: ["Delivery otherwise costs 4,95 €."],
+    }),
+    2500,
+  );
+  expect(outcome.title).toContain("25 €");
+  expect(outcome.kind, outcome.detail).toBe("match");
+  expect(outcome.detail).toContain("25 €");
+});
+
+test("G: a shop that charges above its own threshold is caught in dollars", async ({ page }) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd&broken=1`,
+    deliveryRule("R202", "US$25.00"),
+    2500,
+  );
+  expect(outcome.kind, outcome.detail).toBe("mismatch");
+  expect(outcome.detail).toContain("free delivery");
+  expect(outcome.detail).toContain("$4.95");
+});
+
+test("G: a bare dollar sign on both sides is left unchecked, never assumed", async ({ page }) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=bare`,
+    deliveryRule("R203", "$25.00"),
+    2500,
+  );
+  // The document's mark names three currencies and the page settles none of
+  // them, so the honest answer is that nothing was judged.
+  expect(outcome.kind, outcome.detail).toBe("interaction_failed");
+  expect(outcome.detail).toMatch(/USD or CAD or AUD/);
+  expect(outcome.detail).toContain("Guessing a currency");
+});
+
+test("G: an ambiguous document figure is settled by what the shop itself publishes", async ({
+  page,
+}) => {
+  // The document says "$25.00"; the shop writes "US$25.00". The shop's own
+  // evidence settles the mark, and the rule is then judged in that currency.
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd`,
+    deliveryRule("R204", "$25.00"),
+    2500,
+  );
+  expect(outcome.kind, outcome.detail).toBe("match");
+});
+
+test("G: a rupee rule is never judged against a dollar shop", async ({ page }) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd`,
+    deliveryRule("R205", "₹999"),
+    99_900,
+  );
+  expect(outcome.kind, outcome.detail).toBe("interaction_failed");
+  expect(outcome.detail).toMatch(/never converts|not known/);
+});
+
+test("G: the rupee shop still behaves exactly as the benchmark expects", async ({ page }) => {
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=inr`,
+    deliveryRule("R206", "₹2,500.00"),
+    250_000,
+  );
+  expect(outcome.title).toContain("₹2,500");
+  expect(outcome.kind, outcome.detail).toBe("match");
+  expect(outcome.detail).toContain("₹2,500");
 });

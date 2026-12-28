@@ -69,6 +69,38 @@ export interface AssistantRequest {
   readonly records: string;
 }
 
+/**
+ * Any bounded piece of work for a model: what it is told, and what it is given.
+ * The assistant's own request is one of these once it has been turned into a
+ * prompt; the intent planner builds its own. Both travel the same two
+ * providers, with the same keys, timeouts and failure sentences.
+ */
+export interface ModelTask {
+  readonly instruction: string;
+  readonly content: string;
+  /** How long an answer may be. A proposal needs far less than a summary. */
+  readonly maxOutputTokens?: number;
+}
+
+/** One shape for the providers, whichever kind of work arrived. */
+function asTask(input: AssistantRequest | ModelTask): ModelTask {
+  if ("instruction" in input) return input;
+  // The instruction travels as the system instruction, so the records and the
+  // question are the content: the same material, said once rather than twice.
+  return { instruction: INSTRUCTION, content: recordsBlock(input) };
+}
+
+/** The records and the question, without the instruction around them. */
+function recordsBlock(request: AssistantRequest): string {
+  return [
+    "=== PROJECT RECORDS ===",
+    request.records,
+    "=== END OF RECORDS ===",
+    "",
+    `Question: ${request.question}`,
+  ].join("\n");
+}
+
 export type ProviderResult =
   | { readonly kind: "answer"; readonly text: string; readonly provider: Provider; readonly model: string }
   /** Worth trying the next provider: busy, slow, broken or not configured. */
@@ -91,15 +123,7 @@ export function parseRequest(body: unknown): AssistantRequest | null {
 
 /** The whole prompt, so a test can read exactly what would be sent. */
 export function buildPrompt(request: AssistantRequest): string {
-  return [
-    INSTRUCTION,
-    "",
-    "=== PROJECT RECORDS ===",
-    request.records,
-    "=== END OF RECORDS ===",
-    "",
-    `Question: ${request.question}`,
-  ].join("\n");
+  return [INSTRUCTION, "", recordsBlock(request)].join("\n");
 }
 
 /**
@@ -208,9 +232,10 @@ export interface ProviderOptions {
 
 /** One call to Gemini, with one model substitution if the name is gone. */
 export async function askGemini(
-  request: AssistantRequest,
+  input: AssistantRequest | ModelTask,
   options: ProviderOptions,
 ): Promise<ProviderResult> {
+  const task = asTask(input);
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? PROVIDER_TIMEOUT_MS;
   const call = async (model: string): Promise<Response> =>
@@ -220,8 +245,12 @@ export async function askGemini(
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": options.apiKey },
           body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: buildPrompt(request) }] }],
-            generationConfig: { temperature: 0.2, maxOutputTokens: MAX_OUTPUT_TOKENS },
+            systemInstruction: { parts: [{ text: task.instruction }] },
+            contents: [{ role: "user", parts: [{ text: task.content }] }],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: task.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+            },
           }),
           signal,
         }),
@@ -260,9 +289,10 @@ export async function askGemini(
 
 /** One call to Groq, which speaks the OpenAI chat shape. */
 export async function askGroq(
-  request: AssistantRequest,
+  input: AssistantRequest | ModelTask,
   options: ProviderOptions,
 ): Promise<ProviderResult> {
+  const task = asTask(input);
   const fetchImpl = options.fetchImpl ?? fetch;
   let response: Response;
   try {
@@ -274,19 +304,10 @@ export async function askGroq(
           body: JSON.stringify({
             model: options.model,
             temperature: 0.2,
-            max_completion_tokens: MAX_OUTPUT_TOKENS,
+            max_completion_tokens: task.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
             messages: [
-              { role: "system", content: INSTRUCTION },
-              {
-                role: "user",
-                content: [
-                  "=== PROJECT RECORDS ===",
-                  request.records,
-                  "=== END OF RECORDS ===",
-                  "",
-                  `Question: ${request.question}`,
-                ].join("\n"),
-              },
+              { role: "system", content: task.instruction },
+              { role: "user", content: task.content },
             ],
           }),
           signal,
@@ -322,9 +343,10 @@ export interface ChainConfig {
  * tried, so the person is told what happened rather than left with silence.
  */
 export async function askProviders(
-  request: AssistantRequest,
+  input: AssistantRequest | ModelTask,
   config: ChainConfig,
 ): Promise<AssistantResult> {
+  const request = asTask(input);
   const reasons: string[] = [];
   const shared = {
     ...(config.fetchImpl === undefined ? {} : { fetchImpl: config.fetchImpl }),

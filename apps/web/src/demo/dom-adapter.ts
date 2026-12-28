@@ -115,6 +115,7 @@ export class DomAdapter implements BrowserAdapter {
       headings: extras.headings,
       messages: extras.messages,
       disabledControls: extras.disabledControls,
+      repeatedGroups: extras.repeatedGroups,
       origin: this.#origin,
       viewport: this.#frame.clientWidth > 700 ? "desktop" : "mobile",
       roles: namedElements(document_).map((element) => ({

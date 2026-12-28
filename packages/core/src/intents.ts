@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ACTIONS, checkOrigin, checkTargetIsSafe, type ActionName, type ActionPolicy } from "./actions.js";
 import type { Observation, Requirement, TestCase } from "./contracts.js";
 
 /**
@@ -190,13 +191,122 @@ export type ProposalVerdict =
 
 export interface ProposalContext {
   readonly observation: Observation;
-  readonly allowedActions: readonly string[];
+  /** The approval this run is bound to: its origin and its action list. */
+  readonly policy: ActionPolicy;
   /** Intents this run is permitted to attempt at all. */
   readonly permitted: readonly Intent[];
-  /** Actions still available in the budget; zero means nothing may be done. */
+  /**
+   * The requirement this case was approved for, in the approver's own words.
+   * A proposal that is about something else on the page is refused, however
+   * well formed it is: an easier objective is not this case's objective.
+   */
+  readonly objective: string;
+  /** Steps the plan permits for this case, where the plan named any. */
+  readonly allowedSteps?: readonly string[];
+  /** Steps still available in this attempt's own budget, not its recoveries. */
   readonly actionsLeft: number;
   /** Milliseconds left in the case; zero or less means nothing may be done. */
   readonly timeLeftMs: number;
+}
+
+/**
+ * The approved actions each capability needs before it can be attempted. A
+ * proposal whose capability needs an action this run was not approved for is
+ * refused, so a model can never widen the approval it was given.
+ */
+/**
+ * Words a plan uses for "do something here", as opposed to naming the action
+ * itself. A plan that holds none of these, and names no action either, is a
+ * plan to look and compare, and nothing may be pressed under it.
+ */
+const ACTING_STEPS = new Set([
+  "act",
+  "action",
+  "interact",
+  "press",
+  "click",
+  "choose",
+  "select",
+  "fill",
+  "type",
+  "search",
+  "apply",
+]);
+
+export const INTENT_ACTIONS: Readonly<Record<Intent, readonly ActionName[]>> = {
+  coupon_cap: ["observe", "add_to_cart", "apply_coupon"],
+  coupon_drop: ["observe", "add_to_cart", "apply_coupon", "set_quantity"],
+  delivery_charge: ["observe", "add_to_cart", "check_delivery"],
+  catalogue_search: ["observe", "search_catalogue"],
+  sort_results: ["observe", "sort_results"],
+  filter_category: ["observe", "filter_category"],
+  cart_quantity: ["observe", "add_to_cart", "set_quantity"],
+  duplicate_line: ["observe", "add_to_cart"],
+  field_validation: ["observe", "fill_field"],
+  responsive_layout: ["observe", "measure_layout"],
+  navigate: ["observe", "open_product"],
+  locate_content: ["observe"],
+  search_content: ["observe", "search_catalogue"],
+  filter_content: ["observe", "filter_category"],
+  verify_validation_message: ["observe", "fill_field"],
+  verify_control_state: ["observe"],
+};
+
+/** Words too common to tell one objective from another. */
+const COMMON = new Set([
+  "page",
+  "pages",
+  "site",
+  "user",
+  "users",
+  "shows",
+  "show",
+  "shown",
+  "that",
+  "this",
+  "with",
+  "when",
+  "then",
+  "from",
+  "they",
+  "their",
+  "there",
+  "visible",
+  "content",
+  "button",
+  "field",
+  "value",
+  "after",
+  "before",
+  "where",
+  "which",
+  "while",
+  "about",
+]);
+
+/** The words that actually identify what a sentence is about. */
+function significantWords(text: string): readonly string[] {
+  return [
+    ...new Set(
+      text
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length >= 4 && !COMMON.has(word)),
+    ),
+  ];
+}
+
+/**
+ * Whether a proposed subject is about the approved objective. Every word that
+ * identifies the subject has to be in the requirement the approver read; a
+ * subject drawn from somewhere else on the page is a different objective, and
+ * answering it would report a pass for a requirement nobody tested.
+ */
+export function subjectMatchesObjective(subject: string, objective: string): boolean {
+  const words = significantWords(subject);
+  if (words.length === 0) return true;
+  const inObjective = new Set(significantWords(objective));
+  return words.every((word) => inObjective.has(word));
 }
 
 /**
@@ -206,9 +316,23 @@ export interface ProposalContext {
  * never decide a verdict — it only chooses which permitted step to try next.
  */
 export function validateProposal(raw: unknown, context: ProposalContext): ProposalVerdict {
-  if (context.actionsLeft <= 0 || context.timeLeftMs <= 0) {
+  // Budget first: a proposal that could not be acted on is not worth reading.
+  if (context.actionsLeft <= 0) {
     return { accepted: false, reason: "No action budget was left, so no proposal could be acted on." };
   }
+  if (context.timeLeftMs <= 0) {
+    return { accepted: false, reason: "No time was left in this case, so no proposal could be acted on." };
+  }
+
+  // The page it describes has to be the page this run is allowed to be on.
+  const offOrigin = checkOrigin(context.policy, context.observation.origin);
+  if (offOrigin !== null) {
+    return {
+      accepted: false,
+      reason: `The page observed is outside the approved origin, so no proposal about it was acted on.`,
+    };
+  }
+
   const parsed = intentProposalSchema.safeParse(raw);
   if (!parsed.success) {
     return {
@@ -217,33 +341,104 @@ export function validateProposal(raw: unknown, context: ProposalContext): Propos
     };
   }
   const proposal = parsed.data;
+
   if (!context.permitted.includes(proposal.intent)) {
     return {
       accepted: false,
       reason: `“${proposal.intent}” is not a capability this run is allowed to attempt, so it was ignored.`,
     };
   }
-  const names = new Set(
-    [
-      ...context.observation.roles.map((entry) => entry.name),
-      ...context.observation.controls.map((control) => control.name),
-    ].map((name) => name.trim().toLowerCase()),
-  );
-  const invented = proposal.controls.filter((name) => !names.has(name.trim().toLowerCase()));
+
+  // The approval, not the model, decides which actions may be taken.
+  const needed = INTENT_ACTIONS[proposal.intent];
+  const missing = needed.filter((action) => !context.policy.allowedActions.includes(action));
+  if (missing.length > 0) {
+    return {
+      accepted: false,
+      reason:
+        `“${proposal.intent}” needs ${missing.map((action) => `“${action}”`).join(", ")}, ` +
+        `which this run was not approved for, so it was ignored.`,
+    };
+  }
+  // The plan's own steps, where it named any. A plan writes them either as
+  // action names or as the shape of a pass ("observe, act, observe, compare"),
+  // so both are honoured: named actions bound the proposal exactly, and a plan
+  // with no acting step at all permits nothing but looking.
+  const steps = (context.allowedSteps ?? []).map((step) => step.trim().toLowerCase());
+  if (steps.length > 0) {
+    const named = steps.filter(
+      (step): step is ActionName =>
+        (ACTIONS as readonly string[]).includes(step) && step !== "observe",
+    );
+    const acting = steps.some((step) => ACTING_STEPS.has(step));
+    const wanted = needed.filter((action) => action !== "observe");
+    const outside =
+      named.length > 0
+        ? wanted.filter((action) => !named.includes(action))
+        : acting
+          ? []
+          : wanted;
+    if (outside.length > 0) {
+      return {
+        accepted: false,
+        reason:
+          `“${proposal.intent}” needs ${outside.map((action) => `“${action}”`).join(", ")}, ` +
+          `which the approved plan did not list for this case, so it was ignored.`,
+      };
+    }
+  }
+
+  // Controls are checked against what a person can actually see and use.
+  const seen = new Map<string, { readonly role: string; readonly name: string }>();
+  for (const entry of [...context.observation.roles, ...context.observation.controls]) {
+    seen.set(entry.name.trim().toLowerCase(), { role: entry.role, name: entry.name });
+  }
+  const invented = proposal.controls.filter((name) => !seen.has(name.trim().toLowerCase()));
   if (invented.length > 0) {
     return {
       accepted: false,
       reason: `The model named ${invented.map((name) => `“${name}”`).join(", ")}, which ${invented.length === 1 ? "is" : "are"} not on the page, so the proposal was ignored.`,
     };
   }
+  const disabled = context.observation.disabledControls ?? [];
+  const unusable = proposal.controls.filter((name) =>
+    disabled.some((entry) => entry.trim().toLowerCase() === name.trim().toLowerCase()),
+  );
+  if (unusable.length > 0) {
+    return {
+      accepted: false,
+      reason: `${unusable.map((name) => `“${name}”`).join(", ")} cannot be used on this page right now, so the proposal was ignored.`,
+    };
+  }
+  // Nothing that takes a credential or a payment is ever proposed into use.
+  for (const name of proposal.controls) {
+    const unsafe = checkTargetIsSafe({ role: seen.get(name.trim().toLowerCase())?.role ?? "button", name });
+    if (unsafe !== null) {
+      return {
+        accepted: false,
+        reason: `“${name}” is a control ShipCheck never touches, so the proposal was ignored.`,
+      };
+    }
+  }
+
+  // The objective is the approver's, not the model's. A subject taken from
+  // elsewhere on the page would answer a requirement nobody approved.
+  if (proposal.subject !== undefined && !subjectMatchesObjective(proposal.subject, context.objective)) {
+    return {
+      accepted: false,
+      reason:
+        `The model proposed working on “${proposal.subject}”, which the approved requirement does not mention, ` +
+        `so the proposal was ignored.`,
+    };
+  }
+
   return {
     accepted: true,
     proposal,
-    note: `A model proposed ${proposal.intent.replace(/_/gu, " ")}, which was checked against the page and the approved rules before anything was done.`,
+    note: `A model proposed ${proposal.intent.replace(/_/gu, " ")}, which was checked against the page, the approved actions and the approved requirement before anything was done.`,
   };
 }
 
-/** What a model is given: never raw markup, never a credential, never a person. */
 export interface ProposalRequest {
   readonly requirement: string;
   readonly expected: string;

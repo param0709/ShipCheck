@@ -167,7 +167,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
         return "unknown";
       };
       const PRICE =
-        /(?:(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b)[\s\u00a0]*[-+]?\d[\d.,]*)|(?:[-+]?\d[\d.,]*[\s\u00a0]*(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY)\b))/i;
+        /(?:(?:US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b)[\s\u00a0]*[-+]?\d[\d.,]*)|(?:[-+]?\d[\d.,]*[\s\u00a0]*(?:US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY)\b))/i;
       const seen = (element: HTMLElement): boolean =>
         element.offsetParent !== null || getComputedStyle(element).position === "fixed";
       /**
@@ -355,7 +355,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
 
       const marks = new Set<string>();
       for (const found of (document.body.innerText ?? "").matchAll(
-        /[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b/gi,
+        /US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b/gi,
       )) {
         marks.add(found[0].toLowerCase());
         if (marks.size >= 8) break;
@@ -385,6 +385,27 @@ export class PlaywrightAdapter implements BrowserAdapter {
         .filter((name) => name !== "")
         .slice(0, 30);
 
+
+      // Groups of repeated siblings: a result list, a catalogue, a set of
+      // cards. These are the items a search or a filter has to be judged on.
+      const groupsByKey = new Map<string, string[]>();
+      for (const element of document.querySelectorAll<HTMLElement>("li, tr, article, div, section, p")) {
+        if (!seen(element)) continue;
+        const own = capped(element.innerText ?? "", 200);
+        if (own === "") continue;
+        const parent = element.parentElement;
+        if (parent === null) continue;
+        if (countStructure(element) > 40) continue;
+        const key = `${parent.tagName}|${String(parent.className).slice(0, 30)}|${element.tagName}|${element.className.slice(0, 30)}`;
+        const bucket = groupsByKey.get(key) ?? [];
+        if (bucket.length < 60) bucket.push(own);
+        groupsByKey.set(key, bucket);
+      }
+      const repeatedGroups = [...groupsByKey.values()]
+        .filter((items) => items.length >= 2)
+        .sort((a, b) => b.length - a.length)
+        .slice(0, 8);
+
       const headings = [...document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, [role='heading']")]
         .filter(seen)
         .map((element) => capped(element.innerText ?? ""))
@@ -392,6 +413,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
         .slice(0, 30);
 
       return {
+        repeatedGroups,
         cards,
         currencyMarks: [...marks],
         busy: busyNodes.length > 0 || document.body.getAttribute("aria-busy") === "true",
@@ -440,6 +462,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       headings: snapshot.headings,
       messages: snapshot.messages,
       disabledControls: snapshot.disabledControls,
+      repeatedGroups: snapshot.repeatedGroups,
     };
   }
 

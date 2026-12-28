@@ -12,7 +12,11 @@ import {
   type RunSnapshot,
   type TestCase,
 } from "@shipcheck/core";
-import { createLexicalRanker } from "@shipcheck/intelligence";
+import {
+  createHttpProposalTransport,
+  createIntentProposer,
+  createLexicalRanker,
+} from "@shipcheck/intelligence";
 
 import { DomAdapter } from "../demo/dom-adapter.js";
 import { launchCapability } from "../local/runtime.js";
@@ -35,6 +39,13 @@ export interface RunSession {
 
 export interface RunInput {
   readonly mode: "demo" | "external";
+  /**
+   * Whether this page may ask a model which capability a requirement calls for.
+   * It is the person's own choice, given once per session, and it changes
+   * nothing else: without it the run is entirely deterministic. The page never
+   * holds a key — the request goes to this project's own server function.
+   */
+  readonly allowModelPlanning?: boolean;
   readonly frame: HTMLIFrameElement | null;
   readonly origin: string;
   readonly envelope: ApprovedRunEnvelope;
@@ -63,6 +74,12 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   );
 
   const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
+  // Only with the person's consent, and only through the server function that
+  // holds the keys. The engine validates whatever comes back before acting.
+  const proposer =
+    input.allowModelPlanning === true
+      ? createIntentProposer({ transport: createHttpProposalTransport("/api/intent") })
+      : undefined;
   const agent = createCaseRunner({
     adapter,
     // The demonstration shop is a fixture in this very bundle: its pages hold
@@ -76,6 +93,7 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
     },
     requirements: input.requirements,
     origin: input.origin,
+    ...(proposer === undefined ? {} : { proposer }),
   });
 
   // Every attempt starts from a freshly loaded page at the case's own viewport,

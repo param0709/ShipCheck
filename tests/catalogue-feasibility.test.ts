@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_FEASIBILITY_LIMITS,
   assessCartTarget,
   readCatalogue,
   type CatalogueProduct,
@@ -224,5 +225,138 @@ describe("whether the cart a case needs can be built", () => {
     expect(answer.status).toBe("feasible");
     expect(answer.lines[0]?.name).toBe("In Stock");
     expect(answer.lines[0]?.quantity).toBe(2);
+  });
+});
+
+describe("what a feasibility answer is allowed to claim", () => {
+  it("does not call a figure impossible when its own quantity bound did the cutting", () => {
+    // Eleven ₹100 products reach ₹1,100; ShipCheck's own ceiling is ten.
+    const stock = [product("Sticker", 10_000)];
+    const target = { amount: 110_000, currency: "INR" } as const;
+
+    const bounded = assessCartTarget(stock, target);
+    expect(bounded.status).toBe("search_exhausted");
+    expect(bounded.explanation).toContain("a limit of its own");
+    expect(bounded.explanation).toContain("not a proof");
+
+    const allowed = assessCartTarget(stock, target, {
+      quantityPerProduct: { value: 11, source: "approval" },
+      distinctProducts: { value: 4, source: "internal" },
+      units: { value: 11, source: "approval" },
+      combinations: { value: 200_000, source: "internal" },
+    });
+    expect(allowed.status).toBe("feasible");
+    expect(allowed.lines).toEqual([
+      { name: "Sticker", unitPrice: { amount: 10_000, currency: "INR" }, quantity: 11 },
+    ]);
+  });
+
+  it("does not call a figure impossible when a fifth distinct product would have reached it", () => {
+    // These five prices reach ₹3,537 only by taking one of each: no cart of
+    // four or fewer of them sums to that figure at any quantity.
+    const five = [
+      product("A", 15_300),
+      product("B", 42_500),
+      product("C", 47_300),
+      product("D", 121_000),
+      product("E", 127_600),
+    ];
+    const target = { amount: 353_700, currency: "INR" } as const;
+
+    const bounded = assessCartTarget(five, target);
+    expect(bounded.status).toBe("search_exhausted");
+    expect(bounded.explanation).toContain("4 distinct products");
+
+    const allowed = assessCartTarget(five, target, {
+      quantityPerProduct: { value: 10, source: "internal" },
+      distinctProducts: { value: 5, source: "approval" },
+      units: { value: 10, source: "internal" },
+      combinations: { value: 200_000, source: "internal" },
+    });
+    expect(allowed.status).toBe("feasible");
+    expect(allowed.lines).toHaveLength(5);
+  });
+
+  it("does prove a figure impossible when the website itself caps the quantity", () => {
+    const stock = [product("Ticket", 10_000)];
+    const answer = assessCartTarget(stock, { amount: 50_000, currency: "INR" }, {
+      quantityPerProduct: { value: 2, source: "site", reason: "the page allows at most two per customer" },
+      distinctProducts: { value: 4, source: "internal" },
+      units: { value: 10, source: "internal" },
+      combinations: { value: 200_000, source: "internal" },
+    });
+    expect(answer.status).toBe("infeasible");
+    expect(answer.explanation).toContain("No combination");
+  });
+
+  it("will not prove anything from a catalogue it did not finish reading", () => {
+    const answer = assessCartTarget(VOLTCART, { amount: 50_000, currency: "INR" }, DEFAULT_FEASIBILITY_LIMITS, {
+      complete: false,
+      reason: "the page was still loading when it was read",
+    });
+    expect(answer.status).toBe("insufficient_information");
+    expect(answer.explanation).toContain("still loading");
+    expect(answer.explanation).toContain("not known");
+  });
+
+  it("will not prove anything while some products on the page show no price", () => {
+    const mixed = [product("Priced", 39_900), { ...product("Mystery", 0), price: null }];
+    const answer = assessCartTarget(mixed, { amount: 50_000, currency: "INR" });
+    expect(answer.status).toBe("insufficient_information");
+    expect(answer.explanation).toContain("no price");
+  });
+
+  it("still considers a product whose stock the page never stated", () => {
+    const unknown = [{ ...product("Unstated", 25_000), available: null }];
+    const answer = assessCartTarget(unknown, { amount: 50_000, currency: "INR" });
+    expect(answer.status).toBe("feasible");
+    expect(answer.lines[0]?.quantity).toBe(2);
+  });
+
+  it("says which work limit it stopped at when the budget is exhausted", () => {
+    const many = Array.from({ length: 40 }, (_, index) => product(`Item ${String(index)}`, 1_000 + index));
+    const answer = assessCartTarget(many, { amount: 999_999, currency: "INR" }, {
+      quantityPerProduct: { value: 10, source: "internal" },
+      distinctProducts: { value: 4, source: "internal" },
+      units: { value: 10, source: "internal" },
+      combinations: { value: 500, source: "internal" },
+    });
+    expect(answer.status).toBe("search_exhausted");
+    expect(answer.explanation).toContain("500 combinations examined");
+    expect(answer.lines).toEqual([]);
+  });
+
+  it("names the nearest reachable subtotal even when it is above the figure", () => {
+    // ₹300 each against a ₹500 target: one is ₹300, two is ₹600, and ₹600 is nearer.
+    const answer = assessCartTarget([product("Mug", 30_000)], { amount: 50_000, currency: "INR" });
+    expect(answer.status).toBe("infeasible");
+    expect(answer.nearest).toEqual({ amount: 60_000, currency: "INR" });
+    expect(answer.explanation).toContain("₹600");
+  });
+
+  it("does not offer a nearest figure as if it were proven best when the search was cut short", () => {
+    const answer = assessCartTarget([product("Sticker", 10_000)], { amount: 110_000, currency: "INR" });
+    expect(answer.status).toBe("search_exhausted");
+    expect(answer.explanation).toContain("The closest it reached was");
+    expect(answer.explanation).not.toContain("the nearest any cart can make");
+  });
+
+  it("reads only the products priced in the currency the figure is in", () => {
+    const mixed = [product("Cable", 25_000, "USD"), product("Charger", 25_000)];
+    const answer = assessCartTarget(mixed, { amount: 50_000, currency: "INR" });
+    expect(answer.status).toBe("feasible");
+    expect(answer.lines).toEqual([
+      { name: "Charger", unitPrice: { amount: 25_000, currency: "INR" }, quantity: 2 },
+    ]);
+  });
+
+  it("accepts the older numeric limits a caller may still pass", () => {
+    const answer = assessCartTarget(VOLTCART, { amount: 99_900, currency: "INR" }, {
+      maxQuantityPerProduct: 10,
+      maxDistinctProducts: 4,
+      maxUnits: 10,
+      maxCombinations: 200_000,
+    });
+    expect(answer.status).toBe("feasible");
   });
 });

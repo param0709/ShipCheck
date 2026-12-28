@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { CURRENCY_CODES } from "./money.js";
+
 export const idSchema = z.string().min(1).max(64);
 
 export const modeSchema = z.enum(["demo", "external"]);
@@ -70,11 +72,23 @@ export const requirementSchema = z.object({
  */
 export const caseTargetSchema = z.object({
   kind: z.literal("cart_subtotal"),
-  /** Integer paise. The cart must reach this exactly, before any discount. */
+  /**
+   * The figure in the smallest unit its own currency has: paise for rupees,
+   * cents for dollars, whole yen for yen. The cart must reach it exactly,
+   * before any discount. The field keeps its original name so that reports
+   * written before ShipCheck read any currency but rupees still parse.
+   */
   amountPaise: z.number().int().nonnegative(),
   comparison: z.literal("exactly"),
   basis: z.literal("before_discounts"),
-  currency: z.literal("INR"),
+  /** Defaulted, so a record written when every figure was rupees still parses. */
+  currency: z.enum(CURRENCY_CODES).default("INR"),
+  /**
+   * Every currency the document's mark could have meant, when it names more
+   * than one. A bare dollar sign is recorded as ambiguous and is settled by
+   * the shop's own evidence at run time, never by assumption.
+   */
+  ambiguousCurrency: z.array(z.enum(CURRENCY_CODES)).default([]),
   /** The rule this input was derived from, and the operator that rule states. */
   sourceRuleId: idSchema,
   ruleOperator: z.enum(["at_least", "greater_than"]),
@@ -150,6 +164,13 @@ export const observationSchema = z.object({
   messages: z.array(z.string().max(300)).max(40).optional(),
   /** Controls the page shows as disabled, by accessible name. */
   disabledControls: z.array(z.string().max(200)).max(60).optional(),
+  /**
+   * Groups of repeated siblings the page shows: a result list, a catalogue, a
+   * set of cards. A search or a filter is judged against these items, so that
+   * a verdict rests on the list itself rather than on the page's whole text,
+   * which holds the query that was just typed.
+   */
+  repeatedGroups: z.array(z.array(z.string().max(200)).max(60)).max(8).optional(),
   evidenceRef: z.string().optional(),
   evidenceUnavailableReason: z.string().optional(),
   observedAt: z.string().datetime(),

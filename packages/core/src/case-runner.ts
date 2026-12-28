@@ -17,6 +17,7 @@ import {
   codeForRefusal,
   evidenceEligibility,
   pageDiagnosticsFrom,
+  sanitiseUrl,
   redact,
   type EvidenceTrust,
   type PageOwnership,
@@ -36,10 +37,22 @@ import {
   validateProposal,
   type IntentProposer,
 } from "./intents.js";
-import { assessCartTarget, type FeasibilityStatus } from "./feasibility.js";
-import { formatMoney, rupees, type Money } from "./money.js";
+import {
+  DEFAULT_FEASIBILITY_LIMITS,
+  assessCartTarget,
+  type FeasibilityStatus,
+} from "./feasibility.js";
 import { testCaseSchema } from "./contracts.js";
-import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
+import {
+  cappedPercentDiscount,
+  currencyMarks,
+  formatMoney,
+  meetsThreshold,
+  parseMoney,
+  type CurrencyCode,
+  type Money,
+  type Paise,
+} from "./money.js";
 
 export interface Ranked<T> {
   readonly item: T;
@@ -84,6 +97,14 @@ export interface CaseRunnerOptions {
 
 /** The most a provider is given to answer, inside the case's own deadline. */
 const PROPOSAL_TIMEOUT_MS = 8_000;
+
+/**
+ * How many steps one attempt may take on the page. This is the action budget:
+ * it is counted in steps actually taken, and it is what a proposal is checked
+ * against. It is not the number of recoveries left, which is a different thing
+ * entirely — a recovery is another attempt, not another action.
+ */
+export const ACTION_ALLOWANCE = 24;
 
 /**
  * What the agent decided to do, chosen from the shared action library alone.
@@ -210,15 +231,19 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           policy: options.policy,
           probe,
           requirement,
+          testCase,
           now: options.now ?? Date.now,
           deadline: gate.deadline,
-          recoveriesLeft: gate.recoveriesLeft,
         });
-        if (proposed !== null) {
+        if (proposed !== null && proposed.refusal === undefined) {
           intent = proposed.intent;
           probe.strategy = strategy.label;
           proposalNote = proposed.note;
           accepted = proposed.detail;
+        } else if (proposed?.refusal !== undefined) {
+          // A refused proposal is part of the record: it says a model was asked
+          // and what was wrong with its answer, without acting on any of it.
+          proposalNote = proposed.refusal;
         }
       }
       if (intent === null) {
@@ -251,6 +276,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         strategy,
         avoid: [...learned.avoidControls ?? []],
         ...(accepted === null ? {} : { proposal: accepted }),
+        money: caseCurrency(testCase, text),
       };
       if (proposalNote !== null) note(context, proposalNote);
       try {
@@ -298,7 +324,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         title: `${testCase.title} — at the stated boundary`,
         type: "boundary",
         source: "adaptive",
-        adaptiveReason: `the figure was wrong once, so the boundary at ${formatPaise(threshold.amount)} is worth one check`,
+        adaptiveReason: `the figure was wrong once, so the boundary at ${formatMoney({ amount: threshold.amount, currency: threshold.currency })} is worth one check`,
         selected: true,
       };
     },
@@ -326,6 +352,8 @@ interface Probe {
   feasibility?: FeasibilityStatus | undefined;
   /** The strategy this attempt is following, named for the record. */
   strategy?: string | undefined;
+  /** Steps this attempt has taken on the page, against its action budget. */
+  actionsTaken?: number | undefined;
 }
 
 interface Context extends CaseRunnerOptions {
@@ -346,6 +374,23 @@ interface Context extends CaseRunnerOptions {
   readonly avoid: readonly string[];
   /** What a validated model proposal added to this pass, if one was accepted. */
   readonly proposal?: { readonly subject?: string; readonly controls: readonly string[] };
+  /** The currency every figure in this case is read, compared and written in. */
+  readonly money: MoneyContext;
+}
+
+/**
+ * Which currency this case is about. It starts from the approved input, which
+ * carries the currency the document was written in, and is settled from the
+ * shop's own evidence where the document's mark named more than one. Nothing
+ * is ever converted, and an unsettled mark stops the case rather than
+ * guessing: a dollar sign is not evidence of United States dollars.
+ */
+interface MoneyContext {
+  currency: CurrencyCode;
+  /** Candidates left, where the figure's mark named several. Empty when settled. */
+  ambiguous: readonly CurrencyCode[];
+  /** Whether the page's own evidence settled it. */
+  settled: boolean;
 }
 
 /* ----------------------------------------------------------------------- */
@@ -489,6 +534,28 @@ function beginStep(
   context.probe.stage = stage;
   context.probe.code = undefined;
   context.probe.candidates = undefined;
+  context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+}
+
+/** What is left of this attempt's action budget, in steps it may still take. */
+function actionsLeft(probe: Probe): number {
+  return Math.max(0, ACTION_ALLOWANCE - (probe.actionsTaken ?? 0));
+}
+
+/**
+ * Refuses a step once the attempt has spent its action budget. The budget is
+ * bounded so that no page, and no proposal about one, can keep an attempt
+ * acting indefinitely.
+ */
+function outOfActions(context: Context): AttemptResult | null {
+  if (actionsLeft(context.probe) > 0) return null;
+  markFailure(context, "EXECUTION_TIMEOUT");
+  return {
+    kind: "interaction_failed",
+    reason:
+      `This attempt reached its limit of ${String(ACTION_ALLOWANCE)} steps on the page before it could ` +
+      `finish, so nothing further was done.`,
+  };
 }
 
 /** Names the cause of the step that just failed. Only ever called with evidence. */
@@ -547,20 +614,92 @@ async function waitForContent(context: Context): Promise<Observation> {
  * that is not ready, or a page with no products yet is not evidence of an empty
  * shop; it is evidence that nothing has been seen yet.
  */
+/** The currency a case's figures are in, before the page has been read. */
+function caseCurrency(testCase: TestCase, text: string): MoneyContext {
+  const target = testCase.target;
+  if (target !== undefined) {
+    // Both fields are defaulted by the schema, and a record written before
+    // ShipCheck read any currency but rupees carries neither.
+    const currency: CurrencyCode = target.currency ?? "INR";
+    const ambiguous = target.ambiguousCurrency ?? [];
+    return {
+      currency,
+      ambiguous: ambiguous.length > 1 ? ambiguous : [],
+      settled: ambiguous.length <= 1,
+    };
+  }
+  // No approved input: the requirement's own wording is the only evidence.
+  const threshold = findThresholds(text)[0];
+  if (threshold === undefined) return { currency: "INR", ambiguous: [], settled: true };
+  return {
+    currency: threshold.currency,
+    ambiguous: threshold.ambiguous.length > 1 ? threshold.ambiguous : [],
+    settled: threshold.ambiguous.length <= 1,
+  };
+}
+
+/** An amount in this case's currency, written the way that market writes it. */
+function shown(context: Context, amount: number): string {
+  return formatMoney({ amount, currency: context.money.currency });
+}
+
+/**
+ * Settles an ambiguous mark from what the shop itself publishes. A document
+ * that said "$500" against a page that prices everything in US dollars is
+ * about US dollars; against a page whose mark is just as ambiguous it stays
+ * unsettled, and the case is reported unchecked rather than judged.
+ */
+function settleCurrency(context: Context, reading: CatalogueReading): void {
+  if (context.money.settled || context.money.ambiguous.length === 0) return;
+  const evidence = reading.currency;
+  if (evidence === null || reading.currencyAmbiguous.length > 1) return;
+  if (!context.money.ambiguous.includes(evidence)) return;
+  context.money.currency = evidence;
+  context.money.ambiguous = [];
+  context.money.settled = true;
+  note(
+    context,
+    `The document's figure carried an ambiguous currency mark; the shop prices in ${evidence}, so that is what was used.`,
+  );
+}
+
+/**
+ * Why this case cannot be judged while its currency is in doubt. Null when
+ * there is no doubt left.
+ */
+function currencyDoubt(context: Context, reading: CatalogueReading): string | null {
+  if (context.money.settled) {
+    // The figure is certain; the page still has to agree with it.
+    if (reading.currency !== null && reading.currency !== context.money.currency) {
+      return (
+        `This case is about ${context.money.currency} and the shop prices in ${reading.currency}. ` +
+        `ShipCheck never converts between currencies, so the rule was not judged on figures it was not written for.`
+      );
+    }
+    return null;
+  }
+  return (
+    `The document wrote this figure with a mark that could mean ` +
+    `${context.money.ambiguous.join(" or ")}, and the page does not settle which. ` +
+    `Guessing a currency would decide the outcome, so nothing was judged.`
+  );
+}
+
 async function observeCatalogue(
   context: Context,
   prefer?: "structure" | "text",
 ): Promise<{ readonly observation: Observation; readonly reading: CatalogueReading }> {
   let observation = await observeWithProbe(context);
-  let reading = readCatalogue(observation, "INR", prefer);
+  let reading = readCatalogue(observation, context.money.currency, prefer);
   const unsettled =
     observation.busy === true ||
     (observation.documentState !== undefined && observation.documentState !== "complete");
   if (reading.products.length === 0 && unsettled) {
     note(context, "The page was still loading, so ShipCheck waited for it before reading the catalogue.");
     observation = await waitForContent(context);
-    reading = readCatalogue(observation, "INR", prefer);
+    reading = readCatalogue(observation, context.money.currency, prefer);
   }
+  settleCurrency(context, reading);
   return { observation, reading };
 }
 
@@ -578,13 +717,14 @@ async function proposeIntent(input: {
   readonly policy: ActionPolicy;
   readonly probe: Probe;
   readonly requirement: Requirement;
+  readonly testCase: TestCase;
   readonly now: () => number;
   readonly deadline: number;
-  readonly recoveriesLeft: number;
 }): Promise<{
   readonly intent: Intent;
   readonly note: string;
   readonly detail: { readonly subject?: string; readonly controls: readonly string[] };
+  readonly refusal?: string;
 } | null> {
   const { proposer } = input;
   if (proposer === undefined) return null;
@@ -612,12 +752,21 @@ async function proposeIntent(input: {
 
   const verdict = validateProposal(answer, {
     observation,
-    allowedActions: input.policy.allowedActions,
+    policy: input.policy,
     permitted: GENERIC_INTENTS,
-    actionsLeft: input.recoveriesLeft + 1,
+    objective: `${input.requirement.text} ${input.requirement.expected}`,
+    allowedSteps: input.testCase.allowedSteps,
+    actionsLeft: actionsLeft(input.probe),
     timeLeftMs: input.deadline - input.now(),
   });
-  if (!verdict.accepted) return null;
+  if (!verdict.accepted) {
+    return {
+      intent: "locate_content",
+      note: "",
+      detail: { controls: [] },
+      refusal: verdict.reason,
+    };
+  }
   return {
     intent: verdict.proposal.intent,
     note: verdict.note,
@@ -1085,9 +1234,32 @@ function reachPast<T>(
   ranked: readonly Ranked<T>[],
   name: (item: T) => string,
 ): readonly Ranked<T>[] {
-  if (context.strategy.kind !== "alternative_control" || context.avoid.length === 0) return ranked;
-  const kept = ranked.filter((entry) => !context.avoid.includes(name(entry.item)));
-  return kept.length > 0 ? kept : ranked;
+  const preferred = preferProposed(context, ranked, name);
+  if (context.strategy.kind !== "alternative_control" || context.avoid.length === 0) return preferred;
+  const kept = preferred.filter((entry) => !context.avoid.includes(name(entry.item)));
+  return kept.length > 0 ? kept : preferred;
+}
+
+/**
+ * Puts a control a validated proposal named at the front of the ranking, where
+ * the page really offers it. A proposal that is accepted and then ignored is
+ * theatre: if a model's suggestion passed every check, the step it suggested is
+ * the step that gets taken. Where none of the named controls is among the
+ * candidates, the ranking is left exactly as the ranker produced it.
+ */
+function preferProposed<T>(
+  context: Context,
+  ranked: readonly Ranked<T>[],
+  name: (item: T) => string,
+): readonly Ranked<T>[] {
+  const wanted = context.proposal?.controls ?? [];
+  if (wanted.length === 0) return ranked;
+  const lower = new Set(wanted.map((entry) => entry.trim().toLowerCase()));
+  const named = ranked.filter((entry) => lower.has(name(entry.item).trim().toLowerCase()));
+  if (named.length === 0) return ranked;
+  // Scored as chosen on purpose, so the minimum-score gate still applies to a
+  // control the page shows and the proposal named.
+  return [...named.map((entry) => ({ ...entry, score: Math.max(entry.score, 0.9) }))];
 }
 
 /** Records one safe action. Values a person typed are described, never quoted. */
@@ -1111,6 +1283,14 @@ function subjectFor(context: Context): string | null {
  * A link is followed only inside the approved origin; the adapter refuses
  * anything else, and that refusal is reported rather than worked around.
  */
+/**
+ * Navigation, judged on arriving somewhere.
+ *
+ * A word in the title, in a heading or in a menu that every page carries is not
+ * arrival: the menu said that before the link was pressed. What is judged is
+ * the destination — the address, the document's own title, a heading that was
+ * not there before, or content that is new to this page.
+ */
 async function runNavigate(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
@@ -1118,6 +1298,9 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
     return { kind: "blocked", reason: "The requirement names nothing to open, so nothing was pressed." };
   }
   const before = await observeWithProbe(context);
+  const beforeHeadings = new Set((before.headings ?? []).map((heading) => heading.toLowerCase()));
+  const beforeItems = contentLines(before);
+
   const pressed = (await clickByMeaning(context, "link", subject)) ?? null;
   if (pressed !== null) {
     // Some sites use a button for navigation, so one alternative control is
@@ -1126,21 +1309,48 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
     if (asButton !== null) return asButton;
   }
   note(context, `Open “${subject}”.`);
+
   const after = (await settled(context)) ?? (await observeWithProbe(context));
-  const arrived =
-    after.pageState.toLowerCase().includes(subject.toLowerCase()) ||
-    (after.headings ?? []).some((heading) => heading.toLowerCase().includes(subject.toLowerCase())) ||
-    (after.visibleText !== before.visibleText &&
-      after.visibleText.toLowerCase().includes(subject.toLowerCase()));
+  const matches = (text: string): boolean => mentions(text, subject);
+  const movedAddress = after.origin !== before.origin;
+  const movedTitle = after.pageState !== before.pageState && matches(after.pageState);
+  const newHeading = (after.headings ?? []).some(
+    (heading) => matches(heading) && !beforeHeadings.has(heading.toLowerCase()),
+  );
+  const newContent = contentLines(after).filter((line) => !beforeItems.includes(line));
+  const arrived = movedAddress || movedTitle || newHeading || newContent.some((line) => matches(line));
+  // The destination was already on screen before anything was pressed, so
+  // nothing here can show that pressing it did something.
+  const alreadyThere =
+    !movedAddress && !movedTitle && !newHeading && newContent.length === 0 && matches(before.visibleText);
+
+  if (alreadyThere && !arrived) {
+    markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `“${subject}” was already on the page before the link was pressed and nothing about the page ` +
+        `changed afterwards, so whether it opened anything could not be told from what is shown.`,
+    };
+  }
+
   return compare(
     context,
-    `opening “${subject}” shows that page`,
-    arrived ? `the page now shows “${subject}”` : `the page still shows “${before.pageState}”`,
+    `opening “${subject}” arrives at that page`,
+    movedAddress
+      ? `the address moved to ${sanitiseUrl(after.origin)}`
+      : movedTitle
+        ? `the page is now titled “${after.pageState}”`
+        : newHeading
+          ? `a heading for “${subject}” appeared`
+          : arrived
+            ? `content about “${subject}” appeared`
+            : `the page did not change`,
     arrived,
+    after,
   );
 }
 
-/** Checks that content the document names is actually on the page. */
 async function runLocateContent(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
@@ -1177,6 +1387,7 @@ async function runLocateContent(context: Context): Promise<AttemptResult> {
     `“${subject}” is visible on the page`,
     shown ? `“${subject}” is visible` : `“${subject}” is not on the page`,
     shown,
+    observation,
   );
 }
 
@@ -1186,6 +1397,123 @@ async function runLocateContent(context: Context): Promise<AttemptResult> {
  * appeared. Where nothing on the page matches the term to begin with, the
  * case is unchecked rather than failed, because the shop is not at fault.
  */
+
+/* ----------------------------------------------------------------------- */
+/* What a page is really showing, so a verdict rests on evidence             */
+/* ----------------------------------------------------------------------- */
+
+/** Words a page uses to say something worked, which is never a validation. */
+const SUCCESS_WORDS = /\b(thank you|thanks|success|successful|saved|sent|received|confirmed|welcome|on its way|we'll be in touch)\b/iu;
+
+/** Words a page uses to say nothing matched, which is a real answer. */
+const NOTHING_FOUND = /\b(no results?|nothing (?:found|matches|matched)|0 results?|no matches|not found|no items?)\b/iu;
+
+/**
+ * The lines of a page that are its content rather than its furniture: not a
+ * control's name, value or option, not a heading, and not the term that was
+ * just typed. These are the items a result list is made of, and they are what
+ * a search or a filter has to be judged against — never the page's own text as
+ * a whole, which contains the query itself and would pass a broken search.
+ */
+function contentLines(observation: Observation, exclude: readonly string[] = []): readonly string[] {
+  const furniture = new Set<string>();
+  for (const control of observation.controls) {
+    // A checkbox or a radio is labelled with the thing it selects, which is
+    // content: a result a person can tick is still a result.
+    if (control.role === "checkbox" || control.role === "radio") continue;
+    furniture.add(control.name.trim().toLowerCase());
+    if (control.value.trim() !== "") furniture.add(control.value.trim().toLowerCase());
+    for (const option of control.options) furniture.add(option.trim().toLowerCase());
+  }
+  for (const heading of observation.headings ?? []) furniture.add(heading.trim().toLowerCase());
+  for (const entry of observation.roles) {
+    if (entry.role === "button" || entry.role === "link") furniture.add(entry.name.trim().toLowerCase());
+  }
+  for (const entry of exclude) furniture.add(entry.trim().toLowerCase());
+
+  return observation.visibleText
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 2 && line.length <= 160)
+    .filter((line) => !furniture.has(line.toLowerCase()));
+}
+
+/**
+ * The list a search or a filter is about: the group of repeated items that
+ * mentions what was asked for, or failing that the page's longest list. Judging
+ * a search on the page's whole text would pass a search that did nothing, since
+ * the text holds the query itself.
+ */
+function resultList(observation: Observation, term?: string): readonly string[] | null {
+  // A page's whole sections repeat too. They are not a result list, and one of
+  // them will usually contain the search term somewhere in its text, so a
+  // group whose entries are blocks of a page rather than single items is not
+  // eligible: an item reads as one line.
+  const groups = (observation.repeatedGroups ?? []).filter((items) =>
+    items.every((item) => !item.includes("\n") && item.trim().length <= 200),
+  );
+  if (groups.length === 0) return null;
+  if (term !== undefined) {
+    const naming = groups.find((items) => items.some((item) => mentions(item, term)));
+    if (naming !== undefined) return naming;
+  }
+  const longest = [...groups].sort((a, b) => b.length - a.length)[0];
+  return longest ?? null;
+}
+
+/**
+ * What the list holds after the action. Where the page published a result
+ * group before, that group is the list, and afterwards membership is decided
+ * by which of those items are still visible — a list narrowed to a single item
+ * is no longer a repeated group, and falling back to the page's whole text
+ * there would count its furniture as results.
+ */
+function itemsAfter(
+  beforeGroup: readonly string[] | null,
+  beforeItems: readonly string[],
+  after: Observation,
+  term: string | undefined,
+): readonly string[] {
+  const group = resultList(after, term);
+  if (beforeGroup === null) return group ?? contentLines(after, term === undefined ? [] : [term]);
+  // The group found afterwards is only the same list if it still holds one of
+  // the items, or something the search was for. A page whose list shrank to
+  // one item leaves other repeated pairs behind — a count and a notice, say —
+  // and those are not results.
+  const sameList =
+    group !== null &&
+    (group.some((line) => beforeItems.includes(line)) ||
+      (term !== undefined && group.some((line) => mentions(line, term))));
+  if (sameList && group !== null) return group;
+  return beforeItems.filter((line) => after.visibleText.includes(line));
+}
+
+/** Whether a line is about the thing that was asked for. */
+function mentions(line: string, term: string): boolean {
+  return line.toLowerCase().includes(term.toLowerCase());
+}
+
+/**
+ * Whether a failed step is a step that was required. A page may offer a search
+ * box with no button beside it, and that missing button is not a failure; a
+ * control that was found and would not work is. The difference is the cause the
+ * step recorded, so nothing is discarded silently.
+ */
+function optionalControlMissing(result: AttemptResult | null): boolean {
+  if (result === null) return false;
+  const code = "diagnostics" in result ? result.diagnostics?.code : undefined;
+  return code === "CONTROL_NOT_FOUND";
+}
+
+/**
+ * Searching, judged on the results and not on the page's own words.
+ *
+ * The term appearing somewhere in the text proves nothing: the search box holds
+ * it, and a page that ignores the search entirely still shows it. What is
+ * judged is the result list — which items matched, which unrelated items
+ * survived, and whether anything moved at all. Where the page offers nothing a
+ * reader could call a result, the answer is unchecked rather than a pass.
+ */
 async function runSearchContent(context: Context): Promise<AttemptResult> {
   const term = searchTerm(context.text) ?? subjectFor(context);
   if (term === null) {
@@ -1193,75 +1521,279 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
     return { kind: "blocked", reason: "The document names no term to search for." };
   }
   const before = await observeWithProbe(context);
+  const beforeGroup = resultList(before, term);
+  const beforeItems = beforeGroup ?? contentLines(before, [term]);
+
   const typed = await fillByMeaning(context, "search", term);
   if (typed !== null) return typed;
   // A search box often needs its own button; where there is none, typing is
-  // enough and the list updates on its own.
-  await clickByMeaning(context, "button", "search");
-  const after = (await settled(context)) ?? (await observeWithProbe(context));
-  const matched = after.visibleText.toLowerCase().includes(term.toLowerCase());
-  const changed = after.visibleText !== before.visibleText;
-  return compare(
-    context,
-    `a search for “${term}” lists what matches it`,
-    matched
-      ? `the results mention “${term}”`
-      : changed
-        ? `the list changed but nothing mentions “${term}”`
-        : `the list did not change`,
-    matched,
-  );
-}
+  // enough. A button that exists and will not work is a failure, and is not
+  // quietly dropped.
+  const pressed = await clickByMeaning(context, "button", "search");
+  if (pressed !== null && !optionalControlMissing(pressed)) return pressed;
 
-/** Narrows or reorders a list through whatever control the page offers. */
-async function runFilterContent(context: Context): Promise<AttemptResult> {
-  const subject = subjectFor(context);
-  const before = await observeWithProbe(context);
-  const pattern = subject === null ? /./u : new RegExp(escapeForPattern(subject), "iu");
-  const chosen = await chooseOption(context, subject ?? "filter", pattern);
-  if ("refusal" in chosen) return chosen.refusal;
-  note(context, `Choose “${chosen.option}”.`);
   const after = (await settled(context)) ?? (await observeWithProbe(context));
-  const changed = after.visibleText !== before.visibleText;
+  const afterItems = itemsAfter(beforeGroup, beforeItems, after, term);
+  const matching = afterItems.filter((line) => mentions(line, term));
+  const unrelated = afterItems.filter((line) => !mentions(line, term));
+  const removed = beforeItems.filter((line) => !afterItems.includes(line));
+  const couldMatch = beforeItems.filter((line) => mentions(line, term));
+  const saysNothingFound = NOTHING_FOUND.test(after.visibleText);
+  // "only the matching results remain" is a stronger requirement than "the
+  // matching results are shown", and it is judged more strictly.
+  const onlyMatching = /\bonly\b/iu.test(context.text) || /\bonly\b/iu.test(context.requirement.expected);
+
+  if (afterItems.length === 0 && !saysNothingFound) {
+    markFailure(context, "EMPTY_CATALOGUE", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `After searching for “${term}” the page showed nothing a reader could call a result, ` +
+        `and it did not say that nothing matched, so whether the search worked is not known.`,
+    };
+  }
+
+  // Nothing on the page could have matched, so an empty result is the correct
+  // answer and the page has to say so rather than show the old list.
+  if (couldMatch.length === 0) {
+    const emptied = saysNothingFound || matching.length === 0;
+    const held = unrelated.filter((line) => beforeItems.includes(line));
+    const honest = emptied && (saysNothingFound || held.length === 0);
+    return compare(
+      context,
+      `a search for “${term}”, which nothing on this page matches, reports that nothing matched`,
+      saysNothingFound
+        ? "the page said nothing matched"
+        : held.length === 0
+          ? "the list was emptied"
+          : `${String(held.length)} unrelated result${held.length === 1 ? "" : "s"} stayed on the page`,
+      honest,
+      after,
+    );
+  }
+
+  const keptUnrelated = unrelated.filter((line) => beforeItems.includes(line));
+  const worked = matching.length > 0 && (!onlyMatching || keptUnrelated.length === 0);
+  const observed =
+    matching.length === 0
+      ? removed.length === 0
+        ? "the list did not change and nothing matching was shown"
+        : "the matching items were removed instead of shown"
+      : keptUnrelated.length === 0
+        ? `${String(matching.length)} matching result${matching.length === 1 ? "" : "s"} and nothing unrelated`
+        : `${String(matching.length)} matching and ${String(keptUnrelated.length)} unrelated result${keptUnrelated.length === 1 ? "" : "s"} still listed`;
+
   return compare(
     context,
-    `choosing “${chosen.option}” changes what the list shows`,
-    changed ? `the list changed after choosing “${chosen.option}”` : `the list did not change`,
-    changed,
+    onlyMatching
+      ? `a search for “${term}” leaves only the results that match it`
+      : `a search for “${term}” lists the results that match it`,
+    observed,
+    worked,
+    after,
   );
 }
 
 /**
- * Types a value the approved list allows and checks the page says what is
- * wrong with it. Only synthetic values are ever typed.
+ * Filtering, judged on what the list holds afterwards.
+ *
+ * A label changing is not a filter working. What is judged is the control's own
+ * value, and then the items: a narrowing filter removes items and adds none,
+ * and where the requirement says only one kind should remain, every item that
+ * stays has to be of that kind. Where the page gives no way to tell one item
+ * from another, the answer is unchecked.
  */
-async function runValidationMessage(context: Context): Promise<AttemptResult> {
-  const before = await observeWithProbe(context);
-  const field = before.controls.find(
-    (control) => control.role === "textbox" || control.role === "searchbox",
-  );
-  if (field === undefined) {
-    markFailure(context, "INPUT_NOT_FOUND");
-    return { kind: "interaction_failed", reason: "The page offers no field to type into." };
+/**
+ * Lines that are really the page's items, not its furniture. A filter's own
+ * chosen option reads exactly like a matching item — "Audiobooks" is the
+ * control's value, not a thing in the list — and counting it as one is how a
+ * filter comes to look as though it kept an item it never held.
+ */
+function withoutControlText(
+  lines: readonly string[],
+  observation: Observation,
+  chosen: string | null,
+): string[] {
+  const furniture = new Set<string>();
+  for (const control of observation.controls) {
+    // A chooser's own name, value and options are the control, not the list.
+    // A checkbox beside a result, by contrast, *is* the result, and its label
+    // has to stay or every item disappears.
+    if (control.role !== "combobox" && control.role !== "listbox") continue;
+    furniture.add(control.name.trim().toLowerCase());
+    if (control.value !== undefined && control.value !== "") {
+      furniture.add(control.value.trim().toLowerCase());
+    }
+    for (const option of control.options ?? []) furniture.add(option.trim().toLowerCase());
   }
-  const invalid = SYNTHETIC_VALUES.invalidEmail;
-  const typed = await fillByMeaning(context, field.name, invalid);
-  if (typed !== null) return typed;
-  await clickByMeaning(context, "button", "submit");
+  if (chosen !== null) furniture.add(chosen.trim().toLowerCase());
+  return lines.filter((line) => !furniture.has(line.trim().toLowerCase()));
+}
+
+async function runFilterContent(context: Context): Promise<AttemptResult> {
+  const subject = subjectFor(context);
+  const before = await observeWithProbe(context);
+  const beforeGroup = resultList(before, subject ?? undefined);
+  const beforeItems = withoutControlText(beforeGroup ?? contentLines(before), before, null);
+  const pattern = subject === null ? /./u : new RegExp(escapeForPattern(subject), "iu");
+  const chosen = await chooseOption(context, subject ?? "filter", pattern);
+  if ("refusal" in chosen) return chosen.refusal;
+  note(context, `Choose “${chosen.option}”.`);
+
   const after = (await settled(context)) ?? (await observeWithProbe(context));
-  const message =
-    newMessage(before.visibleText, after.visibleText) ??
-    (after.messages ?? []).find((entry) => !(before.messages ?? []).includes(entry)) ??
-    null;
+  const afterItems = withoutControlText(
+    itemsAfter(beforeGroup, beforeItems, after, subject ?? undefined),
+    after,
+    chosen.option,
+  );
+  const control = after.controls.find((entry) => entry.name === chosen.control.name);
+  const took = control === undefined || control.value === "" ? null : control.value;
+  // The page has to have taken the choice at all before anything it shows can
+  // be evidence about that choice.
+  if (took !== null && took !== chosen.option && !mentions(chosen.option, took) && !mentions(took, chosen.option)) {
+    return compare(
+      context,
+      `choosing “${chosen.option}” applies that filter`,
+      `the control still reads “${took}” after the choice`,
+      false,
+      after,
+    );
+  }
+
+  const removed = beforeItems.filter((line) => !afterItems.includes(line));
+  const added = afterItems.filter((line) => !beforeItems.includes(line));
+  const onlySubject = subject !== null && (/\bonly\b/iu.test(context.text) || /\bonly\b/iu.test(context.requirement.expected));
+  const strays = subject === null ? [] : afterItems.filter((line) => !mentions(line, subject));
+  const wholeListMatches = subject !== null && afterItems.length > 0 && strays.length === 0;
+
+  if (afterItems.length === 0) {
+    return compare(
+      context,
+      `choosing “${chosen.option}” leaves the items that belong to it`,
+      "the list was left empty",
+      false,
+      after,
+    );
+  }
+
+  if (onlySubject) {
+    // Every item has to declare what it is, or this cannot be judged from the
+    // page: an unchecked answer is the honest one.
+    const declared = afterItems.filter((line) => mentions(line, subject));
+    if (declared.length === 0) {
+      markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+      return {
+        kind: "interaction_failed",
+        reason:
+          `The page does not say which category each item belongs to, so whether “${chosen.option}” ` +
+          `left only its own items could not be judged from what is shown.`,
+      };
+    }
+    return compare(
+      context,
+      `choosing “${chosen.option}” leaves only the items that belong to it`,
+      strays.length === 0
+        ? `every item left mentions “${subject}”`
+        : `${String(strays.length)} item${strays.length === 1 ? "" : "s"} that ${strays.length === 1 ? "does" : "do"} not belong stayed on the page`,
+      strays.length === 0,
+      after,
+    );
+  }
+
+  const narrowed = removed.length > 0 && added.length === 0;
   return compare(
     context,
-    `a value the field should reject is reported back to the person`,
-    message === null ? "no message appeared and the entry was accepted" : `“${message}” appeared`,
-    message !== null,
+    `choosing “${chosen.option}” changes which items the list holds`,
+    removed.length === 0 && added.length === 0
+      ? "the same items were listed before and after the choice"
+      : narrowed
+        ? `${String(removed.length)} item${removed.length === 1 ? "" : "s"} were taken out of the list`
+        : wholeListMatches
+          ? `the list was replaced and every item left mentions “${subject ?? chosen.option}”`
+          : `the list changed but not in a way that answers the filter`,
+    narrowed || wholeListMatches,
+    after,
   );
 }
 
-/** Reads whether a named control is offered as usable or as unavailable. */
+/**
+ * Validation, judged on the message the intended field produced.
+ *
+ * The first textbox on the page is not necessarily the field the requirement is
+ * about, a value that is merely wrong for some other field proves nothing, and
+ * a thank-you notice is not a validation message. The field is chosen from the
+ * requirement's own words, the value is one of the approved synthetic ones for
+ * that kind of field, and the message has to be new, has to not be a success
+ * notice, and has to be about the field or the condition.
+ */
+async function runValidationMessage(context: Context): Promise<AttemptResult> {
+  const before = await observeWithProbe(context);
+  const fields = before.controls.filter(
+    (control) => control.role === "textbox" || control.role === "searchbox",
+  );
+  if (fields.length === 0) {
+    markFailure(context, "INPUT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: "The page offers no field to type into." };
+  }
+
+  // Which field, and which approved synthetic value, the requirement is about.
+  const wording = `${context.text} ${context.requirement.expected}`.toLowerCase();
+  const subject = subjectFor(context);
+  const kind: { readonly query: string; readonly value: string; readonly about: RegExp } =
+    /pincode|postcode|post code|zip/u.test(wording)
+      ? { query: "pincode", value: SYNTHETIC_VALUES.shortPincode, about: /pin ?code|post ?code|zip/iu }
+      : /e-?mail/u.test(wording)
+        ? { query: "email", value: SYNTHETIC_VALUES.invalidEmail, about: /e-?mail|address/iu }
+        : { query: subject ?? fields[0]?.name ?? "field", value: SYNTHETIC_VALUES.invalidEmail, about: /./u };
+
+  const target = await context.rank(kind.query, fields, (field) => field.name);
+  const intended = target[0]?.item;
+  if (intended === undefined || (target[0]?.score ?? 0) < 0.25) {
+    markFailure(context, "INPUT_NOT_FOUND");
+    return {
+      kind: "interaction_failed",
+      reason: `No field on the page reads like the one “${kind.query}” names, so nothing was typed.`,
+    };
+  }
+
+  const typed = await fillByMeaning(context, intended.name, kind.value);
+  if (typed !== null) return typed;
+  const submitted = await clickByMeaning(context, "button", "submit");
+  if (submitted !== null && !optionalControlMissing(submitted)) return submitted;
+
+  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const fresh = (after.messages ?? []).filter((entry) => !(before.messages ?? []).includes(entry));
+  const message = newMessage(before.visibleText, after.visibleText) ?? fresh[0] ?? null;
+  const success = message !== null && SUCCESS_WORDS.test(message);
+  const aboutField =
+    message !== null &&
+    (kind.about.test(message) ||
+      mentions(message, intended.name) ||
+      /\b(invalid|not valid|required|must|enter a|cannot|too short|too long|check)\b/iu.test(message));
+  const refused = message !== null && !success && aboutField;
+
+  return compare(
+    context,
+    `“${kind.value}” is refused by “${intended.name}” with a message that says so`,
+    message === null
+      ? "no message appeared and the entry was accepted"
+      : success
+        ? `the page answered “${message}”, which reports success rather than refusing the entry`
+        : aboutField
+          ? `“${message}” appeared`
+          : `“${message}” appeared, which does not say anything about “${intended.name}”`,
+    refused,
+    after,
+  );
+}
+
+/**
+ * The state of a control, read from the page rather than assumed.
+ *
+ * A control that is not on the page has no state to read, and a page that
+ * reports no disabled controls at all is not evidence that this one is enabled
+ * unless the control itself was seen.
+ */
 async function runControlState(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
@@ -1270,23 +1802,39 @@ async function runControlState(context: Context): Promise<AttemptResult> {
   }
   const observation = (await settled(context)) ?? (await observeWithProbe(context));
   const disabled = observation.disabledControls ?? [];
-  if (disabled.length === 0 && !observation.roles.some((entry) => entry.name.toLowerCase().includes(subject.toLowerCase()))) {
+  const present = observation.roles.some((entry) => mentions(entry.name, subject));
+  const isDisabled = disabled.some((name) => mentions(name, subject));
+  if (!present && !isDisabled) {
     markFailure(context, "CONTROL_NOT_FOUND");
     return {
       kind: "interaction_failed",
       reason: `No control named anything like “${subject}” was on the page, so its state could not be read.`,
     };
   }
-  const wantsDisabled = /disabled|greyed|cannot be pressed|not clickable/iu.test(context.text);
-  const isDisabled = disabled.some((name) => name.toLowerCase().includes(subject.toLowerCase()));
+  if (observation.disabledControls === undefined) {
+    // The adapter did not report control states at all, so "not disabled"
+    // would be an assumption rather than an observation.
+    markFailure(context, "UNKNOWN_EXECUTION_ERROR", { stage: "observation" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `Whether “${subject}” can be pressed was not reported by this browser, so its state was not read.`,
+    };
+  }
+
+  const wantsDisabled = /disabled|greyed|cannot be pressed|not clickable|stays? (?:disabled|unavailable)/iu.test(
+    `${context.text} ${context.requirement.expected}`,
+  );
   const matched = wantsDisabled ? isDisabled : !isDisabled;
   return compare(
     context,
     `“${subject}” is ${wantsDisabled ? "not available to press" : "available to press"}`,
     isDisabled ? `“${subject}” is shown as unavailable` : `“${subject}” is available`,
     matched,
+    observation,
   );
 }
+
 
 /** Which way of reading the page this pass should use. */
 function extractionPreference(context: Context): "structure" | "text" | undefined {
@@ -1377,7 +1925,7 @@ export function checkCaseSpec(
     return {
       kind: "interaction_failed",
       reason:
-        `This case was approved against ${formatPaise(target.ruleAmountPaise)} in ` +
+        `This case was approved against ${formatMoney({ amount: target.ruleAmountPaise, currency: target.currency })} in ` +
         `${requirement.id}, and the requirement no longer states that figure. ` +
         `Nothing was run, because the approved input no longer belongs to the rule.`,
     };
@@ -1428,11 +1976,22 @@ export function cartPlanFor(items: readonly CatalogueItem[], target: Paise, maxQ
  * for and what the shop actually showed. It never settles for a near miss.
  */
 async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subtotal: Paise } | AttemptResult> {
-  const { reading } = await observeCatalogue(context, extractionPreference(context));
-  const wanted: Money = rupees(target.amountPaise);
+  const { observation: start, reading } = await observeCatalogue(context, extractionPreference(context));
+  // The approved figure, in the currency the document wrote it in. The page's
+  // own evidence has just settled an ambiguous mark, if there was one.
+  const doubt = currencyDoubt(context, reading);
+  if (doubt !== null) {
+    markFailure(context, "AMBIGUOUS_CONTROL", { stage: "case_setup" });
+    return { kind: "interaction_failed", reason: doubt };
+  }
+  const wanted: Money = { amount: target.amountPaise, currency: context.money.currency };
   // Whether this cart can be built at all is settled before anything is
-  // pressed, against the products the page is really offering.
-  const feasibility = assessCartTarget(reading.products, wanted);
+  // pressed, against the products the page is really offering. A page that had
+  // not finished arriving cannot support a proof that a figure is out of reach.
+  const feasibility = assessCartTarget(reading.products, wanted, DEFAULT_FEASIBILITY_LIMITS, {
+    complete: !stillArriving(start),
+    ...(stillArriving(start) ? { reason: "the page was still loading when it was read" } : {}),
+  });
   context.probe.feasibility = feasibility.status;
   if (feasibility.status !== "feasible") {
     // Four different situations, never reported as one: nothing could be read
@@ -1489,17 +2048,17 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
   }
 
   const after = await observeWithProbe(context);
-  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal);
+  const subtotal = labelledMoney(context, after.visibleText, LABELS.subtotal);
   if (subtotal === null) {
     return { kind: "interaction_failed", reason: "The cart showed no subtotal, so the setup could not be verified." };
   }
-  note(context, `Read the subtotal before any discount: ${formatPaise(subtotal)}.`);
+  note(context, `Read the subtotal before any discount: ${shown(context, subtotal)}.`);
   if (subtotal !== target.amountPaise) {
     return {
       kind: "interaction_failed",
       reason:
-        `This case asks for a subtotal of exactly ${formatPaise(target.amountPaise)}, ` +
-        `and the cart settled at ${formatPaise(subtotal)}. The rule was not judged on a cart it was not written for.`,
+        `This case asks for a subtotal of exactly ${shown(context, target.amountPaise)}, ` +
+        `and the cart settled at ${shown(context, subtotal)}. The rule was not judged on a cart it was not written for.`,
     };
   }
   return { subtotal };
@@ -1510,7 +2069,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
 /* ----------------------------------------------------------------------- */
 
 async function runCouponCap(context: Context): Promise<AttemptResult> {
-  const rule = couponRule(context.text);
+  const rule = couponRule(context.text, context.money.currency);
   if (rule === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state a coupon percentage, so nothing can be checked." };
@@ -1527,7 +2086,7 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
     if (added !== null) return added;
     const afterAdd = await observeWithProbe(context);
-    const read = labelledAmount(afterAdd.visibleText, LABELS.subtotal);
+    const read = labelledMoney(context, afterAdd.visibleText, LABELS.subtotal);
     if (read === null) {
       return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
     }
@@ -1538,7 +2097,7 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
   if (applied !== null) return applied;
 
   const after = await observeWithProbe(context);
-  const observed = labelledAmount(after.visibleText, LABELS.discount);
+  const observed = labelledMoney(context, after.visibleText, LABELS.discount);
   if (observed === null) {
     return { kind: "interaction_failed", reason: `No discount line appeared after applying ${rule.code}.` };
   }
@@ -1549,14 +2108,14 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     : 0;
   return compare(
     context,
-    `${formatPaise(expected)} off a subtotal of ${formatPaise(subtotal)}`,
-    `${formatPaise(Math.abs(observed))} off`,
+    `${shown(context, expected)} off a subtotal of ${shown(context, subtotal)}`,
+    `${shown(context, Math.abs(observed))} off`,
     Math.abs(observed) === expected,
   );
 }
 
 async function runCouponDrop(context: Context): Promise<AttemptResult> {
-  const rule = couponRule(context.text) ?? couponRule(context.documentText);
+  const rule = couponRule(context.text, context.money.currency) ?? couponRule(context.documentText, context.money.currency);
   if (rule === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state the coupon this rule depends on." };
@@ -1564,7 +2123,7 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
   const start = await observeWithProbe(context);
   // A cart that can stop qualifying: one cheap line, raised until it qualifies
   // and then lowered again, which is the case the document describes.
-  const cheap = catalogueItems(start, extractionPreference(context))
+  const cheap = catalogueItems(start, extractionPreference(context), context.money.currency)
     .filter((item) => item.price > 0 && !meetsThreshold(item.price, rule.threshold, rule.operator))
     .sort((a, b) => b.price - a.price)[0];
 
@@ -1592,17 +2151,17 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
     if (failure !== null) return failure;
   }
 
-  const qualifying = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.subtotal) ?? 0;
+  const qualifying = labelledMoney(context, (await observeWithProbe(context)).visibleText, LABELS.subtotal) ?? 0;
   if (!meetsThreshold(qualifying, rule.threshold, rule.operator)) {
     return {
       kind: "interaction_failed",
-      reason: `The cart could not be brought to ${formatPaise(rule.threshold)}, so the coupon has nothing to qualify for.`,
+      reason: `The cart could not be brought to ${shown(context, rule.threshold)}, so the coupon has nothing to qualify for.`,
     };
   }
 
   const applied = await applyCoupon(context, rule.code);
   if (applied !== null) return applied;
-  const taken = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.discount);
+  const taken = labelledMoney(context, (await observeWithProbe(context)).visibleText, LABELS.discount);
   if (taken === null || taken === 0) {
     return {
       kind: "interaction_failed",
@@ -1614,18 +2173,18 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
   if (reduced !== null) return reduced;
 
   const after = await observeWithProbe(context);
-  const subtotal = labelledAmount(after.visibleText, LABELS.subtotal) ?? 0;
-  const discount = labelledAmount(after.visibleText, LABELS.discount);
+  const subtotal = labelledMoney(context, after.visibleText, LABELS.subtotal) ?? 0;
+  const discount = labelledMoney(context, after.visibleText, LABELS.discount);
   const observed = discount === null ? 0 : Math.abs(discount);
   const says = /coupon/i.test(after.visibleText) && /remov|no longer/i.test(after.visibleText);
   return compare(
     context,
-    `no discount once the subtotal of ${formatPaise(subtotal)} no longer meets ${formatPaise(rule.threshold)}, and a note that the coupon was removed`,
+    `no discount once the subtotal of ${shown(context, subtotal)} no longer meets ${shown(context, rule.threshold)}, and a note that the coupon was removed`,
     observed === 0
       ? says
         ? "no discount, and the cart says so"
         : "no discount, but the cart never says the coupon was removed"
-      : `${formatPaise(observed)} still taken off`,
+      : `${shown(context, observed)} still taken off`,
     observed === 0 && says,
   );
 }
@@ -1638,7 +2197,7 @@ async function reduceCartBelow(
 ): Promise<AttemptResult | null> {
   for (let step = 0; step < 4; step += 1) {
     const observation = await observeWithProbe(context);
-    const subtotal = labelledAmount(observation.visibleText, LABELS.subtotal);
+    const subtotal = labelledMoney(context, observation.visibleText, LABELS.subtotal);
     if (subtotal === null) return { kind: "interaction_failed", reason: "The cart shows no subtotal." };
     if (!meetsThreshold(subtotal, threshold, operator)) return null;
 
@@ -1669,7 +2228,7 @@ function removeLabel(observation: Observation): string {
 
 async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
   const threshold = findThresholds(context.text)[0];
-  const fee = statedFee(context.text, threshold?.amount);
+  const fee = statedFee(context.text, threshold?.amount, context.money.currency);
   if (threshold === undefined || fee === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state both a delivery threshold and a charge." };
@@ -1685,20 +2244,20 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
     const start = await observeWithProbe(context);
     const added = await addProduct(context, start, () => true);
     if (added !== null) return added;
-    const read = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.subtotal);
+    const read = labelledMoney(context, (await observeWithProbe(context)).visibleText, LABELS.subtotal);
     if (read === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
     subtotal = read;
   }
 
   const after = await observeWithProbe(context);
-  const charged = labelledAmount(after.visibleText, LABELS.delivery);
+  const charged = labelledMoney(context, after.visibleText, LABELS.delivery);
   const free = /free/i.test(lineWith(after.visibleText, LABELS.delivery) ?? "");
   const expected = meetsThreshold(subtotal, threshold.amount, threshold.operator) ? 0 : fee;
   const observed = free ? 0 : (charged ?? 0);
   return compare(
     context,
-    `${expected === 0 ? "free delivery" : `${formatPaise(expected)} delivery`} on a subtotal of ${formatPaise(subtotal)} (${threshold.phrase})`,
-    observed === 0 ? "free delivery" : `${formatPaise(observed)} delivery`,
+    `${expected === 0 ? "free delivery" : `${shown(context, expected)} delivery`} on a subtotal of ${shown(context, subtotal)} (${threshold.phrase})`,
+    observed === 0 ? "free delivery" : `${shown(context, observed)} delivery`,
     observed === expected,
   );
 }
@@ -1709,7 +2268,7 @@ async function runSearch(context: Context): Promise<AttemptResult> {
   // products at all is not a catalogue in the commerce sense, so a search
   // requirement there is a search of content, and is run as one. Nothing about
   // the shop path changes: a shop still has products to find.
-  if (readCatalogue(start, "INR").products.length === 0 && hasSearchControl(start)) {
+  if (readCatalogue(start, context.money.currency).products.length === 0 && hasSearchControl(start)) {
     note(context, "The page offers no products, so the search was run against its content instead.");
     return runSearchContent(context);
   }
@@ -1770,7 +2329,7 @@ async function runSort(context: Context): Promise<AttemptResult> {
 
   // The prices of the products as they are listed, in that order. Totals and
   // cart lines elsewhere on the page are not part of the ordering.
-  const prices = catalogueItems(after)
+  const prices = catalogueItems(after, undefined, context.money.currency)
     .map((item) => item.price)
     .filter((price) => price > 0);
   if (prices.length < 2) {
@@ -1784,8 +2343,8 @@ async function runSort(context: Context): Promise<AttemptResult> {
     context,
     `products ordered by price as a number, cheapest first, after choosing “${chosen.option}”`,
     ascending
-      ? `the prices read ${prices.slice(0, 4).map(formatPaise).join(", ")}, in ascending order`
-      : `the prices read ${prices.slice(0, 4).map(formatPaise).join(", ")}`,
+      ? `the prices read ${prices.slice(0, 4).map((price) => shown(context, price)).join(", ")}, in ascending order`
+      : `the prices read ${prices.slice(0, 4).map((price) => shown(context, price)).join(", ")}`,
     ascending,
   );
 }
@@ -1812,7 +2371,7 @@ async function runQuantity(context: Context): Promise<AttemptResult> {
   if (added !== null) return added;
 
   const withLine = await observeWithProbe(context);
-  const subtotalBefore = labelledAmount(withLine.visibleText, LABELS.subtotal);
+  const subtotalBefore = labelledMoney(context, withLine.visibleText, LABELS.subtotal);
   const spin = withLine.controls.find((control) => control.role === "spinbutton");
   if (spin === undefined || subtotalBefore === null) {
     return { kind: "interaction_failed", reason: "The cart offered no quantity control to change." };
@@ -1821,14 +2380,14 @@ async function runQuantity(context: Context): Promise<AttemptResult> {
   if (!result.ok) return { kind: "interaction_failed", reason: result.detail };
 
   const after = await observeWithProbe(context);
-  const subtotalAfter = labelledAmount(after.visibleText, LABELS.subtotal);
+  const subtotalAfter = labelledMoney(context, after.visibleText, LABELS.subtotal);
   const held = subtotalAfter !== null && subtotalAfter >= subtotalBefore;
   return compare(
     context,
     "a quantity below 1 is not accepted, so the line total does not drop below one unit",
     held
-      ? `the subtotal stayed at ${formatPaise(subtotalAfter)}`
-      : `the subtotal fell to ${formatPaise(subtotalAfter ?? 0)}`,
+      ? `the subtotal stayed at ${shown(context, subtotalAfter)}`
+      : `the subtotal fell to ${shown(context, subtotalAfter ?? 0)}`,
     held,
   );
 }
@@ -1910,7 +2469,24 @@ async function compare(
   expected: string,
   observed: string,
   matched: boolean,
+  /**
+   * The reading the verdict rests on, where there is one. A page that still
+   * reports itself busy cannot support a negative verdict: what it would have
+   * shown is not known yet, and "nothing happened" would be a finding about
+   * the clock rather than about the page. A positive verdict needs no such
+   * guard, because something demonstrably did happen.
+   */
+  evidenceOf?: Observation,
 ): Promise<AttemptResult> {
+  if (!matched && evidenceOf !== undefined && stillArriving(evidenceOf)) {
+    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `The page was still reporting itself busy when this was read, so “${observed}” is not ` +
+        `evidence about ${expected}. Nothing is reported as wrong on a page that had not finished arriving.`,
+    };
+  }
   // A verdict's evidence is held to the same policy as a failure's. Where the
   // attempt has not yet established which page it is on, one read-only
   // observation settles it: nothing is navigated or pressed to get a picture.
@@ -1938,6 +2514,8 @@ async function addProduct(
   wanted: (price: Paise) => boolean,
   named?: string,
 ): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
   beginStep(context, "add_to_cart");
   const buttons = distinct(catalogue.roles.filter((entry) => entry.role === "button"));
   const ranked = await context.rank(
@@ -1954,8 +2532,8 @@ async function addProduct(
   const positions = controlPositions(catalogue, chosen.target.name);
   const item =
     named === undefined
-      ? catalogueItems(catalogue).find((entry) => wanted(entry.price) && positions.has(entry.name))
-      : catalogueItems(catalogue).find((entry) => entry.name === named);
+      ? catalogueItems(catalogue, undefined, context.money.currency).find((entry) => wanted(entry.price) && positions.has(entry.name))
+      : catalogueItems(catalogue, undefined, context.money.currency).find((entry) => entry.name === named);
   const nth = (item === undefined ? undefined : positions.get(item.name)) ?? 0;
 
   const result = await context.adapter.click({ ...chosen.target, nth });
@@ -1965,7 +2543,7 @@ async function addProduct(
       context,
       item === undefined
         ? `Press “${chosen.target.name}” on the first product.`
-        : `Add one “${item.name}” at ${formatPaise(item.price)} to the cart.`,
+        : `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`,
     );
   }
   return failure;
@@ -1980,6 +2558,8 @@ async function applyCoupon(context: Context, code: string): Promise<AttemptResul
 }
 
 async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
   beginStep(context, "fill_field");
   const observation = await observeWithProbe(context);
   const fields = observation.controls.filter(
@@ -2012,6 +2592,8 @@ function describeValue(query: string, value: string): string {
 }
 
 async function clickByMeaning(context: Context, role: string, query: string): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
   beginStep(context, `press ${query}`);
   const observation = await observeWithProbe(context);
   const candidates = distinct(observation.roles.filter((entry) => entry.role === role));
@@ -2217,31 +2799,57 @@ export interface CouponRule {
 }
 
 /** Everything the arithmetic needs comes from the document, never the page. */
-export function couponRule(text: string): CouponRule | null {
+export function couponRule(text: string, currency: CurrencyCode = "INR"): CouponRule | null {
   const code = /\b([A-Z][A-Z0-9]{3,15})\b/.exec(text.replace(/[“”]/g, ""))?.[1];
   const percent = /(\d{1,2})\s?(?:%|per ?cent)/i.exec(text)?.[1];
   if (code === undefined || percent === undefined) return null;
-  const cap = /capped at\s*(₹\s?[0-9][0-9,]*)/i.exec(text)?.[1];
+  const cap = new RegExp(`capped at\\s*(${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()})`, "i").exec(
+    text,
+  )?.[1];
   const thresholds = findThresholds(text);
   const threshold = thresholds[0];
   return {
     code,
     percent: Number.parseInt(percent, 10),
-    cap: cap === undefined ? Number.MAX_SAFE_INTEGER : (parseRupees(cap.replace(/\s/g, "")) ?? Number.MAX_SAFE_INTEGER),
+    cap:
+      cap === undefined
+        ? Number.MAX_SAFE_INTEGER
+        : (minorOf(cap, currency) ?? Number.MAX_SAFE_INTEGER),
     threshold: threshold?.amount ?? 0,
     operator: threshold?.operator ?? "at_least",
   };
 }
 
 /** The charge a document states, which is never the threshold itself. */
-export function statedFee(text: string, threshold?: Paise): Paise | null {
-  for (const match of text.matchAll(/₹\s?([0-9][0-9,]*(?:\.[0-9]{2})?)/g)) {
-    const amount = parseRupees((match[1] ?? "").replace(/\s/g, ""));
+export function statedFee(
+  text: string,
+  threshold?: Paise,
+  currency: CurrencyCode = "INR",
+): Paise | null {
+  const pattern = new RegExp(`(${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()})`, "giu");
+  for (const match of text.matchAll(pattern)) {
+    const amount = minorOf(match[1] ?? "", currency);
     if (amount === null) continue;
     if (threshold !== undefined && amount === threshold) continue;
     return amount;
   }
   return null;
+}
+
+/** Every currency mark, as one non-capturing group safe to embed anywhere. */
+function markPattern(): string {
+  const marks = currencyMarks()
+    .map(({ mark }) => mark.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .filter((mark) => mark !== "")
+    .join("|");
+  return `(?:${marks})`;
+}
+
+/** A written figure in one currency's minor units, or null if it is another's. */
+function minorOf(written: string, currency: CurrencyCode): number | null {
+  const parsed = parseMoney(written.replace(/\s/g, ""), currency);
+  if (parsed === null || parsed.money.currency !== currency) return null;
+  return parsed.money.amount;
 }
 
 export function searchTerm(text: string): string | null {
@@ -2288,14 +2896,15 @@ export interface CatalogueItem {
 export function catalogueItems(
   observation: Observation,
   prefer?: "structure" | "text",
+  currency: CurrencyCode = "INR",
 ): CatalogueItem[] {
   // One reader for every site: structured data where the page publishes it,
-  // its own components next, its words last. The rupee rules keep this path
-  // exactly as it was for an INR shop.
-  return readCatalogue(observation, "INR", prefer)
+  // its own components next, its words last. Reading in one currency keeps
+  // this path exactly as it was for an INR shop.
+  return readCatalogue(observation, currency, prefer)
     .products.filter(
       (product): product is CatalogueProduct & { price: Money } =>
-        product.price !== null && product.price.currency === "INR",
+        product.price !== null && product.price.currency === currency,
     )
     .filter((product) => product.available !== false)
     .map((product) => ({ name: product.name, price: product.price.amount }));
@@ -2325,27 +2934,81 @@ export function countOccurrences(haystack: string, needle: string): number {
 export function lineWith(visibleText: string, label: RegExp): string | null {
   const lines = visibleText.split("\n").map((line) => line.trim());
   let fallback: string | null = null;
+  let withFigure: string | null = null;
   for (const [index, line] of lines.entries()) {
     if (!label.test(line)) continue;
-    // "Delivery pincode" also matches /delivery/, so the line that carries a
-    // figure wins over the first one that merely mentions the word.
-    if (/₹|free/i.test(line)) return line;
     const next = lines[index + 1];
-    if (next !== undefined && /₹|free/i.test(next)) return `${line} ${next}`;
-    fallback ??= line;
+    const joined = next !== undefined && carriesFigure(next) ? `${line} ${next}` : line;
+    if (!carriesFigure(joined)) {
+      fallback ??= line;
+      continue;
+    }
+    // A shop's own policy sentence mentions the charge and the word "free" in
+    // the same breath. A summary line states one figure and nothing else, and
+    // only a summary line is evidence of what this cart was charged.
+    if (isSummaryLine(joined)) return joined;
+    withFigure ??= joined;
   }
-  return fallback;
+  return withFigure ?? fallback;
+}
+
+/** A currency figure, in any currency ShipCheck reads, or the word "free". */
+function carriesFigure(line: string): boolean {
+  return new RegExp(`(?:${markPattern()}\\s?[0-9]|[0-9][0-9.,]*\\s?${markPattern()}|\\bfree\\b)`, "iu").test(line);
+}
+
+/**
+ * A line from a cart summary rather than a sentence of prose: short, and
+ * nothing beyond a label, a figure and the punctuation between them.
+ */
+function isSummaryLine(line: string): boolean {
+  if (line.length > 48) return false;
+  if (/[.!?]\s+\S/u.test(line)) return false;
+  const words = line
+    .replace(new RegExp(`${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()}`, "giu"), " ")
+    .replace(/[^\p{L}\s]/gu, " ")
+    .trim()
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+  return words.length <= 4;
 }
 
 /** The amount sitting on the line a label names, as integer paise. */
 export function labelledAmount(visibleText: string, label: RegExp): Paise | null {
+  return labelledMinor(visibleText, label, "INR");
+}
+
+/**
+ * A labelled figure from the page, in the smallest unit of the currency this
+ * case is about. A page priced in another currency reads as nothing here
+ * rather than as a number that would be compared across currencies.
+ */
+function labelledMoney(context: Context, visibleText: string, label: RegExp): number | null {
+  return labelledMinor(visibleText, label, context.money.currency);
+}
+
+export function labelledMinor(
+  visibleText: string,
+  label: RegExp,
+  currency: CurrencyCode,
+): number | null {
   const line = lineWith(visibleText, label);
   if (line === null) return null;
-  const match = /(-?)\s*₹\s?([0-9][0-9,]*(?:\.[0-9]{2})?)/.exec(line);
+  const pattern = new RegExp(
+    `(-?)\\s*(${currencyMarks()
+      .map(({ mark }) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|")})?\\s?([0-9][0-9.,]*)\\s*(${currencyMarks()
+      .map(({ mark }) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("|")})?`,
+    "iu",
+  );
+  const match = pattern.exec(line);
   if (match === null) return null;
-  const amount = parseRupees((match[2] ?? "").replace(/\s/g, ""));
-  if (amount === null) return null;
-  return match[1] === "-" ? -amount : amount;
+  const written = `${match[2] ?? ""}${match[3] ?? ""}${match[4] ?? ""}`;
+  const parsed = parseMoney(written, currency);
+  // A figure the page wrote in another currency is not this case's figure.
+  if (parsed === null || parsed.money.currency !== currency) return null;
+  return match[1] === "-" ? -parsed.money.amount : parsed.money.amount;
 }
 
 /** A line that appeared only after the action, and reads like a complaint. */

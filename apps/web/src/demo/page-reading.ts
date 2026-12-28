@@ -9,6 +9,7 @@ import type { ProductCard } from "@shipcheck/core";
  * trimmed and capped, nothing is executed, and no markup is kept.
  */
 export interface PageExtras {
+  readonly repeatedGroups: string[][];
   readonly cards: ProductCard[];
   readonly currencyMarks: string[];
   readonly busy: boolean;
@@ -19,8 +20,8 @@ export interface PageExtras {
 }
 
 const PRICE =
-  /(?:(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b)[\s\u00a0]*[-+]?\d[\d.,]*)|(?:[-+]?\d[\d.,]*[\s\u00a0]*(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY)\b))/i;
-const MARKS = /[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b/gi;
+  /(?:(?:US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b)[\s\u00a0]*[-+]?\d[\d.,]*)|(?:[-+]?\d[\d.,]*[\s\u00a0]*(?:US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY)\b))/i;
+const MARKS = /US\$|CA\$|AU\$|C\$|A\$|[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b/gi;
 const BUSY_SELECTOR =
   "[aria-busy='true'], [role='progressbar'], [class*='spinner' i], [class*='loading' i], [data-loading='true']";
 const MESSAGE_SELECTOR =
@@ -238,6 +239,31 @@ function shapedProducts(document_: Document): ProductCard[] {
   return [...read(named, "container"), ...read(repeated, "card")];
 }
 
+/**
+ * Groups of repeated siblings the page shows: a result list, a catalogue, a set
+ * of cards. A search or a filter is judged against these items rather than
+ * against the page's whole text, which holds the query that was just typed.
+ */
+function repeatedGroupsOf(document_: Document): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const element of document_.querySelectorAll<HTMLElement>("li, tr, article, div, section, p")) {
+    if (!seen(element)) continue;
+    const own = capped(textOf(element), 200);
+    if (own === "") continue;
+    const parent = element.parentElement;
+    if (parent === null) continue;
+    if (countStructure(element) > 40) continue;
+    const key = `${parent.tagName}|${String(parent.className).slice(0, 30)}|${element.tagName}|${element.className.slice(0, 30)}`;
+    const bucket = groups.get(key) ?? [];
+    if (bucket.length < 60) bucket.push(own);
+    groups.set(key, bucket);
+  }
+  return [...groups.values()]
+    .filter((items) => items.length >= 2)
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 8);
+}
+
 export function readPageExtras(document_: Document): PageExtras {
   const body = document_.body;
   const text = body === null ? "" : textOf(body);
@@ -247,6 +273,7 @@ export function readPageExtras(document_: Document): PageExtras {
     if (marks.size >= 8) break;
   }
   return {
+    repeatedGroups: repeatedGroupsOf(document_),
     cards: [...statedProducts(document_), ...microdataProducts(document_), ...shapedProducts(document_)].slice(0, 120),
     currencyMarks: [...marks],
     busy:

@@ -1,4 +1,10 @@
-import { parseRupees, type Paise, type ThresholdOperator } from "./money.js";
+import {
+  currencyMarks,
+  formatMoney,
+  parseMoney,
+  type CurrencyCode,
+  type ThresholdOperator,
+} from "./money.js";
 import type { Requirement } from "./contracts.js";
 
 export interface PageText {
@@ -7,9 +13,17 @@ export interface PageText {
 }
 
 export interface ExtractedThreshold {
-  readonly amount: Paise;
+  /** The figure in the smallest unit of its own currency. */
+  readonly amount: number;
   readonly operator: ThresholdOperator;
   readonly phrase: string;
+  /** The currency the document wrote it in. */
+  readonly currency: CurrencyCode;
+  /**
+   * Every currency the mark could have meant, when it names more than one. A
+   * bare dollar sign lands here rather than being taken for US dollars.
+   */
+  readonly ambiguous: readonly CurrencyCode[];
 }
 
 export interface ExtractionResult {
@@ -219,14 +233,12 @@ function firstSentenceWith(body: string, words: readonly string[]): string | nul
 /** Keeps the inclusivity of a threshold exactly as the document wrote it. */
 export function findThresholds(text: string): ExtractedThreshold[] {
   const found: ExtractedThreshold[] = [];
-  const pattern =
-    /(above|over|more than|at least|below|under|less than|from)?\s*(₹\s?[0-9][0-9,]*(?:\.[0-9]{2})?)\s*(or more|or above|and above|or less|or below)?/gi;
-
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(thresholdPattern())) {
     const amountText = match[2];
     if (amountText === undefined) continue;
-    const amount = parseRupees(amountText.replace(/\s/g, ""));
-    if (amount === null) continue;
+    const parsed = parseMoney(amountText.replace(/\s/g, ""));
+    if (parsed === null) continue;
+    const amount = parsed.money.amount;
 
     const before = (match[1] ?? "").toLowerCase().trim();
     const after = (match[3] ?? "").toLowerCase().trim();
@@ -251,18 +263,56 @@ export function findThresholds(text: string): ExtractedThreshold[] {
       inclusive || complementInclusive ? "at_least" : "greater_than";
 
     const phrase = match[0].trim().replace(/\s+/g, " ");
-    // One boundary per amount: a document usually states it from both sides.
-    if (found.some((entry) => entry.amount === amount && entry.operator === operator)) continue;
-    found.push({ amount, operator, phrase });
+    // One boundary per amount in one currency: a document usually states it
+    // from both sides, and two currencies are two different rules.
+    if (
+      found.some(
+        (entry) =>
+          entry.amount === amount &&
+          entry.operator === operator &&
+          entry.currency === parsed.money.currency,
+      )
+    ) {
+      continue;
+    }
+    found.push({
+      amount,
+      operator,
+      phrase,
+      currency: parsed.money.currency,
+      ambiguous: parsed.ambiguous,
+    });
   }
   return found;
 }
 
+/**
+ * Amounts in any currency ShipCheck reads, with the mark before or after the
+ * digits. Marks are tried longest first, so `US$` is never read as a bare `$`.
+ */
+function thresholdPattern(): RegExp {
+  const marks = currencyMarks()
+    .map(({ mark }) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
+  // A trailing separator belongs to the sentence, not to the figure: without
+  // this, "above ₹999, or above US$25" reads as one threshold instead of two.
+  const digits = "[0-9](?:[0-9.,]*[0-9])?";
+  const amount = `(?:(?:${marks})\\s?${digits}|${digits}\\s?(?:${marks}))`;
+  return new RegExp(
+    `(above|over|more than|at least|below|under|less than|from)?\\s*(${amount})\\s*(or more|or above|and above|or less|or below)?`,
+    "gi",
+  );
+}
+
 function describeThreshold(threshold: ExtractedThreshold): string {
-  const rupees = (threshold.amount / 100).toLocaleString("en-IN");
+  const written = formatMoney({ amount: threshold.amount, currency: threshold.currency });
+  const doubt =
+    threshold.ambiguous.length > 1
+      ? ` The mark could mean ${threshold.ambiguous.join(" or ")}, so the currency was not assumed.`
+      : "";
   return threshold.operator === "at_least"
-    ? `including ₹${rupees} itself`
-    : `excluding ₹${rupees} itself`;
+    ? `including ${written} itself${doubt}`
+    : `excluding ${written} itself${doubt}`;
 }
 
 function suggestDomain(pages: readonly PageText[]): "ecommerce" | "unknown" {

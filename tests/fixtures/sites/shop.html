@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lanterna — shop</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; }
+      .card { border: 1px solid #ddd; padding: 12px; margin: 8px 0; max-width: 420px; }
+      #cart { margin-top: 24px; max-width: 420px; border-top: 2px solid #333; padding-top: 12px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site G. One shop, written four ways, so the same rule can be run in a
+      different currency without changing anything else about the page:
+
+        ?cur=usd    prices as US$12.50, unambiguous
+        ?cur=eur    prices as 12,50 €, decimal comma and a suffix mark
+        ?cur=bare   prices as $12.50, a mark that names three currencies
+        ?cur=inr    prices as ₹1,250.00
+
+      Delivery is free once the goods reach the figure the page states, which
+      is the rule a case is written against. Nothing here is tailored to
+      ShipCheck: the markup is ordinary cards and an ordinary summary.
+    -->
+    <h1>Lanterna</h1>
+    <p id="policy"></p>
+
+    <section aria-label="catalogue" id="catalogue"></section>
+
+    <section id="cart" aria-label="cart">
+      <h2>Cart</h2>
+      <ul id="lines"></ul>
+      <p>Subtotal: <span id="goods"></span></p>
+      <p>Delivery: <span id="ship"></span></p>
+      <p>Order total: <span id="total"></span></p>
+    </section>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const kind = params.get("cur") || "usd";
+      const styles = {
+        usd: { write: (m) => "US$" + (m / 100).toFixed(2), free: 2500 },
+        bare: { write: (m) => "$" + (m / 100).toFixed(2), free: 2500 },
+        eur: { write: (m) => (m / 100).toFixed(2).replace(".", ",") + " €", free: 2500 },
+        // Rupee prices are written at the scale an Indian shop uses, so the
+        // threshold is reachable from the same four products.
+        inr: { write: (m) => "₹" + (m / 100).toFixed(2), free: 250000, scale: 100 },
+      };
+      const style = styles[kind] || styles.usd;
+      const write = style.write;
+      const free = Number(params.get("free") || style.free);
+      // A shop that is wrong on purpose still charges above the threshold.
+      const broken = params.get("broken") === "1";
+      const fee = 495 * (style.scale || 1);
+
+      const scale = style.scale || 1;
+      const products = [
+        { name: "Harbour Mug", price: 1250 * scale },
+        { name: "Linen Apron", price: 2500 * scale },
+        { name: "Copper Kettle", price: 3750 * scale },
+        { name: "Wool Blanket", price: 6200 * scale },
+      ];
+
+      document.getElementById("policy").textContent =
+        "Delivery is " + write(fee) + ". Orders of " + write(free) + " or more are delivered free.";
+
+      const catalogue = document.getElementById("catalogue");
+      for (const item of products) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const title = document.createElement("h3");
+        title.textContent = item.name;
+        const price = document.createElement("p");
+        price.textContent = write(item.price);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Add to cart";
+        button.addEventListener("click", () => add(item));
+        card.append(title, price, button);
+        catalogue.append(card);
+      }
+
+      let goods = 0;
+      const counts = new Map();
+      const lines = document.getElementById("lines");
+
+      function add(item) {
+        counts.set(item.name, (counts.get(item.name) || 0) + 1);
+        goods += item.price;
+        draw();
+      }
+
+      function quantityFor(name) {
+        const row = [...lines.children].find((line) => line.dataset.name === name);
+        return row === undefined ? 0 : Number(row.dataset.quantity);
+      }
+
+      function draw() {
+        lines.textContent = "";
+        for (const [name, quantity] of counts) {
+          const item = products.find((entry) => entry.name === name);
+          const row = document.createElement("li");
+          row.dataset.name = name;
+          row.dataset.quantity = String(quantity);
+          const label = document.createElement("span");
+          label.textContent = name + " — " + write(item.price) + " × ";
+          const spin = document.createElement("input");
+          spin.type = "number";
+          spin.min = "1";
+          spin.value = String(quantity);
+          spin.setAttribute("aria-label", "Quantity of " + name);
+          const update = () => {
+            const next = Math.max(1, Number(spin.value) || 1);
+            counts.set(name, next);
+            row.dataset.quantity = String(next);
+            goods = [...counts].reduce(
+              (sum, [key, count]) => sum + products.find((entry) => entry.name === key).price * count,
+              0,
+            );
+            summarise();
+          };
+          spin.addEventListener("input", update);
+          spin.addEventListener("change", update);
+          row.append(label, spin);
+          lines.append(row);
+        }
+        summarise();
+      }
+
+      function summarise() {
+        const charged = goods >= free && !broken ? 0 : goods === 0 ? 0 : fee;
+        document.getElementById("goods").textContent = write(goods);
+        document.getElementById("ship").textContent = charged === 0 ? "Free" : write(charged);
+        document.getElementById("total").textContent = write(goods + charged);
+      }
+
+      draw();
+    </script>
+  </body>
+</html>

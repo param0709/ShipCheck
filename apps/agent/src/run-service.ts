@@ -15,7 +15,14 @@ import {
   type RunSnapshot,
   type TestCase,
 } from "@shipcheck/core";
-import { createRanker, type Ranker } from "@shipcheck/intelligence";
+import {
+  createIntentProposer,
+  createProviderProposalTransport,
+  hasProviderKeys,
+  type ProposalTransport,
+  type Ranker,
+  createRanker,
+} from "@shipcheck/intelligence";
 import { z } from "zod";
 
 import { PlaywrightAdapter } from "./playwright-adapter.js";
@@ -60,12 +67,23 @@ const IDLE: Progress = {
  */
 export class RunService {
   #coordinator: Coordinator | null = null;
+  /**
+   * How intent proposals reach a provider. In production this is built from
+   * the machine's own keys; a test supplies a controlled transport here and
+   * exercises the same construction, the same proposer and the same runner.
+   */
+  #transport: ProposalTransport | undefined;
   #adapter: PlaywrightAdapter | null = null;
   #ranker: Ranker | null = null;
   #buffer = new EventBuffer(500);
   #snapshot: RunSnapshot | null = null;
   #error: string | null = null;
   #runId = "";
+
+  /** Visible for tests that drive the real wiring without a real provider. */
+  useProposalTransport(transport: ProposalTransport): void {
+    this.#transport = transport;
+  }
 
   get busy(): boolean {
     return this.#coordinator !== null && this.#snapshot === null && this.#error === null;
@@ -91,6 +109,24 @@ export class RunService {
     const ranker = this.#ranker;
     const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
 
+    // Intent planning may ask a model, but only on a machine that has been
+    // given a key, and only through the bounded request the engine assembles.
+    // Without a key the engine is exactly as deterministic as it was before:
+    // no provider, no network call, no difference in behaviour.
+    const providerConfig = {
+      geminiKey: process.env["GEMINI_API_KEY"] ?? "",
+      geminiModel: process.env["GEMINI_MODEL"] ?? "",
+      groqKey: process.env["GROQ_API_KEY"] ?? "",
+      groqModel: process.env["GROQ_MODEL"] ?? "",
+    };
+    const proposer = hasProviderKeys(providerConfig)
+      ? createIntentProposer({
+          transport: this.#transport ?? createProviderProposalTransport(providerConfig),
+        })
+      : this.#transport === undefined
+        ? undefined
+        : createIntentProposer({ transport: this.#transport });
+
     const agent = createCaseRunner({
       adapter,
       // A real site may show an address or an order as ordinary page text,
@@ -101,6 +137,7 @@ export class RunService {
       policy,
       requirements: request.requirements as Requirement[],
       origin: request.origin,
+      ...(proposer === undefined ? {} : { proposer }),
     });
 
     const runner: CaseRunner = {

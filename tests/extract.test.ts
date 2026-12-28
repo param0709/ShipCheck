@@ -57,6 +57,36 @@ describe("thresholds", () => {
   it("ignores an amount with no comparison around it", () => {
     expect(findThresholds("the discount is capped at ₹200")).toHaveLength(0);
   });
+
+  it("keeps the currency the document wrote, and says when a mark is ambiguous", () => {
+    const dollars = findThresholds("free delivery on orders of US$25.00 or more");
+    expect(dollars[0]).toMatchObject({ amount: 2_500, operator: "at_least", currency: "USD" });
+    expect(dollars[0]?.ambiguous).toEqual([]);
+
+    const euros = findThresholds("Bestellungen ab 25,00 € or more");
+    expect(euros[0]).toMatchObject({ amount: 2_500, currency: "EUR" });
+
+    // A bare dollar sign is not evidence of United States dollars: the
+    // candidates travel with the threshold so the page can settle it.
+    const bare = findThresholds("orders of $25.00 or more");
+    expect(bare[0]?.ambiguous).toEqual(["USD", "CAD", "AUD"]);
+
+    // Two currencies in one document are two different rules, never merged.
+    const both = findThresholds("free delivery above ₹999, or above US$25.00");
+    expect(both.map((entry) => entry.currency)).toEqual(["INR", "USD"]);
+  });
+
+  it("still reads a rupee threshold exactly as it did before", () => {
+    expect(findThresholds("a subtotal of ₹999 or more")[0]).toMatchObject({
+      amount: 99_900,
+      operator: "at_least",
+      currency: "INR",
+    });
+    expect(findThresholds("orders below ₹1,000")[0]).toMatchObject({
+      amount: 100_000,
+      operator: "at_least",
+    });
+  });
 });
 
 describe("support classification", () => {

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Thornbury Archive</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; max-width: 640px; }
+      li { padding: 4px 0; }
+      .spinner { color: #888; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site H. One page, deliberately wrong in a different way for each fault,
+      and wrong in the way a page is wrong in the wild: it looks convincing.
+      Every fault is chosen so that a careless verdict would pass it.
+
+        ?fault=search-dead       search does nothing, and matching items are
+                                 already on screen before anything is typed
+        ?fault=search-echo       the query is echoed back as a heading while
+                                 the unrelated list stays exactly as it was
+        ?fault=filter-label      choosing a format changes a label only
+        ?fault=nav-same          the destination's name is on the page, and
+                                 the link goes nowhere
+        ?fault=validation-noise  an invalid address produces a cheerful and
+                                 entirely unrelated success notice
+        ?fault=busy              the page never stops reporting itself busy
+    -->
+    <h1>Thornbury Archive</h1>
+    <nav aria-label="Sections"><a href="#" id="events">Events</a> · <a href="#" id="about">About</a></nav>
+
+    <h2 id="heading">Catalogue</h2>
+    <p id="state"></p>
+
+    <label for="q">Search the archive</label>
+    <input id="q" type="search" />
+    <button type="button" id="find">Search</button>
+
+    <label for="kind">Format</label>
+    <select id="kind">
+      <option value="all">Everything</option>
+      <option value="book">Books</option>
+      <option value="audio">Audiobooks</option>
+    </select>
+
+    <ul id="results">
+      <li>A Short History of Bridges</li>
+      <li>The Riverside Year</li>
+      <li>Letters from Westfield</li>
+      <li>Night Walking, read by the author</li>
+    </ul>
+    <p id="count">4 items</p>
+
+    <h2>Join the archive</h2>
+    <form id="join" novalidate>
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" />
+      <label for="postcode">Postcode</label>
+      <input id="postcode" name="postcode" type="text" />
+      <button type="submit" id="submit">Request a card</button>
+    </form>
+    <p id="message" role="status"></p>
+
+    <script>
+      const fault = new URLSearchParams(location.search).get("fault") || "none";
+
+      if (fault === "busy") {
+        document.body.setAttribute("aria-busy", "true");
+        const spinner = document.createElement("p");
+        spinner.className = "spinner";
+        spinner.textContent = "Loading…";
+        document.body.prepend(spinner);
+      }
+
+      document.getElementById("find").addEventListener("click", () => {
+        const term = document.getElementById("q").value.trim();
+        if (fault === "search-echo") {
+          // The page says it searched. The list says otherwise.
+          document.getElementById("state").textContent = "Results for: " + term;
+          document.getElementById("heading").textContent = "Results for " + term;
+        }
+        // Every other fault leaves the list exactly as it was, on purpose.
+      });
+
+      document.getElementById("kind").addEventListener("change", (event) => {
+        if (fault === "filter-label") {
+          document.getElementById("state").textContent =
+            "Showing: " + event.target.selectedOptions[0].textContent;
+        }
+      });
+
+      for (const id of ["events", "about"]) {
+        document.getElementById(id).addEventListener("click", (event) => {
+          event.preventDefault();
+          // Goes nowhere at all, while the word is right there on the page.
+        });
+      }
+
+      document.getElementById("join").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (fault === "validation-noise") {
+          document.getElementById("message").textContent =
+            "Thanks! Your preferences were saved and our newsletter is on its way.";
+        }
+      });
+    </script>
+  </body>
+</html>

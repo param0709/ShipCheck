@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env["SITES_PORT"] ?? "4326");
 
-/** Only these five pages are served, by exact name. */
-const PAGES = new Set(["usd", "eur", "js", "info", "ambiguous"]);
+/** Only these pages are served, by exact name. */
+const PAGES = new Set(["usd", "eur", "js", "info", "ambiguous", "shop", "broken"]);
 
 createServer(async (request, response) => {
   const path = new URL(request.url ?? "/", `http://127.0.0.1:${String(port)}`).pathname;
