@@ -160,7 +160,7 @@ function caseAnswer(testCase: TestCase, context: AssistantContext): AssistantAns
   const grouped =
     reported.defectIds.length === 0 ? "" : ` It is grouped under ${reported.defectIds.join(", ")}.`;
   return {
-    text: `${testCase.id}, "${testCase.title}": ${outcome}${grouped} It took ${(reported.durationMs / 1000).toFixed(1)} seconds with ${String(reported.recoveryAttempts)} recovery ${reported.recoveryAttempts === 1 ? "attempt" : "attempts"}.`,
+    text: `${testCase.id}, "${testCase.title}": ${outcome}${grouped} It took ${(reported.durationMs / 1000).toFixed(1)} seconds. ${reported.attemptSummary}`,
     citations,
     grounded: true,
     refusal: null,

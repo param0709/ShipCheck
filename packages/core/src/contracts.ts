@@ -238,6 +238,8 @@ export const diagnosticsSchema = z.object({
   attempts: z.array(attemptDiagnosticSchema).max(8),
   durationMs: z.number().int().nonnegative(),
   evidenceRef: z.string().optional(),
+  /** Which attempt the kept screenshot was taken during, so its provenance is plain. */
+  evidenceAttempt: z.number().int().nonnegative().optional(),
   evidenceUnavailableReason: z.string().max(300).optional(),
   page: pageDiagnosticsSchema.optional(),
 });
@@ -258,6 +260,16 @@ export const outcomeSchema = z.object({
    * never written here, only the fact that a field was filled.
    */
   actions: z.array(z.string()).optional(),
+  /**
+   * Every pass over this case, in order, whatever the verdict: the first
+   * attempt, each recovery and any confirmation repeat. It carries no page
+   * facts and no screenshot, which belong to the diagnostics of a case that
+   * stopped, so the figures can be read from a passing case as cheaply as from
+   * a failing one. An empty list means nothing was attempted; the field being
+   * absent means this record predates attempt tracking and the figures are not
+   * known, which is said rather than reconstructed.
+   */
+  attempts: z.array(attemptDiagnosticSchema).max(8).optional(),
   /**
    * Why this case did not reach a verdict, when it did not. Optional, so every
    * report, event and outcome written before diagnostics existed still parses.

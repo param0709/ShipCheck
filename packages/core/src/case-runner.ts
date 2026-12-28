@@ -1,5 +1,5 @@
 import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
-import type { ActionResult, BrowserAdapter } from "./browser-adapter.js";
+import type { ActionResult, BrowserAdapter, CaptureResult } from "./browser-adapter.js";
 import type { AttemptDiagnosticsDraft, AttemptResult, CaseRunner } from "./coordinator.js";
 import type {
   CaseTarget,
@@ -7,10 +7,20 @@ import type {
   DiagnosticCode,
   ExecutionStage,
   Observation,
+  PageDiagnostics,
   Requirement,
   TestCase,
 } from "./contracts.js";
-import { codeForError, codeForRefusal, pageDiagnosticsFrom, redact } from "./diagnostics.js";
+import {
+  DIAGNOSTIC_LIMITS,
+  codeForError,
+  codeForRefusal,
+  evidenceEligibility,
+  pageDiagnosticsFrom,
+  redact,
+  type EvidenceTrust,
+  type PageOwnership,
+} from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
 import { testCaseSchema } from "./contracts.js";
 import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
@@ -34,6 +44,13 @@ export interface CaseRunnerOptions {
    * read on the same scale. Defaults to the system clock.
    */
   readonly now?: () => number;
+  /**
+   * Whether a picture of this site's pages may be stored with a diagnostic.
+   * Absent means `unknown`, and `unknown` withholds: masking a field does not
+   * remove an address or an order shown as ordinary page text, so only a
+   * fixture whose content is known is photographed by default.
+   */
+  readonly evidenceTrust?: EvidenceTrust;
   readonly rank: RankFn;
   readonly policy: ActionPolicy;
   readonly requirements: readonly Requirement[];
@@ -74,8 +91,12 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
     ): Promise<AttemptResult> {
       // A later pass is a recovery, and says so even when it stops before it
       // reaches a step that can name a finer stage.
-      const probe: Probe = { stage: attemptIndex === 0 ? "case_setup" : "recovery" };
+      const probe: Probe = {
+        ownership: "none",
+        stage: attemptIndex === 0 ? "case_setup" : "recovery",
+      };
       const now = options.now ?? Date.now;
+      const trust: EvidenceTrust = options.evidenceTrust ?? "unknown";
       // Every exit that is not a verdict carries its diagnostics, collected
       // from what was already seen plus one masked screenshot. Nothing here
       // navigates, presses anything or retries.
@@ -83,7 +104,11 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         if (result.kind === "match" || result.kind === "mismatch") return result;
         return {
           ...result,
-          diagnostics: await collectFailureDiagnostics(options.adapter, probe, deadline, now),
+          diagnostics: await collectFailureDiagnostics(options.adapter, probe, {
+            deadline,
+            now,
+            trust,
+          }),
         };
       };
 
@@ -101,6 +126,8 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       if (offOrigin !== null) {
         probe.stage = "navigation";
         probe.code = "NAVIGATION_BLOCKED";
+        // The origin itself was refused, so no page here belongs to this run.
+        probe.ownership = "left_origin";
         return finish({ kind: "blocked", reason: offOrigin.detail });
       }
 
@@ -139,6 +166,10 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         return await finish(withActions);
       } catch (error) {
         probe.code = codeForError(error);
+        // A browser that has gone owns no page, and a page the run left is not
+        // this case's either. Both drop what was read, so neither the counts
+        // nor a picture can describe a page this attempt no longer stands on.
+        noteOwnershipFromError(probe, error);
         return await finish({
           kind: "interaction_failed",
           reason: describeError(error),
@@ -182,6 +213,12 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
  * stopped check can explain itself without re-opening or re-touching anything.
  */
 interface Probe {
+  /**
+   * Whether this attempt has established that it is looking at an approved
+   * page in the current context. It starts at `none`: a check that stops
+   * before it reads a page has no page of its own and is never photographed.
+   */
+  ownership: PageOwnership;
   code?: DiagnosticCode | undefined;
   stage?: ExecutionStage | undefined;
   intendedAction?: string | undefined;
@@ -227,39 +264,89 @@ function markFailure(
   if (extras.candidates !== undefined) context.probe.candidates = [...extras.candidates];
 }
 
-/** One observation, remembered so a later failure can describe the page. */
+/**
+ * One observation, remembered so a later failure can describe the page, and
+ * the one place ownership is established. The address the page reports is
+ * checked against the approval every time, so a redirect that happened between
+ * two steps takes the attempt's ownership away rather than being photographed.
+ */
 async function observeWithProbe(context: Context): Promise<Observation> {
   const observation = await context.adapter.observe();
-  context.probe.observation = observation;
+  takeOwnership(context.probe, context.policy, observation);
   return observation;
 }
 
-/** A screenshot is worth waiting a few seconds for, and never longer. */
-const CAPTURE_BUDGET_MS = 5_000;
-/** A data URL longer than this is dropped rather than carried through a report. */
-const MAX_EVIDENCE_CHARS = 1_500_000;
+/** Ownership follows the page actually in front of the attempt, never a hope. */
+function takeOwnership(probe: Probe, policy: ActionPolicy, observation: Observation): void {
+  // Once an attempt has touched a sign-in or a payment, nothing later in the
+  // same attempt wins the right to photograph it back.
+  if (probe.ownership === "unsafe_context") {
+    probe.observation = observation;
+    return;
+  }
+  if (checkOrigin(policy, observation.origin) === null) {
+    probe.observation = observation;
+    probe.ownership = "owned";
+    return;
+  }
+  // Not the site under test: the facts and any picture of it are dropped.
+  probe.observation = undefined;
+  probe.ownership = "left_origin";
+}
+
+/** What a thrown error says about whether a page is still there to photograph. */
+function noteOwnershipFromError(probe: Probe, error: unknown): void {
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  if (message.includes("not open") || message.includes("closed") || message.includes("not available")) {
+    probe.observation = undefined;
+    probe.ownership = "browser_gone";
+    return;
+  }
+  if (message.includes("outside the approved origin")) {
+    probe.observation = undefined;
+    probe.ownership = "left_origin";
+  }
+}
 
 /**
- * What a stopped attempt knows, without touching the page again beyond one
- * masked screenshot. Counts come from the observation already taken, so an
- * attempt that never observed anything reports no counts at all rather than
- * zeroes it did not measure.
+ * What a stopped attempt knows, without touching the page again beyond at most
+ * one masked screenshot of a page this attempt owns. Counts come from the
+ * observation already taken, so an attempt that never observed anything
+ * reports no counts at all rather than zeroes it did not measure.
+ *
+ * Diagnostic collection is best effort and can never change a verdict: if it
+ * fails in a way nobody foresaw, that is reported in place of the evidence and
+ * the execution failure behind it is returned untouched.
  */
 async function collectFailureDiagnostics(
   adapter: BrowserAdapter,
   probe: Probe,
-  deadline: number,
-  now: () => number,
+  limits: { readonly deadline: number; readonly now: () => number; readonly trust: EvidenceTrust },
 ): Promise<AttemptDiagnosticsDraft> {
-  const observation = probe.observation;
-  const page =
-    observation === undefined
-      ? undefined
-      : pageDiagnosticsFrom(observation, {
-          products: catalogueItems(observation).length,
-          ...(probe.candidates === undefined ? {} : { candidates: probe.candidates }),
-        });
-  const evidence = await captureForDiagnostics(adapter, deadline, now);
+  let page: PageDiagnostics | undefined;
+  try {
+    const observation = probe.observation;
+    page =
+      observation === undefined
+        ? undefined
+        : pageDiagnosticsFrom(observation, {
+            products: catalogueItems(observation).length,
+            ...(probe.candidates === undefined ? {} : { candidates: probe.candidates }),
+          });
+  } catch (error) {
+    // Never silent, and never fatal: the facts are dropped, not the failure.
+    return {
+      ...(probe.code === undefined ? {} : { code: probe.code }),
+      ...(probe.stage === undefined ? {} : { stage: probe.stage }),
+      ...(probe.intendedAction === undefined ? {} : { intendedAction: probe.intendedAction }),
+      evidenceUnavailableReason: redact(
+        `The page facts could not be read for this diagnostic: ${describeError(error)}`,
+        DIAGNOSTIC_LIMITS.reason,
+      ),
+    };
+  }
+
+  const evidence = await collectEvidence(adapter, probe, limits);
   return {
     ...(probe.code === undefined ? {} : { code: probe.code }),
     ...(probe.stage === undefined ? {} : { stage: probe.stage }),
@@ -270,10 +357,47 @@ async function collectFailureDiagnostics(
 }
 
 /**
+ * A screenshot is taken only when this attempt owns an approved page and the
+ * page's content is one a capture may carry. Every other case states why there
+ * is none, which is information in its own right.
+ */
+async function collectEvidence(
+  adapter: BrowserAdapter,
+  probe: Probe,
+  limits: { readonly deadline: number; readonly now: () => number; readonly trust: EvidenceTrust },
+): Promise<{ evidenceRef?: string; evidenceUnavailableReason?: string }> {
+  const allowed = evidenceEligibility({ ownership: probe.ownership, trust: limits.trust });
+  if (!allowed.eligible) return { evidenceUnavailableReason: allowed.reason };
+  try {
+    return await captureForDiagnostics(adapter, limits.deadline, limits.now);
+  } catch (error) {
+    return {
+      evidenceUnavailableReason: redact(
+        `Screenshot unavailable: ${describeError(error)}`,
+        DIAGNOSTIC_LIMITS.reason,
+      ),
+    };
+  }
+}
+
+/** A screenshot is worth waiting a few seconds for, and never longer. */
+const CAPTURE_BUDGET_MS = 5_000;
+/** How long after its own bound an adapter is given before it is abandoned. */
+const CAPTURE_GRACE_MS = 250;
+/** A data URL longer than this is dropped rather than carried through a report. */
+const MAX_EVIDENCE_CHARS = 1_500_000;
+
+/** A value from a capture nobody is waiting for any more. */
+const DISCARDED = Symbol("discarded");
+const TIMED_OUT = Symbol("timed_out");
+
+/**
  * One masked screenshot of the page as it stands. Masking is the adapter's own,
- * so an adapter that cannot mask cannot be captured. A failure to capture is
- * always reported as a reason and never thrown away or allowed to change the
- * outcome of the case.
+ * so an adapter that cannot mask cannot be captured. The adapter is given the
+ * bound and is expected to stop itself; the timer here is only a backstop for
+ * one that does not, and whatever such a capture finally returns is discarded
+ * where it stands. A late rejection is observed here too, so a wedged page can
+ * never raise an unhandled rejection or reach the case that follows.
  */
 async function captureForDiagnostics(
   adapter: BrowserAdapter,
@@ -288,22 +412,41 @@ async function captureForDiagnostics(
     };
   }
   const budget = Number.isFinite(deadline) ? Math.min(CAPTURE_BUDGET_MS, remaining) : CAPTURE_BUDGET_MS;
+  let abandoned = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Handlers are attached before anything is awaited, so there is no window in
+  // which a rejection is unobserved, and no result can arrive unguarded.
+  const guarded: Promise<CaptureResult | typeof DISCARDED> = adapter
+    .captureMasked({ timeoutMs: Math.round(budget) })
+    .then(
+      (shot) => (abandoned ? DISCARDED : shot),
+      (error: unknown) =>
+        abandoned
+          ? DISCARDED
+          : {
+              unavailableReason: redact(
+                `Screenshot unavailable: ${describeError(error)}`,
+                DIAGNOSTIC_LIMITS.reason,
+              ),
+            },
+    );
   try {
-    const timeout = new Promise<"timed_out">((resolve) => {
+    const watchdog = new Promise<typeof TIMED_OUT>((resolve) => {
       timer = setTimeout(() => {
-        resolve("timed_out");
-      }, budget);
+        resolve(TIMED_OUT);
+      }, budget + CAPTURE_GRACE_MS);
     });
-    const shot = await Promise.race([adapter.captureMasked(), timeout]);
-    if (shot === "timed_out") {
+    const shot = await Promise.race([guarded, watchdog]);
+    if (shot === TIMED_OUT || shot === DISCARDED) {
       return {
         evidenceUnavailableReason: `The screenshot did not arrive within ${String(
           Math.round(budget),
         )} ms, so none was kept.`,
       };
     }
-    if (!("ref" in shot)) return { evidenceUnavailableReason: redact(shot.unavailableReason, 300) };
+    if (!("ref" in shot)) {
+      return { evidenceUnavailableReason: redact(shot.unavailableReason, DIAGNOSTIC_LIMITS.reason) };
+    }
     if (shot.ref.length > MAX_EVIDENCE_CHARS) {
       return {
         evidenceUnavailableReason:
@@ -311,10 +454,9 @@ async function captureForDiagnostics(
       };
     }
     return { evidenceRef: shot.ref };
-  } catch (error) {
-    // Never silent: the reason travels with the case.
-    return { evidenceUnavailableReason: redact(`Screenshot unavailable: ${describeError(error)}`, 300) };
   } finally {
+    // Nothing that arrives after this point may be written anywhere.
+    abandoned = true;
     if (timer !== undefined) clearTimeout(timer);
   }
 }
@@ -1155,11 +1297,21 @@ function isEveryOption(option: string): boolean {
 
 function resultToFailure(context: Context, result: ActionResult): AttemptResult | null {
   if (result.ok) {
-    context.probe.observation = result.observation;
+    // The page the action itself observed, checked against the approval like
+    // any other: an action that landed elsewhere owns nothing.
+    takeOwnership(context.probe, context.policy, result.observation);
     context.probe.code = undefined;
     return null;
   }
   markFailure(context, codeForRefusal(result.refusal));
+  if (result.refusal === "out_of_scope_origin") {
+    context.probe.observation = undefined;
+    context.probe.ownership = "left_origin";
+  }
+  if (result.refusal === "credential_prompt" || result.refusal === "unsafe_submission") {
+    // A sign-in or a payment is never photographed, whatever else is known.
+    context.probe.ownership = "unsafe_context";
+  }
   if (result.refusal === "credential_prompt" || result.refusal === "unsafe_submission") {
     return { kind: "blocked", reason: result.detail };
   }

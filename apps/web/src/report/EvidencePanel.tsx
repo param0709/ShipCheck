@@ -195,7 +195,7 @@ export function CaseDetail({ item }: { readonly item: ReportCase }): JSX.Element
         <Field label="Expected result">{item.expected}</Field>
         <Field label="Actual result">{item.actual === "" ? "Nothing was observed." : item.actual}</Field>
         <Field label="Duration">{(item.durationMs / 1000).toFixed(1)}s</Field>
-        <Field label="Recovery attempts">{item.recoveryAttempts}</Field>
+        <Field label="Attempts">{item.attemptSummary}</Field>
         <Field label="Steps">
           <ol className="list-decimal space-y-1 pl-5">
             {item.steps.map((step) => (

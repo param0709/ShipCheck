@@ -1,11 +1,19 @@
 import type {
   ActionResult,
   BrowserAdapter,
+  CaptureOptions,
+  CaptureResult,
   Observation,
   SemanticTarget,
   Viewport,
 } from "@shipcheck/core";
 import { VIEWPORT_SIZES } from "@shipcheck/core";
+
+/** One character stands for one typed character, so a length still reads true. */
+const MASK = "•";
+
+/** Regions a person types into that are not fields. */
+const EDITABLE_REGIONS = '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
 
 /**
  * The in-page half of the one observe/act interface. It talks to a same-origin
@@ -167,7 +175,9 @@ export class DomAdapter implements BrowserAdapter {
    * observation instead and the report says why. No stock image is ever
    * substituted for a capture that did not happen.
    */
-  async captureMasked(): Promise<{ ref: string } | { unavailableReason: string }> {
+  async captureMasked(options: CaptureOptions = {}): Promise<CaptureResult> {
+    const budget = Math.max(250, Math.min(options.timeoutMs ?? 5_000, 30_000));
+    const started = Date.now();
     try {
       const document_ = this.#document;
       const body = document_.body;
@@ -178,7 +188,7 @@ export class DomAdapter implements BrowserAdapter {
       const clone = body.cloneNode(true) as HTMLElement;
       for (const field of clone.querySelectorAll("input, textarea")) {
         const typed = field.getAttribute("value") ?? "";
-        if (typed !== "") field.setAttribute("value", "•".repeat(Math.min(typed.length, 12)));
+        if (typed !== "") field.setAttribute("value", MASK.repeat(Math.min(typed.length, 12)));
       }
       // The live values live on the property, not the attribute, so they are
       // copied across from the real page in the same masked form.
@@ -188,8 +198,16 @@ export class DomAdapter implements BrowserAdapter {
         const value = source instanceof HTMLInputElement || source instanceof HTMLTextAreaElement
           ? source.value
           : "";
-        field.setAttribute("value", value === "" ? "" : "•".repeat(Math.min(value.length, 12)));
+        field.setAttribute("value", value === "" ? "" : MASK.repeat(Math.min(value.length, 12)));
+        // A textarea renders its child text, not its attribute, so the words
+        // inside the clone are replaced as well.
+        if (field.tagName === "TEXTAREA") field.textContent = value === "" ? "" : MASK.repeat(Math.min(value.length, 12));
       });
+      // An editable region is typed into like a field and is masked like one.
+      for (const region of clone.querySelectorAll(EDITABLE_REGIONS)) {
+        const written = (region.textContent ?? "").trim();
+        if (written !== "") region.textContent = MASK.repeat(Math.min(written.length, 24));
+      }
 
       const css = [...document_.styleSheets]
         .map((sheet) => {
@@ -213,11 +231,20 @@ export class DomAdapter implements BrowserAdapter {
       const source = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
 
       const image = new Image(width, height);
+      // The draw is bounded here, so a capture that cannot finish says so
+      // instead of being abandoned while the browser carries on with it.
       await new Promise<void>((resolve, reject) => {
+        const left = Math.max(100, budget - (Date.now() - started));
+        const timer = globalThis.setTimeout(() => {
+          image.src = "";
+          reject(new Error(`the page was not drawn within ${String(Math.round(left))} ms`));
+        }, left);
         image.onload = () => {
+          globalThis.clearTimeout(timer);
           resolve();
         };
         image.onerror = () => {
+          globalThis.clearTimeout(timer);
           reject(new Error("the page could not be drawn"));
         };
         image.src = source;

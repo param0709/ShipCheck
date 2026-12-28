@@ -1,5 +1,4 @@
 import {
-  attemptCounts,
   CODE_NEXT_STEPS,
   CODE_SUMMARIES,
   STAGE_LABELS,
@@ -90,31 +89,10 @@ function PageFacts({ diagnostics }: { readonly diagnostics: Diagnostics }): JSX.
   );
 }
 
-/**
- * One sentence that always adds up: the total, then the split between the
- * first attempt, the recoveries and a confirmation repeat if there was one.
- */
-function describeAttempts(entry: UncheckedEntry): string {
-  if (entry.totalAttempts === 0) return "No attempt was started for this check.";
-  const confirmations = Math.max(0, entry.totalAttempts - 1 - entry.recoveryAttempts);
-  const parts = [
-    "1 initial",
-    `${String(entry.recoveryAttempts)} recovery`,
-    ...(confirmations === 0 ? [] : [`${String(confirmations)} confirmation`]),
-  ];
-  const tail =
-    entry.recoveryAttempts === 0
-      ? "The check did not reach a point where a recovery was possible."
-      : "Each recovery reloaded the page and repeated the same steps; none reached a stable observation.";
-  return `${String(entry.totalAttempts)} attempt${
-    entry.totalAttempts === 1 ? "" : "s"
-  } in total: ${parts.join(", ")}. ${tail}`;
-}
-
 function Details({ entry }: { readonly entry: UncheckedEntry }): JSX.Element | null {
   const diagnostics = entry.diagnostics;
   if (diagnostics === null) return null;
-  const counts = attemptCounts(diagnostics.attempts);
+  const counts = entry.attempts;
   return (
     <details className="mt-3 rounded-card border border-hairline p-3">
       <summary className="cursor-pointer text-sm font-semibold">Technical details</summary>
@@ -125,24 +103,27 @@ function Details({ entry }: { readonly entry: UncheckedEntry }): JSX.Element | n
           <span className="ml-2 text-muted">{CODE_SUMMARIES[diagnostics.code]}</span>
         </p>
         <p className="text-muted">
-          Stopped {STAGE_LABELS[diagnostics.stage]} after {(diagnostics.durationMs / 1000).toFixed(1)}{" "}
-          seconds
-          {diagnostics.intendedAction === undefined
-            ? ""
-            : `, while trying to ${diagnostics.intendedAction.replace(/_/g, " ")}`}
-          .
+          It ran for {(Math.max(0, diagnostics.durationMs) / 1000).toFixed(1)} seconds before it
+          stopped.
         </p>
         <PageFacts diagnostics={diagnostics} />
         <div>
           <p className="font-semibold">
-            Attempts ({counts.total} in total · {counts.initial} initial ·{" "}
-            {counts.recoveries} recovery · {counts.confirmations} confirmation)
+            {counts.complete && counts.total !== null
+              ? `Attempts (${String(counts.total)} in total · ${String(counts.initial)} initial · ${String(
+                  counts.recoveries,
+                )} recovery · ${String(counts.confirmations)} confirmation)`
+              : "Attempts (not recorded for this result)"}
           </p>
-          <ul className="mt-1 space-y-2">
-            {diagnostics.attempts.map((attempt) => (
-              <AttemptLine key={`${attempt.kind}-${String(attempt.attempt)}`} attempt={attempt} />
-            ))}
-          </ul>
+          {diagnostics.attempts.length === 0 ? (
+            <p className="mt-1 text-muted">No attempt was started, so there is nothing to list.</p>
+          ) : (
+            <ul className="mt-1 space-y-2">
+              {diagnostics.attempts.map((attempt) => (
+                <AttemptLine key={`${attempt.kind}-${String(attempt.attempt)}`} attempt={attempt} />
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </details>
@@ -206,7 +187,7 @@ export function UncheckedTab({
               {entry.reason}
             </p>
             <p className="mt-1 text-sm text-muted">
-              {describeAttempts(entry)}
+              {entry.attemptSummary}
             </p>
             {entry.dependencies.length === 0 ? null : (
               <p className="mt-1 text-sm text-muted">
@@ -220,7 +201,12 @@ export function UncheckedTab({
               </p>
             )}
             <div className="mt-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted">Evidence</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                Evidence
+                {evidenceRef === null || diagnostics?.evidenceAttempt === undefined
+                  ? ""
+                  : ` · from attempt ${String(diagnostics.evidenceAttempt + 1)}`}
+              </p>
               <div className="mt-1">
                 <Evidence
                   src={evidenceRef}

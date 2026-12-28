@@ -138,11 +138,56 @@ function buildDiagnostics(
     ...(summary.intendedAction === undefined ? {} : { intendedAction: summary.intendedAction }),
     ...(lastWithEvidence?.evidenceRef === undefined
       ? {}
-      : { evidenceRef: lastWithEvidence.evidenceRef }),
+      : { evidenceRef: lastWithEvidence.evidenceRef, evidenceAttempt: lastWithEvidence.attempt }),
     ...(lastWithEvidence === undefined && last?.evidenceUnavailableReason !== undefined
       ? { evidenceUnavailableReason: last.evidenceUnavailableReason }
       : {}),
     ...(last?.page === undefined ? {} : { page: last.page }),
+  };
+}
+
+/**
+ * A case no attempt was ever made on: the run's time ran out before it, or
+ * something it depends on was blocked. It still says what it meant to do, that
+ * nothing was attempted, and why there is no evidence, rather than appearing
+ * as an unexplained blank.
+ */
+function notStartedDiagnostics(
+  testCase: TestCase,
+  code: DiagnosticCode,
+  explanation: string,
+): Diagnostics {
+  return {
+    caseId: testCase.id,
+    requirementIds: [...testCase.requirementIds],
+    stage: "case_setup",
+    code,
+    explanation: redact(explanation, DIAGNOSTIC_LIMITS.explanation),
+    expected: testCase.expectedOutcome,
+    observed: "",
+    attemptCount: 0,
+    attempts: [],
+    durationMs: 0,
+    evidenceUnavailableReason:
+      "No attempt was started for this check, so there was no page to photograph.",
+  };
+}
+
+/**
+ * One row of the history as an outcome carries it: what the pass was and how it
+ * ended, without the page facts or the screenshot, which stay with the
+ * diagnostics of the case that stopped rather than being written twice.
+ */
+function leanAttempt(entry: AttemptDiagnostic): AttemptDiagnostic {
+  return {
+    attempt: entry.attempt,
+    kind: entry.kind,
+    strategy: entry.strategy,
+    outcome: entry.outcome,
+    ...(entry.code === undefined ? {} : { code: entry.code }),
+    ...(entry.stage === undefined ? {} : { stage: entry.stage }),
+    ...(entry.explanation === undefined ? {} : { explanation: entry.explanation }),
+    ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
   };
 }
 
@@ -367,6 +412,11 @@ export class Coordinator {
           durationMs: 0,
           retries: 0,
           confirmed: false,
+          diagnostics: notStartedDiagnostics(
+            testCase,
+            "EXECUTION_TIMEOUT",
+            `The run reached its ${String(runLimit / 1000)} second limit before this case started.`,
+          ),
         });
         continue;
       }
@@ -380,6 +430,13 @@ export class Coordinator {
           durationMs: 0,
           retries: 0,
           confirmed: false,
+          // No code in the set names a blocked dependency, and inventing one
+          // would claim more than is known, so the honest unknown stands.
+          diagnostics: notStartedDiagnostics(
+            testCase,
+            "UNKNOWN_EXECUTION_ERROR",
+            "Something this requirement depends on was blocked earlier in the run, so this check was not attempted.",
+          ),
         });
         continue;
       }
@@ -466,7 +523,7 @@ export class Coordinator {
           durationMs: spent(),
           ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
         }),
-      });
+      }, history);
       return;
     }
 
@@ -493,7 +550,7 @@ export class Coordinator {
           durationMs: spent(),
           ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
         }),
-      });
+      }, history);
       return;
     }
 
@@ -517,7 +574,7 @@ export class Coordinator {
           durationMs: spent(),
           ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
         }),
-      });
+      }, history);
       return;
     }
 
@@ -532,7 +589,7 @@ export class Coordinator {
         confirmed: false,
         ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
         ...(last.actions === undefined ? {} : { actions: [...last.actions] }),
-      });
+      }, history);
       this.#maybePropose(testCase, last);
       return;
     }
@@ -557,7 +614,7 @@ export class Coordinator {
           observed: last.observed,
           durationMs: spent(),
         }),
-      });
+      }, history);
       return;
     }
 
@@ -592,7 +649,7 @@ export class Coordinator {
         ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
         // The steps of the replay, which is the run a reader can repeat.
         ...(repeat.actions === undefined ? {} : { actions: [...repeat.actions] }),
-      });
+      }, history);
       this.#maybePropose(testCase, last);
       return;
     }
@@ -620,7 +677,7 @@ export class Coordinator {
           ? {}
           : { intendedAction: intendedActionOf(repeat) as string }),
       }),
-    });
+    }, history);
   }
 
   #maybePropose(testCase: TestCase, result: AttemptResult): void {
@@ -644,12 +701,24 @@ export class Coordinator {
     );
   }
 
-  #record(testCase: TestCase, outcome: Omit<Outcome, "caseId">): void {
+  #record(
+    testCase: TestCase,
+    outcome: Omit<Outcome, "caseId" | "attempts">,
+    history: readonly AttemptDiagnostic[] = [],
+  ): void {
     // One place where every explanation is scrubbed, whatever produced it, so
     // nothing shaped like a credential can reach an outcome, an event or an
     // export. Our own wording is unaffected by it.
     const explanation = redact(outcome.explanation, DIAGNOSTIC_LIMITS.explanation);
-    this.#outcomes.push({ caseId: testCase.id, ...outcome, explanation });
+    // The history every surface counts from, including a case that passed. It
+    // is always written, even empty, so a record that carries no field at all
+    // is known to be one from before attempts were tracked.
+    this.#outcomes.push({
+      caseId: testCase.id,
+      ...outcome,
+      explanation,
+      attempts: history.map(leanAttempt),
+    });
     this.#emit(
       testCase.id,
       "running",

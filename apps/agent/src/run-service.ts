@@ -93,6 +93,10 @@ export class RunService {
 
     const agent = createCaseRunner({
       adapter,
+      // A real site may show an address or an order as ordinary page text,
+      // which masking a field does not remove, so diagnostics keep no picture
+      // of it unless the person running the agent has said its content is safe.
+      evidenceTrust: process.env["SHIPCHECK_EVIDENCE_TRUST"] === "trusted" ? "trusted" : "unknown",
       rank,
       policy,
       requirements: request.requirements as Requirement[],

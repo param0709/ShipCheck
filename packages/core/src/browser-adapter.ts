@@ -12,10 +12,23 @@ export interface BrowserAdapter {
   fill(target: SemanticTarget, value: string): Promise<ActionResult>;
   selectOption(target: SemanticTarget, value: string): Promise<ActionResult>;
   measureOverflow(): Promise<{ horizontalOverflowPx: number }>;
-  captureMasked(): Promise<{ ref: string } | { unavailableReason: string }>;
+  /**
+   * One masked screenshot of the page as it stands. The adapter does its own
+   * masking and its own timing: `timeoutMs` is a bound it must honour itself,
+   * so a capture that cannot finish is abandoned by the adapter rather than
+   * left running behind a caller that stopped waiting.
+   */
+  captureMasked(options?: CaptureOptions): Promise<CaptureResult>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }
+
+export interface CaptureOptions {
+  /** How long the adapter may spend before it gives up and says so. */
+  readonly timeoutMs?: number;
+}
+
+export type CaptureResult = { ref: string } | { unavailableReason: string };
 
 /** Targets are described by what a person can see, never by a site-specific selector. */
 export interface SemanticTarget {

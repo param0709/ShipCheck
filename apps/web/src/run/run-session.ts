@@ -65,6 +65,10 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
   const agent = createCaseRunner({
     adapter,
+    // The demonstration shop is a fixture in this very bundle: its pages hold
+    // nothing but synthetic products, so a masked picture of one is safe to
+    // keep with a diagnostic. No real site is trusted this way.
+    evidenceTrust: "trusted",
     rank,
     policy: {
       approvedOrigin: input.envelope.approvedOrigin,

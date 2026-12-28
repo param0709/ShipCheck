@@ -10,12 +10,27 @@ import {
   type ActionPolicy,
   type ActionResult,
   type BrowserAdapter,
+  type CaptureOptions,
+  type CaptureResult,
   type Observation,
   type SemanticTarget,
   type Viewport,
 } from "@shipcheck/core";
 
 const CREDENTIAL_FIELD = /password|otp|one-time/i;
+
+/**
+ * Anything that can hold what a person typed or chose. Checkboxes and radios
+ * are left visible: they carry a state the report needs and no free text.
+ */
+const EDITABLE = [
+  'input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])',
+  "textarea",
+  "select",
+  '[contenteditable=""]',
+  '[contenteditable="true"]',
+  '[contenteditable="plaintext-only"]',
+].join(", ");
 
 /**
  * The out-of-page half of the one observe/act interface. It drives the user's
@@ -241,14 +256,48 @@ export class PlaywrightAdapter implements BrowserAdapter {
     return { horizontalOverflowPx: Math.max(0, overflow) };
   }
 
-  async captureMasked(): Promise<{ ref: string } | { unavailableReason: string }> {
+  /**
+   * Everything a person can type into is covered before the shutter, in the
+   * page and in every frame it holds: text and password fields, numbers,
+   * dates, textareas, editable regions and the lists a choice is made from.
+   * A frame whose contents cannot be read cannot be masked either, so the
+   * capture is withheld and says why rather than risking what it would show.
+   */
+  async captureMasked(options: CaptureOptions = {}): Promise<CaptureResult> {
+    const budget = Math.max(250, Math.min(options.timeoutMs ?? 5_000, 30_000));
+    const started = Date.now();
+    const left = (): number => Math.max(100, budget - (Date.now() - started));
     try {
-      // Anything that could hold a personal value is masked before the shot.
-      const masked = this.page.locator('input:not([type="checkbox"]):not([type="radio"])');
-      const buffer = await this.page.screenshot({
+      const page = this.page;
+      const masked = [page.locator(EDITABLE)];
+
+      // Each frame is masked in its own right. Playwright matches frames by
+      // the order of the elements that hold them, so the count of those
+      // elements is what the mask list is built from.
+      const frames = await page.locator("iframe, frame").count();
+      for (let index = 0; index < frames; index += 1) {
+        const inner = page.frameLocator("iframe, frame").nth(index).locator(EDITABLE);
+        try {
+          // Reading the frame proves it can be reached at all; a frame that
+          // refuses is the one case where no picture is safe to keep.
+          await inner.count();
+          masked.push(inner);
+        } catch (error) {
+          return {
+            unavailableReason: `Screenshot withheld: a frame on this page could not be masked (${
+              error instanceof Error ? error.message.split("\n")[0] ?? "unreadable" : "unreadable"
+            }).`,
+          };
+        }
+      }
+
+      const buffer = await page.screenshot({
         type: "jpeg",
         quality: 55,
-        mask: [masked],
+        mask: masked,
+        // Playwright's own bound: the capture stops itself rather than being
+        // abandoned while it carries on in the background.
+        timeout: left(),
       });
       return { ref: `data:image/jpeg;base64,${buffer.toString("base64")}` };
     } catch (error) {

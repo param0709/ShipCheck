@@ -217,16 +217,6 @@ function Cell({
   );
 }
 
-/** The same split the screen shows: total, initial, recoveries, confirmation. */
-function attemptText(total: number, recoveries: number): string {
-  if (total === 0) return "no attempt was started";
-  const confirmations = Math.max(0, total - 1 - recoveries);
-  return (
-    `${String(total)} attempt(s) in total: 1 initial, ${String(recoveries)} recovery` +
-    (confirmations === 0 ? "" : `, ${String(confirmations)} confirmation`)
-  );
-}
-
 /** A count that was never collected is said to be missing, never shown as zero. */
 function countText(label: string, value: number | undefined): string {
   return value === undefined ? `${label}: not collected` : `${String(value)} ${label}`;
@@ -465,7 +455,10 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
           <Text style={styles.muted}>Every approved test reached a result in this run.</Text>
         ) : null}
         {report.unchecked.map((entry) => (
-          <View key={entry.caseId} style={{ marginBottom: 10 }} wrap={false}>
+          // Left to wrap: an entry with a long explanation and a picture is
+          // taller than a page can hold, and a block that may not break would
+          // be clipped rather than continued.
+          <View key={entry.caseId} style={{ marginBottom: 10 }}>
             <Text style={{ fontWeight: 700 }}>
               {entry.caseId} · {entry.title}
             </Text>
@@ -491,13 +484,16 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
               </Text>
             )}
             <Text style={styles.muted}>
-              {attemptText(entry.totalAttempts, entry.recoveryAttempts)}
+              {entry.attemptSummary}
               {" · "}
-              {(entry.diagnostics?.evidenceRef ?? entry.lastEvidenceRef) === null ||
-              (entry.diagnostics?.evidenceRef ?? entry.lastEvidenceRef) === undefined
+              {entry.diagnostics?.evidenceRef === undefined
                 ? (entry.diagnostics?.evidenceUnavailableReason ??
                   "no screenshot was captured before it stopped")
-                : "a masked screenshot was captured and is shown below"}
+                : `a masked screenshot was captured${
+                    entry.diagnostics.evidenceAttempt === undefined
+                      ? ""
+                      : ` during attempt ${String(entry.diagnostics.evidenceAttempt + 1)}`
+                  } and is shown below`}
               {entry.dependencies.length === 0
                 ? ""
                 : ` · depends on ${entry.dependencies.join(", ")}, which already failed`}

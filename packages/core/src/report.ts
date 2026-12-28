@@ -7,6 +7,7 @@ import type {
   TestCase,
   Viewport,
 } from "./contracts.js";
+import { accountAttempts, describeAttemptCounts, type AttemptAccounting } from "./diagnostics.js";
 import { scoreRequirement, scoreRun, type RequirementStatus, type RunScores } from "./scoring.js";
 
 /**
@@ -65,10 +66,17 @@ export interface ReportCase {
   readonly steps: readonly string[];
   readonly evidenceRef: string | null;
   readonly evidenceUnavailableReason: string | null;
-  /** Recovery passes only: the first attempt is not one of them. */
-  readonly recoveryAttempts: number;
-  /** Every pass over the case, the first attempt and any confirmation included. */
-  readonly totalAttempts: number;
+  /**
+   * Recovery passes only, and null where a record is too old to say. The first
+   * attempt is never one of them.
+   */
+  readonly recoveryAttempts: number | null;
+  /** Every pass over the case, the first and any confirmation included, or null. */
+  readonly totalAttempts: number | null;
+  /** The one authoritative split, which every surface prints from. */
+  readonly attempts: AttemptAccounting;
+  /** The sentence every surface prints about those attempts, word for word. */
+  readonly attemptSummary: string;
   readonly log: readonly RunEvent[];
   readonly defectIds: readonly string[];
   readonly explanation: string;
@@ -92,8 +100,10 @@ export interface UncheckedEntry {
   readonly requirementIds: readonly string[];
   readonly viewport: Viewport;
   readonly reason: string;
-  readonly recoveryAttempts: number;
-  readonly totalAttempts: number;
+  readonly recoveryAttempts: number | null;
+  readonly totalAttempts: number | null;
+  readonly attempts: AttemptAccounting;
+  readonly attemptSummary: string;
   readonly lastEvidenceRef: string | null;
   readonly dependencies: readonly string[];
   readonly history: readonly string[];
@@ -438,16 +448,22 @@ export function compareRuns(
 }
 
 /**
- * Recovery passes, counted from the attempt history where there is one. A
- * report written before diagnostics existed has only the old `retries` figure,
- * which counted the first failed pass as a retry, so it is used as it stands
- * rather than reinterpreted.
+ * Attempt figures for one case, from the one shared calculation. A record
+ * written before attempts were tracked says so rather than having figures
+ * reconstructed from the old `retries` field, which counted the first failed
+ * pass as well and so cannot be split without inventing numbers.
  */
-function recoveriesOf(outcome: Outcome | undefined): number {
-  if (outcome === undefined) return 0;
-  const attempts = outcome.diagnostics?.attempts;
-  if (attempts === undefined) return outcome.retries;
-  return attempts.filter((entry) => entry.kind === "recovery").length;
+function accountingFor(outcome: Outcome | undefined): AttemptAccounting {
+  // No outcome at all means nothing ran: a measured zero, not an unknown.
+  if (outcome === undefined) return accountAttempts({ started: false });
+  // The outcome's own history first: it is written for every case the engine
+  // ran, a passing one included. The diagnostics' copy is the fallback for a
+  // record that carries one but no outcome-level history.
+  const attempts = outcome.attempts ?? outcome.diagnostics?.attempts;
+  return accountAttempts({
+    retries: outcome.retries,
+    ...(attempts === undefined ? {} : { attempts }),
+  });
 }
 
 export function buildReport(input: ReportInput): ReportSnapshot {
@@ -467,6 +483,7 @@ export function buildReport(input: ReportInput): ReportSnapshot {
   const stale = new Set(input.staleCaseIds ?? []);
   const cases: ReportCase[] = input.cases.map((testCase) => {
     const outcome = byCase.get(testCase.id);
+    const accounting = accountingFor(outcome);
     const log = input.events.filter((event) => event.caseId === testCase.id);
     const observation = [...log].reverse().find((event) => event.observation !== undefined)?.observation;
     return {
@@ -491,10 +508,13 @@ export function buildReport(input: ReportInput): ReportSnapshot {
         outcome?.diagnostics?.evidenceUnavailableReason ??
         observation?.evidenceUnavailableReason ??
         null,
-      // `retries` counts the passes that failed, the first one included, so the
-      // attempt history is the only honest source for "recoveries".
-      recoveryAttempts: recoveriesOf(outcome),
-      totalAttempts: outcome?.diagnostics?.attempts.length ?? (outcome === undefined ? 0 : outcome.retries + 1),
+      // `retries` counted the passes that failed, the first one included, so
+      // the attempt history is the only honest source for a split. Where there
+      // is none, every figure here is null and the summary says so.
+      recoveryAttempts: accounting.recoveries,
+      totalAttempts: accounting.total,
+      attempts: accounting,
+      attemptSummary: describeAttemptCounts(accounting),
       log,
       defectIds: defectsByCase.get(testCase.id) ?? [],
       explanation: outcome?.explanation ?? "",
@@ -544,6 +564,8 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       reason: item.explanation === "" ? "The run ended before this check was reached." : item.explanation,
       recoveryAttempts: item.recoveryAttempts,
       totalAttempts: item.totalAttempts,
+      attempts: item.attempts,
+      attemptSummary: item.attemptSummary,
       lastEvidenceRef: item.evidenceRef,
       dependencies: item.requirementIds.filter((requirementId) =>
         requirements.some(

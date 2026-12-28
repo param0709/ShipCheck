@@ -122,4 +122,67 @@ describe("the exported PDF", () => {
     // A count that was never collected is never shown as a zero.
     expect(text).toContain("input fields: not collected");
   }, 120_000);
+
+  it("prints the same attempt sentence the screen prints, and invents none for an old record", async () => {
+    const history: Outcome = {
+      ...outcome,
+      diagnostics: {
+        ...outcome.diagnostics!,
+        attemptCount: 3,
+        evidenceRef:
+          "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACv/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==",
+        evidenceAttempt: 2,
+        attempts: [
+          { attempt: 0, kind: "initial", strategy: "First pass.", outcome: "interaction_failed" },
+          { attempt: 1, kind: "recovery", strategy: "The same attempt again.", outcome: "interaction_failed" },
+          { attempt: 2, kind: "recovery", strategy: "The same attempt again.", outcome: "interaction_failed" },
+        ],
+      },
+    };
+    const { legacy, withHistory } = {
+      withHistory: history,
+      legacy: {
+        caseId: "TC01",
+        status: "unchecked" as const,
+        expected: "the discount appears",
+        observed: "",
+        durationMs: 4_200,
+        retries: 2,
+        confirmed: false,
+        explanation: "The interaction could not be completed after 2 attempts",
+      },
+    };
+
+    const build = (one: Outcome) =>
+      buildReport({
+        runId: "run1",
+        runNumber: 1,
+        projectName: "Shop",
+        mode: "external",
+        origin: "http://shop.test",
+        state: "finished",
+        startedAt: new Date(1_700_000_000_000).toISOString(),
+        finishedAt: new Date(1_700_000_060_000).toISOString(),
+        durationMs: 60_000,
+        requirements: [requirement],
+        cases: [testCase],
+        outcomes: [one],
+        events: [],
+      });
+
+    const full = build(withHistory);
+    const text = await textOf(new Uint8Array(await renderToBuffer(createElement(ReportDocument, { report: full }))));
+    // Word for word what the Unchecked tab shows, from the same field.
+    expect(text).toContain(full.unchecked[0]?.attemptSummary ?? "never");
+    expect(text).toContain("3 attempts in total: 1 initial, 2 recoveries");
+    expect(text).toContain("during attempt 3");
+
+    const old = build(legacy);
+    const oldText = await textOf(
+      new Uint8Array(await renderToBuffer(createElement(ReportDocument, { report: old }))),
+    );
+    expect(oldText).toContain(old.unchecked[0]?.attemptSummary ?? "never");
+    expect(oldText).toContain("was not recorded");
+    expect(oldText).not.toMatch(/NaN|undefined/);
+  }, 180_000);
 });

@@ -189,14 +189,26 @@ function runnerFor(
   requirements: readonly Requirement[],
   ranker: typeof rank = rank,
   now?: () => number,
+  evidenceTrust: "trusted" | "unknown" = "trusted",
 ): CaseRunner {
   return createCaseRunner({
     adapter,
     rank: ranker,
+    evidenceTrust,
     ...(now === undefined ? {} : { now }),
     policy: { approvedOrigin: "http://shop.test", allowedActions: ["observe", "add_to_cart", "apply_coupon"] },
     requirements,
     origin: "http://shop.test/",
+  });
+}
+
+/** Stocked, pressable, and with no field for a coupon: a failure on an owned page. */
+function ownedPageFailure(capture: ShopShape["capture"] = "ok"): SyntheticShop {
+  return new SyntheticShop({
+    items: [{ name: "Braided Cable", price: 99_900 }],
+    buttons: ["Add to cart"],
+    textboxes: [],
+    ...(capture === undefined ? {} : { capture }),
   });
 }
 
@@ -275,7 +287,7 @@ describe("failure codes", () => {
 });
 
 describe("a stopped attempt explains itself", () => {
-  it("names an unsupported intent and still keeps a screenshot", async () => {
+  it("names an unsupported intent and photographs nothing, because it read no page", async () => {
     const shop = new SyntheticShop();
     const runner = runnerFor(shop, [
       requirement({ id: "R01", text: "The booking page must show the total fare before payment" }),
@@ -286,7 +298,11 @@ describe("a stopped attempt explains itself", () => {
     if (result.kind !== "blocked") throw new Error("expected blocked");
     expect(result.diagnostics?.code).toBe("UNSUPPORTED_INTENT");
     expect(result.diagnostics?.stage).toBe("intent_derivation");
-    expect(result.diagnostics?.evidenceRef).toBe("data:image/jpeg;base64,AAAA");
+    // Nothing was read, so there is no page of this attempt's own to show, and
+    // whatever the browser happens to be displaying is not it.
+    expect(result.diagnostics?.evidenceRef).toBeUndefined();
+    expect(result.diagnostics?.evidenceUnavailableReason).toContain("before it had read a page");
+    expect(shop.captures).toBe(0);
     // Evidence is never a reason to open a page.
     expect(shop.opened).toBe(0);
   });
@@ -374,35 +390,43 @@ describe("a stopped attempt explains itself", () => {
 
 describe("evidence collection never changes the outcome", () => {
   it("records the adapter's own reason when a screenshot is refused", async () => {
-    const shop = new SyntheticShop({ capture: "refuse" });
-    const result = await runnerFor(shop, [
-      requirement({ id: "R01", text: "The booking page must show the total fare" }),
-    ]).attempt(makeCase({ category: "functional" }), 0, Number.POSITIVE_INFINITY);
+    const shop = ownedPageFailure("refuse");
+    const result = await runnerFor(shop, [COUPON]).attempt(
+      makeCase(),
+      0,
+      Number.POSITIVE_INFINITY,
+    );
 
-    expect(result.kind).toBe("blocked");
+    expect(result.kind).toBe("interaction_failed");
     const diagnostics = "diagnostics" in result ? result.diagnostics : undefined;
     expect(diagnostics?.evidenceRef).toBeUndefined();
     expect(diagnostics?.evidenceUnavailableReason).toContain("the page was blank");
   });
 
   it("reports a thrown capture instead of swallowing it, and keeps the verdict", async () => {
-    const shop = new SyntheticShop({ capture: "throw" });
-    const result = await runnerFor(shop, [
-      requirement({ id: "R01", text: "The booking page must show the total fare" }),
-    ]).attempt(makeCase({ category: "functional" }), 0, Number.POSITIVE_INFINITY);
+    const shop = ownedPageFailure("throw");
+    const result = await runnerFor(shop, [COUPON]).attempt(
+      makeCase(),
+      0,
+      Number.POSITIVE_INFINITY,
+    );
 
-    expect(result.kind).toBe("blocked");
+    // The execution failure is the one that is reported; the screenshot's own
+    // trouble is recorded beside it and never replaces it.
+    expect(result.kind).toBe("interaction_failed");
     const diagnostics = "diagnostics" in result ? result.diagnostics : undefined;
-    expect(diagnostics?.code).toBe("UNSUPPORTED_INTENT");
+    expect(diagnostics?.code).toBe("INPUT_NOT_FOUND");
     expect(diagnostics?.evidenceUnavailableReason).toContain("The browser is not open");
     expect(shop.opened).toBe(0);
   });
 
   it("redacts a capture reason that carries a token", async () => {
-    const shop = new SyntheticShop({ capture: "secret" });
-    const result = await runnerFor(shop, [
-      requirement({ id: "R01", text: "The booking page must show the total fare" }),
-    ]).attempt(makeCase({ category: "functional" }), 0, Number.POSITIVE_INFINITY);
+    const shop = ownedPageFailure("secret");
+    const result = await runnerFor(shop, [COUPON]).attempt(
+      makeCase(),
+      0,
+      Number.POSITIVE_INFINITY,
+    );
     const reason = ("diagnostics" in result ? result.diagnostics?.evidenceUnavailableReason : "") ?? "";
     expect(reason).not.toContain("supersecretvalue");
     expect(reason).not.toContain("9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c");
@@ -410,10 +434,8 @@ describe("evidence collection never changes the outcome", () => {
   });
 
   it("gives up on a screenshot rather than overrun the case deadline", async () => {
-    const shop = new SyntheticShop({ capture: "hang" });
-    const result = await runnerFor(shop, [
-      requirement({ id: "R01", text: "The booking page must show the total fare" }),
-    ]).attempt(makeCase({ category: "functional" }), 0, Date.now() - 1);
+    const shop = ownedPageFailure("hang");
+    const result = await runnerFor(shop, [COUPON]).attempt(makeCase(), 0, Date.now() - 1);
     const diagnostics = "diagnostics" in result ? result.diagnostics : undefined;
     expect(diagnostics?.evidenceUnavailableReason).toContain("No time was left");
     expect(shop.captures).toBe(0);
@@ -670,16 +692,11 @@ describe("when the evidence is taken", () => {
 
 describe("a screenshot that timed out", () => {
   it("leaves no evidence of its own and none of the next case's", async () => {
-    const shop = new SyntheticShop({ capture: "hang" });
-    const requirements = [requirement({ id: "R01", text: "The booking page must show the total fare" })];
-    const runner = runnerFor(shop, requirements);
+    const shop = ownedPageFailure("hang");
+    const runner = runnerFor(shop, [COUPON]);
 
     // A deadline 200 ms away: the capture is attempted and times out.
-    const first = await runner.attempt(
-      makeCase({ id: "TC01", category: "functional" }),
-      0,
-      Date.now() + 200,
-    );
+    const first = await runner.attempt(makeCase({ id: "TC01" }), 0, Date.now() + 200);
     const firstDiagnostics = "diagnostics" in first ? first.diagnostics : undefined;
     expect(firstDiagnostics?.evidenceRef).toBeUndefined();
     expect(firstDiagnostics?.evidenceUnavailableReason).toContain("did not arrive within");
@@ -688,11 +705,7 @@ describe("a screenshot that timed out", () => {
     // The next case captures normally, with its own distinct picture.
     shop.setCapture("ok");
     shop.setEvidence("data:image/jpeg;base64,SECOND");
-    const second = await runner.attempt(
-      makeCase({ id: "TC02", category: "functional" }),
-      0,
-      Number.POSITIVE_INFINITY,
-    );
+    const second = await runner.attempt(makeCase({ id: "TC02" }), 0, Number.POSITIVE_INFINITY);
     const secondDiagnostics = "diagnostics" in second ? second.diagnostics : undefined;
     expect(secondDiagnostics?.evidenceRef).toBe("data:image/jpeg;base64,SECOND");
     expect(secondDiagnostics?.evidenceUnavailableReason).toBeUndefined();
@@ -739,10 +752,14 @@ describe("a report written before diagnostics existed", () => {
     const entry = report.unchecked[0];
     expect(entry?.diagnostics).toBeNull();
     expect(entry?.reason).toContain("the control never appeared");
-    // Without a history, the old `retries` figure is all there is, and it is
-    // used as it always was rather than reinterpreted.
-    expect(entry?.recoveryAttempts).toBe(2);
-    expect(entry?.totalAttempts).toBe(3);
+    // Without a history there is no honest split to show: the old `retries`
+    // field counted failed passes, the first one included, so nothing is
+    // reconstructed from it and the summary says what it does say.
+    expect(entry?.recoveryAttempts).toBeNull();
+    expect(entry?.totalAttempts).toBeNull();
+    expect(entry?.attempts.complete).toBe(false);
+    expect(entry?.attemptSummary).toContain("was not recorded");
+    expect(entry?.attemptSummary).toContain("2 failed passes");
     expect(report.cases[0]?.evidenceRef).toBeNull();
     expect(report.cases[0]?.evidenceUnavailableReason).toBeNull();
   });

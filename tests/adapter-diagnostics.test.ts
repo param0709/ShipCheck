@@ -19,6 +19,30 @@ function shopServer(offsiteUrl: () => string): Server {
   return createServer((request, response) => {
     const url = request.url ?? "/";
     if (url.startsWith("/hang")) return; // headers are never sent
+    if (url.startsWith("/inner")) {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(
+        page('<label for="inner-note">Note</label><input id="inner-note" value="inner-placeholder">'),
+      );
+      return;
+    }
+    if (url.startsWith("/private")) {
+      // Every kind of thing a person types into, including one inside a frame.
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end(
+        page(`
+          <h1>Account</h1>
+          <label for="pw">Password</label><input id="pw" type="password" value="">
+          <label for="note">Order note</label><textarea id="note"></textarea>
+          <label for="addr">Address</label>
+          <div id="addr" contenteditable="true">placeholder address</div>
+          <label for="title">Title</label>
+          <select id="title"><option>Mr</option><option>Dr</option></select>
+          <iframe title="Inner form" src="/inner" width="320" height="120"></iframe>
+        `),
+      );
+      return;
+    }
     if (url.startsWith("/away")) {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(page("<h1>Partner site</h1>"));
@@ -213,5 +237,95 @@ describe("the real Playwright adapter against a local fixture", () => {
     } finally {
       await adapter.close();
     }
+  }, 120_000);
+});
+
+/**
+ * Every kind of editable thing on a page, in the page itself and in a frame it
+ * holds, is covered before the shutter. The proof is the same each time: two
+ * different secrets must give the same picture, and a change outside anything
+ * masked must still change it.
+ */
+describe("masking covers everything a person can type into", () => {
+  async function shotOf(adapter: PlaywrightAdapter): Promise<string> {
+    await adapter.page.evaluate(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+    });
+    const shot = await adapter.captureMasked({ timeoutMs: 15_000 });
+    if (!("ref" in shot)) throw new Error(`no screenshot: ${shot.unavailableReason}`);
+    return shot.ref;
+  }
+
+  it("masks passwords, textareas, editable regions and chosen options alike", async () => {
+    const adapter = adapterFor(origin);
+    try {
+      await adapter.open(`${origin}/private`, "desktop");
+      const page_ = adapter.page;
+
+      const write = async (value: string): Promise<void> => {
+        await page_.locator("#pw").fill(value);
+        await page_.locator("#note").fill(`${value} ${value}`);
+        await page_.locator("#addr").evaluate((node, text) => {
+          node.textContent = text;
+        }, `${value} street`);
+        await page_.locator("#title").selectOption(value === SECRET ? "Mr" : "Dr");
+      };
+
+      await write(SECRET);
+      const first = await shotOf(adapter);
+      await write(OTHER_SECRET);
+      const second = await shotOf(adapter);
+      expect(second === first).toBe(true);
+      expect(first.length).toBeGreaterThan(1_000);
+
+      // The comparison is not vacuous: what is not masked still shows.
+      await page_.locator("h1").evaluate((node) => {
+        node.append(" — changed");
+      });
+      const third = await shotOf(adapter);
+      expect(third === first).toBe(false);
+    } finally {
+      await adapter.close();
+    }
+  }, 180_000);
+
+  it("masks a field inside a frame the page holds", async () => {
+    const adapter = adapterFor(origin);
+    try {
+      await adapter.open(`${origin}/private`, "desktop");
+      const inner = adapter.page.frameLocator('iframe[title="Inner form"]').locator("#inner-note");
+      await inner.fill(SECRET);
+      const first = await shotOf(adapter);
+      await inner.fill(OTHER_SECRET);
+      const second = await shotOf(adapter);
+      expect(second === first).toBe(true);
+    } finally {
+      await adapter.close();
+    }
+  }, 180_000);
+
+  it("gives up inside the bound it was given rather than running on", async () => {
+    const adapter = adapterFor(origin);
+    try {
+      await adapter.open(`${origin}/private`, "desktop");
+      const started = Date.now();
+      const shot = await adapter.captureMasked({ timeoutMs: 1 });
+      const spent = Date.now() - started;
+      // Either it was quick enough, or it said why it stopped. It never hangs.
+      expect(spent).toBeLessThan(10_000);
+      if (!("ref" in shot)) expect(shot.unavailableReason).toMatch(/unavailable|withheld/i);
+    } finally {
+      await adapter.close();
+    }
+  }, 120_000);
+
+  it("keeps saying the browser is not open, with a bound, once it has closed", async () => {
+    const adapter = adapterFor(origin);
+    await adapter.open(`${origin}/private`, "desktop");
+    await adapter.close();
+    const after = await adapter.captureMasked({ timeoutMs: 500 });
+    expect("ref" in after).toBe(false);
+    if ("ref" in after) throw new Error("a closed browser produced a screenshot");
+    expect(after.unavailableReason).toContain("The browser is not open");
   }, 120_000);
 });

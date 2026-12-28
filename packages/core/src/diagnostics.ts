@@ -71,7 +71,9 @@ export function redact(text: string, limit: number = DIAGNOSTIC_LIMITS.explanati
   let safe = text;
   // key=value and "key": "value" pairs, whatever quoting the source used.
   const keys = SECRET_KEYS.join("|");
-  safe = safe.replace(new RegExp(`(?:${keys})\\s*[=:]\\s*"?[^\\s"&,;)]+`, "giu"), "(redacted)");
+  // A key only counts as one when it stands as a word and is followed by a
+  // value, so a document's own "capped at ₹200" is never mistaken for a token.
+  safe = safe.replace(new RegExp(`\\b(?:${keys})\\s*[=:]\\s*"?[^\\s"&,;)]+`, "giu"), "(redacted)");
   // Bearer tokens and long opaque runs that no sentence would contain.
   safe = safe.replace(/\bBearer\s+[\w.-]+/giu, "(redacted)");
   safe = safe.replace(/\b[A-Fa-f0-9]{32,}\b/gu, "(redacted)");
@@ -207,22 +209,89 @@ export const CODE_NEXT_STEPS: Readonly<Record<DiagnosticCode, string>> = {
 };
 
 /**
- * How many passes a case took, split by what each pass was. One initial pass,
- * then recoveries, then at most one confirmation repeat: the three always add
- * up to the total, so no screen can disagree with another about them.
+ * The one place attempt figures are worked out, so the screen, the export and
+ * the assistant can never disagree about them.
+ *
+ * A record written before attempts were tracked carries only the old `retries`
+ * field, which counted every failed pass, the first one included. That cannot
+ * be turned into a split without inventing figures, so such a record reports
+ * nothing it does not know: the counts are null and `knownPasses` says what
+ * the old field actually recorded.
  */
-export function attemptCounts(attempts: readonly { readonly kind: string }[]): {
-  readonly total: number;
-  readonly initial: number;
-  readonly recoveries: number;
-  readonly confirmations: number;
-} {
+export interface AttemptAccounting {
+  readonly initial: number | null;
+  readonly recoveries: number | null;
+  readonly confirmations: number | null;
+  readonly total: number | null;
+  /** True only when a full attempt history stands behind the figures. */
+  readonly complete: boolean;
+  /** For a legacy record: the failed passes the old field counted. */
+  readonly knownPasses: number | null;
+}
+
+/** An attempt history is the only thing a split may be derived from. */
+export function accountAttempts(source: {
+  readonly retries?: number;
+  readonly attempts?: readonly { readonly kind: string }[] | undefined;
+  readonly started?: boolean;
+}): AttemptAccounting {
+  const attempts = source.attempts;
+  if (attempts === undefined) {
+    if (source.started === false) {
+      return { initial: 0, recoveries: 0, confirmations: 0, total: 0, complete: true, knownPasses: null };
+    }
+    return {
+      initial: null,
+      recoveries: null,
+      confirmations: null,
+      total: null,
+      complete: false,
+      knownPasses: source.retries ?? null,
+    };
+  }
+  const initial = attempts.filter((entry) => entry.kind === "initial").length;
+  const recoveries = attempts.filter((entry) => entry.kind === "recovery").length;
+  const confirmations = attempts.filter((entry) => entry.kind === "confirmation").length;
+  // The three kinds are the whole enum, so they always add up to the history.
+  const total = attempts.length;
   return {
-    total: attempts.length,
-    initial: attempts.filter((entry) => entry.kind === "initial").length,
-    recoveries: attempts.filter((entry) => entry.kind === "recovery").length,
-    confirmations: attempts.filter((entry) => entry.kind === "confirmation").length,
+    initial,
+    recoveries,
+    confirmations,
+    total,
+    complete: initial + recoveries + confirmations === total,
+    knownPasses: null,
   };
+}
+
+/**
+ * The sentence every surface prints, word for word, so the screen and the PDF
+ * cannot describe the same case differently.
+ */
+export function describeAttemptCounts(accounting: AttemptAccounting): string {
+  const { total, initial, recoveries, confirmations } = accounting;
+  if (total === null || initial === null || recoveries === null || confirmations === null) {
+    const passes = accounting.knownPasses;
+    return passes === null
+      ? "How many attempts this check took was not recorded."
+      : `How many attempts this check took was not recorded; the earlier record counted ${plural(passes, "failed pass", "failed passes")} in total.`;
+  }
+  if (total === 0) return "No attempt was started for this check.";
+  const parts = [
+    `${String(initial)} initial`,
+    plural(recoveries, "recovery", "recoveries"),
+    ...(confirmations === 0 ? [] : [plural(confirmations, "confirmation", "confirmations")]),
+  ];
+  const tail =
+    recoveries === 0
+      ? "The check did not reach a point where a recovery was possible."
+      : "Each recovery reloaded the page and repeated the same steps; none reached a stable observation.";
+  return `${plural(total, "attempt", "attempts")} in total: ${parts.join(", ")}. ${tail}`;
+}
+
+/** A count and its noun, in the number the count calls for. */
+export function plural(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
 }
 
 /** Where an attempt stopped, in words a reader can follow. */
@@ -236,3 +305,64 @@ export const STAGE_LABELS: Readonly<Record<ExecutionStage, string>> = {
   recovery: "during a recovery attempt",
   cancelled: "when the run was cancelled",
 };
+
+/* ----------------------------------------------------------------------- */
+/* Evidence eligibility                                                     */
+/* ----------------------------------------------------------------------- */
+
+/**
+ * Whether an attempt may be photographed at all. A screenshot is only taken
+ * when this attempt has itself established that it is looking at an approved
+ * page in the current context, and when the page's content is one a capture
+ * may safely carry. Anything else is reported as a reason, never guessed at.
+ */
+export type EvidenceEligibility =
+  | { readonly eligible: true }
+  | { readonly eligible: false; readonly reason: string };
+
+/** How much is known about what a page may contain. */
+export type EvidenceTrust = "trusted" | "unknown";
+
+/** Why this attempt does or does not own a page it may photograph. */
+export type PageOwnership =
+  | "none"
+  | "owned"
+  | "left_origin"
+  | "unsafe_context"
+  | "browser_gone"
+  | "cancelled";
+
+const OWNERSHIP_REASONS: Readonly<Record<Exclude<PageOwnership, "owned">, string>> = {
+  none: "This check stopped before it had read a page of its own, so there was nothing to photograph.",
+  left_origin:
+    "The step left the approved origin, so no screenshot was taken: the page on screen was not the one under test.",
+  unsafe_context:
+    "The step reached a sign-in or payment context, which ShipCheck never photographs.",
+  browser_gone: "The browser was no longer open, so no screenshot could be taken.",
+  cancelled: "The run was cancelled, so no screenshot was taken.",
+};
+
+/**
+ * The capture policy. `trusted` is for a synthetic fixture whose content is
+ * known, such as the demonstration shop. `unknown` is the default and the
+ * right answer for any real site: its pages may show an address or an order,
+ * which masking input fields does not remove, so diagnostics carry no picture
+ * unless the operator has said the content is safe to keep.
+ */
+export function evidenceEligibility(input: {
+  readonly ownership: PageOwnership;
+  readonly trust: EvidenceTrust;
+}): EvidenceEligibility {
+  if (input.ownership !== "owned") {
+    return { eligible: false, reason: OWNERSHIP_REASONS[input.ownership] };
+  }
+  if (input.trust !== "trusted") {
+    return {
+      eligible: false,
+      reason:
+        "No screenshot was kept: this page's content is not known to be safe to store, and a picture of it could carry " +
+        "personal information that masking a field does not remove.",
+    };
+  }
+  return { eligible: true };
+}
