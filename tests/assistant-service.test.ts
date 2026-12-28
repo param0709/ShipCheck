@@ -296,6 +296,33 @@ describe("the provider chain", () => {
     expect(asked.filter((address) => address.endsWith("/models"))).toHaveLength(1);
   });
 
+  it("reaches for the smaller Flash model when the larger one is rate limited", async () => {
+    const tried: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const address = String(url);
+      tried.push(address);
+      if (address.endsWith("/models")) {
+        return jsonResponse({
+          models: [
+            { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-3.5-flash-lite", supportedGenerationMethods: ["generateContent"] },
+          ],
+        });
+      }
+      if (address.includes("gemini-3.8-flash")) return jsonResponse({ error: "quota" }, 429);
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "The lite model answered." }] } }] });
+    }) as unknown as typeof fetch;
+
+    const result = await askGemini(request, { apiKey: "g", model: "gemini-3.8-flash", fetchImpl });
+    expect(result).toEqual({
+      kind: "answer",
+      text: "The lite model answered.",
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+    });
+    expect(tried.at(-1)).toContain("gemini-3.5-flash-lite");
+  });
+
   it("asks Groq with the same instruction and the same records", async () => {
     let body = "";
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {

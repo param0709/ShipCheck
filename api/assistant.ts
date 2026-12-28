@@ -150,7 +150,11 @@ async function withDeadline(
  * renames models, so a configured name that is gone falls back to whatever
  * the key is offered rather than failing the request.
  */
-export async function discoverGeminiModel(apiKey: string, fetchImpl = fetch): Promise<string | null> {
+export async function discoverGeminiModel(
+  apiKey: string,
+  fetchImpl = fetch,
+  options: { readonly preferLite?: boolean } = {},
+): Promise<string | null> {
   const response = await fetchImpl(`${GEMINI_ROOT}/models`, { headers: { "x-goog-api-key": apiKey } });
   if (!response.ok) return null;
   const payload: unknown = await response.json();
@@ -172,8 +176,13 @@ export async function discoverGeminiModel(apiKey: string, fetchImpl = fetch): Pr
     )
     .map((model) => model.name)
     .sort();
-  const plain = usable.filter((name) => !name.includes("preview") && !name.includes("lite"));
-  return plain.at(-1) ?? usable.at(-1) ?? null;
+  const stable = usable.filter((name) => !name.includes("preview"));
+  const plain = stable.filter((name) => !name.includes("lite"));
+  const lite = stable.filter((name) => name.includes("lite"));
+  // A rate limit is usually the quota on the larger model, so the smaller one
+  // is the better second try; otherwise the newest full Flash model wins.
+  const order = options.preferLite === true ? [lite, plain] : [plain, lite];
+  return order[0]?.at(-1) ?? order[1]?.at(-1) ?? usable.at(-1) ?? null;
 }
 
 export interface ProviderOptions {
@@ -212,7 +221,9 @@ export async function askGemini(
     // A renamed model, or one under load: both are answered by asking which
     // models this key can actually use and trying a different Flash once.
     if (response.status === 404 || response.status === 429 || response.status >= 500) {
-      const found = await discoverGeminiModel(options.apiKey, fetchImpl);
+      const found = await discoverGeminiModel(options.apiKey, fetchImpl, {
+        preferLite: response.status === 429,
+      });
       if (found !== null && found !== model) {
         model = found;
         response = await call(model);
