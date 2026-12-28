@@ -16,8 +16,13 @@
  * and identifier against the same records before showing the answer.
  */
 
-/** A Flash model, overridable with GEMINI_MODEL when Google renames them. */
-const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+/**
+ * The cheapest Flash model, and the one this project's key is actually
+ * served: the full Flash model answers 429 on a free-tier key, which costs a
+ * wasted call and a model lookup before the handover. Override it with
+ * GEMINI_MODEL on a key with a larger quota.
+ */
+const DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest";
 
 /** Groq's open-weight model, overridable with GROQ_MODEL. */
 const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
