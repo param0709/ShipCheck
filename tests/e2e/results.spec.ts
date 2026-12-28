@@ -178,7 +178,7 @@ test("an unchecked test explains where it stopped and what was collected", async
 
   // The technical details open, and carry a code and the page's own counts.
   await first.locator("summary").click();
-  await expect(first).toContainText(/UNSUPPORTED_INTENT|EMPTY_CATALOGUE|PRODUCT_NOT_FOUND|CONTROL_NOT_FOUND|INPUT_NOT_FOUND|AMBIGUOUS_CONTROL|TEST_DATA_UNAVAILABLE|EXECUTION_TIMEOUT|UNKNOWN_EXECUTION_ERROR/);
+  await expect(first).toContainText(/UNSUPPORTED_INTENT|EMPTY_CATALOGUE|PRODUCT_NOT_FOUND|CONTROL_NOT_FOUND|INPUT_NOT_FOUND|AMBIGUOUS_CONTROL|TEST_DATA_UNAVAILABLE|EXECUTION_TIMEOUT|CART_TARGET_UNREACHABLE|UNKNOWN_EXECUTION_ERROR/);
   await expect(first).toContainText("Products read:");
   await expect(first).toContainText("First attempt");
 

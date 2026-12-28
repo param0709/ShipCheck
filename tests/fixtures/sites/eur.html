@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Atelier Nord</title>
+    <style>
+      body { font-family: Verdana, sans-serif; margin: 0; padding: 20px; color: #1b1b1b; }
+      .tiles { display: flex; flex-wrap: wrap; gap: 14px; }
+      .tile { border: 2px solid #1b1b1b; padding: 10px; width: 200px; }
+      .was { text-decoration: line-through; color: #777; }
+      #basket { margin-top: 26px; max-width: 380px; border-top: 2px solid #1b1b1b; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site C. Euro prices with the mark after the figure, a comma for the
+      decimal point and a full stop for thousands, discounts shown as a struck
+      original beside the current price, and a basket that calls its lines by
+      other names than either of the other shops.
+    -->
+    <header>
+      <h1>Atelier Nord</h1>
+      <label for="filter">Kategorie / category</label>
+      <select id="filter">
+        <option value="all">all</option>
+        <option value="light">lighting</option>
+        <option value="desk">desk</option>
+      </select>
+    </header>
+
+    <div class="tiles">
+      <div class="tile" data-kind="light" itemscope itemtype="https://schema.org/Product">
+        <h3 itemprop="name">Nordlys Lampe</h3>
+        <p><span class="was">1.299,00 €</span> <strong itemprop="price" content="999.00">999,00 €</strong></p>
+        <meta itemprop="priceCurrency" content="EUR" />
+        <button type="button" data-cents="99900">In den Warenkorb</button>
+      </div>
+      <div class="tile" data-kind="desk">
+        <h3>Skrivbord Tray</h3>
+        <p>19,99 €</p>
+        <button type="button" data-cents="1999">In den Warenkorb</button>
+      </div>
+      <div class="tile" data-kind="desk">
+        <h3>Papir Blokk</h3>
+        <p>4,50 €</p>
+        <button type="button" data-cents="450">In den Warenkorb</button>
+      </div>
+      <div class="tile" data-kind="light">
+        <h3>Kerze Set</h3>
+        <p><span class="was">24,00 €</span> <strong>12,00 €</strong></p>
+        <button type="button" data-cents="1200">In den Warenkorb</button>
+      </div>
+    </div>
+
+    <section id="basket" aria-label="Warenkorb">
+      <h2>Warenkorb</h2>
+      <ul id="lines"></ul>
+      <p>Zwischensumme: <span id="sub">0,00 €</span></p>
+      <p>Versand: <span id="ship">5,90 €</span></p>
+    </section>
+
+    <script>
+      const euro = (cents) =>
+        (cents / 100).toFixed(2).replace(".", ",") + " €";
+      let sub = 0;
+      for (const button of document.querySelectorAll(".tile button")) {
+        button.addEventListener("click", () => {
+          const tile = button.closest(".tile");
+          sub += Number(button.dataset.cents);
+          const entry = document.createElement("li");
+          entry.textContent = tile.querySelector("h3").textContent;
+          document.getElementById("lines").append(entry);
+          document.getElementById("sub").textContent = euro(sub);
+          document.getElementById("ship").textContent = sub >= 5000 ? "0,00 €" : "5,90 €";
+        });
+      }
+      document.getElementById("filter").addEventListener("change", (event) => {
+        for (const tile of document.querySelectorAll(".tile")) {
+          tile.hidden = event.target.value !== "all" && tile.dataset.kind !== event.target.value;
+        }
+      });
+    </script>
+  </body>
+</html>

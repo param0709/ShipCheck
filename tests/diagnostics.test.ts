@@ -344,13 +344,15 @@ describe("a stopped attempt explains itself", () => {
       0,
       Number.POSITIVE_INFINITY,
     );
-    if (second.kind !== "interaction_failed") throw new Error("expected interaction_failed");
-    // Products were read; none of them combines to the approved subtotal. That
-    // is not a missing product, and no code in the set names it, so the honest
-    // unknown stands and the explanation carries both figures.
-    expect(second.diagnostics?.code).toBe("UNKNOWN_EXECUTION_ERROR");
+    if (second.kind !== "blocked") throw new Error("expected blocked");
+    // Products were read; a bounded search over them completed and proved that
+    // none combines to the approved subtotal. That is a statement about the
+    // shop, not a missing product, and it ends the case rather than being
+    // retried against arithmetic that cannot change.
+    expect(second.diagnostics?.code).toBe("CART_TARGET_UNREACHABLE");
     expect(second.diagnostics?.page?.products).toBe(1);
-    expect(second.reason).toContain("no combination of the products on sale reaches it");
+    expect(second.reason).toContain("No combination of the products on sale reaches exactly ₹999");
+    expect(second.reason).toContain("the nearest any cart can make is ₹987.60");
   });
 
   it("names a missing field when there is nothing to type a coupon into", async () => {

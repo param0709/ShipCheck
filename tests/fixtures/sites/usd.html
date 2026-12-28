@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>harbor supply co</title>
+    <style>
+      body { font-family: "Helvetica Neue", Arial, sans-serif; margin: 0; padding: 20px; }
+      table { border-collapse: collapse; width: 100%; max-width: 760px; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #ddd; }
+      .tag { font-size: 12px; color: #666; }
+      #cart { margin-top: 24px; max-width: 420px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site B. A dollar shop with no relation to VoltCart's markup: a table
+      instead of cards, lowercase product names, prices written with a bare
+      dollar sign, and a summary that mixes shipping and tax in with the goods.
+      Nothing here says which dollar it means, which is the point.
+    -->
+    <header>
+      <h1>harbor supply co</h1>
+      <nav aria-label="Sections">
+        <a href="#catalog">catalog</a>
+        <a href="#cart">cart</a>
+      </nav>
+      <label for="search">search products</label>
+      <input id="search" type="search" />
+      <button type="button" id="go">search</button>
+    </header>
+
+    <h2 id="catalog">catalog</h2>
+    <table>
+      <caption class="tag">prices shown in dollars</caption>
+      <thead>
+        <tr><th scope="col">item</th><th scope="col">price</th><th scope="col"></th></tr>
+      </thead>
+      <tbody id="rows">
+        <tr><td>deck brush</td><td>$12.50</td><td><button type="button" data-price="1250">add</button></td></tr>
+        <tr><td>mooring line</td><td>$24.99</td><td><button type="button" data-price="2499">add</button></td></tr>
+        <tr><td>brass cleat</td><td>$37.50</td><td><button type="button" data-price="3750">add</button></td></tr>
+        <tr><td>storm lantern</td><td>$62.00</td><td><button type="button" data-price="6200">add</button></td></tr>
+      </tbody>
+    </table>
+
+    <section id="cart" aria-label="cart">
+      <h2>cart</h2>
+      <ul id="lines"></ul>
+      <p>goods: <span id="goods">$0.00</span></p>
+      <p>shipping: <span id="ship">$4.95</span></p>
+      <p>tax: <span id="tax">$0.00</span></p>
+      <p>order total: <span id="total">$4.95</span></p>
+    </section>
+
+    <script>
+      const cents = (value) => "$" + (value / 100).toFixed(2);
+      let goods = 0;
+      const lines = document.getElementById("lines");
+      for (const button of document.querySelectorAll("#rows button")) {
+        button.addEventListener("click", () => {
+          const row = button.closest("tr");
+          const name = row.querySelector("td").textContent;
+          goods += Number(button.dataset.price);
+          const entry = document.createElement("li");
+          entry.textContent = name + " " + cents(Number(button.dataset.price));
+          lines.append(entry);
+          document.getElementById("goods").textContent = cents(goods);
+          const tax = Math.round(goods * 0.08);
+          document.getElementById("tax").textContent = cents(tax);
+          document.getElementById("total").textContent = cents(goods + tax + 495);
+        });
+      }
+      document.getElementById("go").addEventListener("click", () => {
+        const term = document.getElementById("search").value.trim().toLowerCase();
+        for (const row of document.querySelectorAll("#rows tr")) {
+          const name = row.querySelector("td").textContent.toLowerCase();
+          row.hidden = term !== "" && !name.includes(term);
+        }
+      });
+    </script>
+  </body>
+</html>

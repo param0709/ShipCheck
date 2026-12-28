@@ -5,9 +5,12 @@ import type {
   CaptureResult,
   Observation,
   SemanticTarget,
+  SettleOptions,
+  SettleReport,
   Viewport,
 } from "@shipcheck/core";
 import { VIEWPORT_SIZES } from "@shipcheck/core";
+import { readPageExtras, readinessDigest } from "./page-reading.js";
 
 /** One character stands for one typed character, so a length still reads true. */
 const MASK = "•";
@@ -15,6 +18,9 @@ const MASK = "•";
 /** Regions a person types into that are not fields. */
 /** Below this a capture cannot finish, so it is not begun. */
 const MIN_CAPTURE_MS = 50;
+
+/** How often readiness is re-read while waiting. Bounded, and never a sleep. */
+const SETTLE_POLL_MS = 100;
 
 const EDITABLE_REGIONS = '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
 
@@ -100,7 +106,15 @@ export class DomAdapter implements BrowserAdapter {
     const document_ = this.#document;
     const body = document_.body;
     const text = body.innerText;
+    const extras = readPageExtras(document_);
     return {
+      cards: extras.cards,
+      currencyMarks: extras.currencyMarks,
+      busy: extras.busy,
+      documentState: extras.documentState,
+      headings: extras.headings,
+      messages: extras.messages,
+      disabledControls: extras.disabledControls,
       origin: this.#origin,
       viewport: this.#frame.clientWidth > 700 ? "desktop" : "mobile",
       roles: namedElements(document_).map((element) => ({
@@ -123,6 +137,41 @@ export class DomAdapter implements BrowserAdapter {
       pageState: document_.title,
       observedAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Waits, within the caller's bound, for the framed page to stop changing: the
+   * document has to be ready, any visible loading indicator has to go, and two
+   * readings in a row have to agree. There is no fixed sleep, and a page that
+   * is still arriving is never called settled.
+   */
+  async settle(options: SettleOptions = {}): Promise<SettleReport> {
+    const started = Date.now();
+    const budget = Math.max(0, options.timeoutMs ?? 5_000);
+    const until = started + budget;
+    const expect = options.expect ?? "content";
+    const waited = (): number => Date.now() - started;
+    if (budget < SETTLE_POLL_MS) return { settled: false, waitedMs: waited(), reason: "no_time" };
+
+    let previous: string | null = null;
+    let reason = "timeout";
+    while (Date.now() < until) {
+      const digest = readinessDigest(this.#document);
+      const ready = digest.state === "complete" || (expect === "document" && digest.state !== "loading");
+      const quiet = digest.loading === 0;
+      const substantive = expect === "document" || (this.#document.body?.innerText.length ?? 0) > 0;
+      if (ready && quiet && substantive && digest.signature === previous) {
+        return { settled: true, waitedMs: waited(), reason: "stable" };
+      }
+      reason = !ready ? "document_loading" : !quiet ? "busy" : "changing";
+      previous = digest.signature;
+      const left = until - Date.now();
+      if (left < SETTLE_POLL_MS) break;
+      await new Promise((resolve) => {
+        setTimeout(resolve, SETTLE_POLL_MS);
+      });
+    }
+    return { settled: false, waitedMs: waited(), reason };
   }
 
   async click(target: SemanticTarget): Promise<ActionResult> {

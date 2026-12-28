@@ -92,7 +92,10 @@ test("the agent finds the seeded defects without ever being told about them", as
   const uncheckedText = await page.getByRole("tabpanel").innerText();
   const reasons = new Set([...uncheckedText.matchAll(/exactly (₹[\d,]+)/gu)].map((match) => match[1]));
   expect([...reasons].sort()).toEqual(["₹1,000", "₹500"]);
-  expect(uncheckedText).toMatch(/no combination of the products on sale reaches it/u);
+  expect(uncheckedText).toMatch(/No combination of the products on sale reaches exactly ₹[\d,]+/u);
+  // The reason now also names the closest any cart could come.
+  expect(uncheckedText).toMatch(/the nearest any cart can make is ₹[\d,.]+/u);
+
 });
 
 /**

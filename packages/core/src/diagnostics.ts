@@ -271,6 +271,8 @@ export const CODE_SUMMARIES: Readonly<Record<DiagnosticCode, string>> = {
   NAVIGATION_BLOCKED: "The step would have left the approved origin, so it was stopped.",
   AUTHENTICATION_REQUIRED: "The step reached a sign-in or credential prompt, which ShipCheck never fills.",
   EXECUTION_TIMEOUT: "The time limit for this case ran out before it reached a verdict.",
+  CART_TARGET_UNREACHABLE:
+    "The exact figure this case needs cannot be made from the products the shop is selling, so nothing was tested.",
   UNKNOWN_EXECUTION_ERROR:
     "This stop has no code of its own, so the explanation above is the whole of what is known.",
 };
@@ -290,6 +292,8 @@ export const CODE_NEXT_STEPS: Readonly<Record<DiagnosticCode, string>> = {
   NAVIGATION_BLOCKED: "Approve the origin the step needed, or keep the journey inside one origin.",
   AUTHENTICATION_REQUIRED: "Test a page that does not require signing in.",
   EXECUTION_TIMEOUT: "Reduce the number of approved cases, or test a faster page.",
+  CART_TARGET_UNREACHABLE:
+    "Check the figure against the prices on sale: either the rule's boundary needs a product that can reach it, or the case should be checked at a figure the catalogue can make.",
   UNKNOWN_EXECUTION_ERROR:
     "Read the reason above, then follow the same steps by hand on the page to see what happened.",
 };

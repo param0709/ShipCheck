@@ -19,6 +19,8 @@ import { DIAGNOSTIC_LIMITS, redact, redactStructured } from "./diagnostics.js";
  * the report carries.
  */
 export interface AttemptDiagnosticsDraft {
+  /** What this attempt actually tried, in the agent's own words. */
+  readonly strategy?: string;
   readonly code?: DiagnosticCode;
   readonly stage?: ExecutionStage;
   readonly intendedAction?: string;
@@ -82,10 +84,16 @@ function attemptRecord(
       : result.kind === "interaction_failed" || result.kind === "blocked"
         ? result.reason
         : `Expected ${result.expected}, observed ${result.observed}`;
+  const chosen =
+    result === null
+      ? undefined
+      : result.kind === "interaction_failed" || result.kind === "blocked"
+        ? result.diagnostics?.strategy
+        : undefined;
   return {
     attempt,
     kind,
-    strategy: STRATEGIES[kind],
+    strategy: chosen ?? STRATEGIES[kind],
     outcome: result === null ? "not_started" : result.kind,
     explanation: redact(explanation, DIAGNOSTIC_LIMITS.explanation),
     durationMs: Math.max(0, Math.round(durationMs)),
@@ -600,7 +608,12 @@ export class Coordinator {
     }
 
     if (last.kind === "blocked") {
-      for (const id of testCase.requirementIds) this.#blockedRequirements.add(id);
+      // A figure the catalogue cannot compose is a fact about this case's own
+      // input, not about the requirement behind it: the rule's other cases are
+      // still worth running, and blocking them would hide real behaviour.
+      if (codeOf(last) !== "CART_TARGET_UNREACHABLE") {
+        for (const id of testCase.requirementIds) this.#blockedRequirements.add(id);
+      }
       this.#record(testCase, {
         status: "unchecked",
         expected: testCase.expectedOutcome,

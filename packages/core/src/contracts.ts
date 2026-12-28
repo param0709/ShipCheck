@@ -105,6 +105,25 @@ export const controlSchema = z.object({
   options: z.array(z.string()),
 });
 
+/**
+ * One product as the page itself describes it, collected by the adapter from
+ * the most structured source it could find. It is a candidate, not a fact: the
+ * catalogue reader validates every one of these against what is really on
+ * screen before it is counted.
+ */
+export const productCardSchema = z.object({
+  name: z.string().max(200),
+  /** The price exactly as written, mark and all. Parsed in the core. */
+  priceText: z.string().max(80).optional(),
+  /** A struck-through or "was" price, where the page shows one. */
+  originalPriceText: z.string().max(80).optional(),
+  availability: z.enum(["in_stock", "out_of_stock", "unknown"]).optional(),
+  /** The control that adds this product, by its accessible name. */
+  controlName: z.string().max(200).optional(),
+  variants: z.array(z.string().max(80)).max(12).optional(),
+  source: z.enum(["jsonld", "microdata", "container", "card"]),
+});
+
 export const observationSchema = z.object({
   origin: z.string().url(),
   viewport: viewportSchema,
@@ -113,6 +132,24 @@ export const observationSchema = z.object({
   visibleText: z.string(),
   amountsPaise: z.array(z.number().int()),
   pageState: z.string(),
+  /**
+   * Product candidates the adapter could read from structure rather than
+   * prose. Absent where the adapter does not collect them, which is why every
+   * reader falls back to the page's own text.
+   */
+  cards: z.array(productCardSchema).max(120).optional(),
+  /** Currency marks and codes seen anywhere on the page, as written. */
+  currencyMarks: z.array(z.string().max(16)).max(12).optional(),
+  /** True while the page says it is still working: aria-busy, a spinner. */
+  busy: z.boolean().optional(),
+  /** `document.readyState`, where the adapter can see it. */
+  documentState: z.string().max(32).optional(),
+  /** Headings, in order, for navigation and content checks. */
+  headings: z.array(z.string().max(200)).max(60).optional(),
+  /** Validation or status messages the page is showing right now. */
+  messages: z.array(z.string().max(300)).max(40).optional(),
+  /** Controls the page shows as disabled, by accessible name. */
+  disabledControls: z.array(z.string().max(200)).max(60).optional(),
   evidenceRef: z.string().optional(),
   evidenceUnavailableReason: z.string().optional(),
   observedAt: z.string().datetime(),
@@ -163,6 +200,7 @@ export const diagnosticCodeSchema = z.enum([
   "NAVIGATION_BLOCKED",
   "AUTHENTICATION_REQUIRED",
   "EXECUTION_TIMEOUT",
+  "CART_TARGET_UNREACHABLE",
   "UNKNOWN_EXECUTION_ERROR",
 ]);
 
@@ -316,6 +354,7 @@ export type TestCase = z.infer<typeof testCaseSchema>;
 export type CaseTarget = z.infer<typeof caseTargetSchema>;
 export type Observation = z.infer<typeof observationSchema>;
 export type Control = z.infer<typeof controlSchema>;
+export type ProductCard = z.infer<typeof productCardSchema>;
 export type RunEvent = z.infer<typeof eventSchema>;
 export type Outcome = z.infer<typeof outcomeSchema>;
 export type DiagnosticCode = z.infer<typeof diagnosticCodeSchema>;

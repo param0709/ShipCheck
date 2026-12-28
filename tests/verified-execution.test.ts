@@ -234,8 +234,13 @@ describe("the runner checks the case it was handed", () => {
     if (testCase === undefined) return;
 
     const result = await runnerFor(shop, [impossible]).attempt(testCase);
-    expect(result.kind).toBe("interaction_failed");
+    // ₹1,000 cannot be composed from this catalogue, which a bounded search
+    // settles before the browser is touched, so the case stops there.
+    expect(result.kind).toBe("blocked");
     expect("reason" in result ? result.reason : "").toContain("₹1,000");
+    expect("diagnostics" in result ? result.diagnostics?.code : undefined).toBe(
+      "CART_TARGET_UNREACHABLE",
+    );
   });
 });
 
@@ -418,7 +423,12 @@ describe("a wrong input fails the test even when the counts look the same", () =
     const shop = new WithoutEarPads();
     const result = await runnerFor(shop, [DELIVERY]).attempt(boundaryCaseFor(DELIVERY));
 
-    expect(result.kind).toBe("interaction_failed");
+    // Without the ₹999 product the approved subtotal is unreachable, and the
+    // old engine's nearest-cart shortcut stays gone: nothing is added.
+    expect(result.kind).toBe("blocked");
+    expect("diagnostics" in result ? result.diagnostics?.code : undefined).toBe(
+      "CART_TARGET_UNREACHABLE",
+    );
     expect(shop.subtotal()).toBe(0);
   });
 });

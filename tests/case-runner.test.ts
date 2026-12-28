@@ -165,12 +165,12 @@ describe("reading a page", () => {
     }
   });
 
-  it("pairs each product with its own price", () => {
+  it("pairs each product with its own price, and counts no ledger line as one", () => {
+    // A subtotal and a delivery charge look exactly like prices and are not
+    // products; they are excluded by their labels, not by their shape.
     expect(catalogueItems(observation)).toEqual([
       { name: "Studio headphones", price: 300_000 },
       { name: "Replacement ear pads", price: 99_900 },
-      { name: "Subtotal", price: 99_900 },
-      { name: "Delivery", price: 0 },
     ]);
   });
 

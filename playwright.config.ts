@@ -18,6 +18,14 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
+      // Sites B to F: a dollar shop, a euro shop, a client-rendered shop, a
+      // library and a page with nothing to act on. One origin, five pages.
+      command: "node tests/fixtures/serve-sites.mjs",
+      url: "http://127.0.0.1:4326/info",
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
       // A second storefront on its own origin, built differently on purpose.
       command: "node tests/fixtures/serve-alt-shop.mjs",
       url: "http://127.0.0.1:4325",

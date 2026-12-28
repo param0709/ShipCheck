@@ -26,8 +26,35 @@ export interface BrowserAdapter {
    * cannot answer leaves the attempt with the ownership it had established.
    */
   currentOrigin?(): Promise<string>;
+  /**
+   * Waits, within its own bound, until the page has stopped filling in: the
+   * document is ready, nothing says it is still busy, and two readings in a
+   * row agree. Optional, because a static page needs none of it; an adapter
+   * that offers it is how a client-rendered site is read at the right moment
+   * rather than after a fixed sleep.
+   */
+  settle?(options?: SettleOptions): Promise<SettleReport>;
   reset(): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface SettleOptions {
+  /** The most time the adapter may spend waiting. */
+  readonly timeoutMs?: number;
+  /**
+   * What is being waited for: the document alone, or content worth reading —
+   * a list that has filled in, a spinner that has gone.
+   */
+  readonly expect?: "document" | "content";
+}
+
+export interface SettleReport {
+  /** True when the page met the condition inside the bound. */
+  readonly settled: boolean;
+  /** How long the wait actually took. */
+  readonly waitedMs: number;
+  /** What it was waiting on when it stopped, for the record. */
+  readonly reason: string;
 }
 
 export interface CaptureOptions {

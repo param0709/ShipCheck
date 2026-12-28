@@ -309,8 +309,13 @@ describe("reaching a total on a catalogue that was never designed for it", () =>
     );
     const shop = new Shop({ items: [{ name: "Turntable", price: 300_000 }], deliveryFee: 4_900, freeFrom: 77_700 });
     const result = await runner(shop, [impossible]).attempt(caseWithTarget(impossible, 77_700));
-    expect(result.kind).toBe("interaction_failed");
-    expect("reason" in result ? result.reason : "").toContain("nearest the catalogue can make is ₹3,000");
+    // An unreachable figure is settled before anything is pressed, so the case
+    // stops rather than being retried against the same arithmetic.
+    expect(result.kind).toBe("blocked");
+    expect("diagnostics" in result ? result.diagnostics?.code : undefined).toBe(
+      "CART_TARGET_UNREACHABLE",
+    );
+    expect("reason" in result ? result.reason : "").toContain("the nearest any cart can make is ₹3,000");
     expect(shop.subtotal()).toBe(0);
   });
 
@@ -329,7 +334,12 @@ describe("reaching a total on a catalogue that was never designed for it", () =>
       freeFrom: 99_900,
     });
     const result = await runner(shop, [exact]).attempt(caseWithTarget(exact, 99_900));
-    expect(result.kind).toBe("interaction_failed");
+    // The only product at that price is sold out, so the figure cannot be
+    // reached at all and nothing is added to the cart.
+    expect(result.kind).toBe("blocked");
+    expect("diagnostics" in result ? result.diagnostics?.code : undefined).toBe(
+      "CART_TARGET_UNREACHABLE",
+    );
     expect(shop.subtotal()).toBe(0);
   });
 });

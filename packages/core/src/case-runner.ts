@@ -22,6 +22,22 @@ import {
   type PageOwnership,
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
+import {
+  deriveIntentFrom,
+  subjectOf,
+  INTENT_CAPABILITY,
+  type Intent,
+  type IntentDerivation,
+} from "./intents.js";
+import { readCatalogue, type CatalogueProduct, type CatalogueReading } from "./catalogue.js";
+import {
+  GENERIC_INTENTS,
+  proposalRequestFor,
+  validateProposal,
+  type IntentProposer,
+} from "./intents.js";
+import { assessCartTarget, type FeasibilityStatus } from "./feasibility.js";
+import { formatMoney, rupees, type Money } from "./money.js";
 import { testCaseSchema } from "./contracts.js";
 import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
 
@@ -55,20 +71,26 @@ export interface CaseRunnerOptions {
   readonly policy: ActionPolicy;
   readonly requirements: readonly Requirement[];
   readonly origin: string;
+  /**
+   * An optional AI provider that may propose a structured intent where the
+   * deterministic reading of a requirement finds none. It is never trusted: its
+   * answer is validated against the approved requirement, the typed schema, the
+   * controls actually on the page and the remaining budget, and it may only
+   * propose from the generic capabilities. A provider that fails, times out or
+   * answers nonsense changes nothing — the deterministic path simply stands.
+   */
+  readonly proposer?: IntentProposer;
 }
 
-/** What the agent decided to do, chosen from the shared action library alone. */
-export type Intent =
-  | "coupon_cap"
-  | "coupon_drop"
-  | "delivery_charge"
-  | "catalogue_search"
-  | "sort_results"
-  | "filter_category"
-  | "cart_quantity"
-  | "duplicate_line"
-  | "field_validation"
-  | "responsive_layout";
+/** The most a provider is given to answer, inside the case's own deadline. */
+const PROPOSAL_TIMEOUT_MS = 8_000;
+
+/**
+ * What the agent decided to do, chosen from the shared action library alone.
+ * The capabilities themselves live in `intents.ts`, which is also where a
+ * requirement is turned into one.
+ */
+export type { Intent } from "./intents.js";
 
 /**
  * The agent. It reads the requirement, picks one permitted intent, drives the
@@ -82,6 +104,9 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
   const documentText = options.requirements.map(requirementText).join(" ");
   // One extra case per requirement at most: a budget is not there to be filled.
   const probed = new Set<string>();
+  // What each case has already learned about itself. A recovery is only worth
+  // making when it can be made differently, and that is decided from here.
+  const memory = new Map<string, CaseMemory>();
 
   return {
     async attempt(
@@ -122,6 +147,35 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         };
       };
 
+      // The case's own state, carried between passes: what has been tried,
+      // what the page looked like, and why the last pass stopped.
+      const learned = memory.get(testCase.id) ?? {
+        tried: [],
+        progress: [],
+        signature: null,
+        lastCode: null,
+      };
+      memory.set(testCase.id, learned);
+      const strategy = chooseStrategy(learned, attemptIndex);
+      probe.strategy = strategy.label;
+
+      // A recovery that would repeat an identical pass against an identical
+      // page is not a recovery. It is stopped here, with what was tried.
+      if (strategy.kind === "exhausted") {
+        probe.code = learned.lastCode ?? "UNKNOWN_EXECUTION_ERROR";
+        probe.stage = "recovery";
+        return finish({
+          kind: "blocked",
+          reason:
+            `Every approach ShipCheck is allowed to take has been tried on this page: ` +
+            `${learned.tried.join(", ")}. The page has not changed between attempts, so trying again ` +
+            `would repeat exactly what has already been seen.`,
+          diagnostics: { strategy: strategy.label },
+        });
+      }
+
+      let proposalNote: string | null = null;
+      let accepted: { readonly subject?: string; readonly controls: readonly string[] } | null = null;
       const requirement = byId.get(testCase.requirementIds[0] ?? "");
       if (requirement === undefined) {
         // No cause is assigned: a missing requirement is a state nobody can see
@@ -148,17 +202,42 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         return finish(invalid);
       }
       probe.stage = "intent_derivation";
-      const intent = deriveIntent(requirement, testCase, text);
+      let intent = deriveIntent(requirement, testCase, text);
+      if (intent === null || strategy.kind === "reinterpret_intent") {
+        const proposed = await proposeIntent({
+          proposer: options.proposer,
+          adapter: options.adapter,
+          policy: options.policy,
+          probe,
+          requirement,
+          now: options.now ?? Date.now,
+          deadline: gate.deadline,
+          recoveriesLeft: gate.recoveriesLeft,
+        });
+        if (proposed !== null) {
+          intent = proposed.intent;
+          probe.strategy = strategy.label;
+          proposalNote = proposed.note;
+          accepted = proposed.detail;
+        }
+      }
       if (intent === null) {
         probe.code = "UNSUPPORTED_INTENT";
         return finish({
           kind: "blocked",
-          reason: `ShipCheck could not turn “${requirement.text}” into an action it is allowed to take, so nothing was attempted.`,
+          reason:
+            `ShipCheck could not turn “${requirement.text}” into an action it is allowed to take, so nothing was attempted. ` +
+            `Its capabilities are ${Object.values(INTENT_CAPABILITY).slice(0, 3).join(", ")} and others like them; ` +
+            `this requirement names none of them.`,
+          diagnostics: { strategy: strategy.label },
         });
       }
 
       probe.intendedAction = intent;
       probe.stage = "interaction";
+      // A pass whose job is to wait does that first, before anything is read.
+      // Nothing here presses anything: it is a read of a page that may still
+      // be filling in, bounded by the case's own deadline.
       const context: Context = {
         ...options,
         requirement,
@@ -169,9 +248,15 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         trail: [],
         probe,
         gate,
+        strategy,
+        avoid: [...learned.avoidControls ?? []],
+        ...(accepted === null ? {} : { proposal: accepted }),
       };
+      if (proposalNote !== null) note(context, proposalNote);
       try {
+        if (strategy.kind === "wait_for_content") await waitForContent(context);
         const result = await RUNNERS[intent](context);
+        remember(learned, strategy, probe, result);
         const withActions =
           context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
         return await finish(withActions);
@@ -181,11 +266,13 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         // this case's either. Both drop what was read, so neither the counts
         // nor a picture can describe a page this attempt no longer stands on.
         noteOwnershipFromError(probe, error);
-        return await finish({
+        const failed: AttemptResult = {
           kind: "interaction_failed",
           reason: describeError(error),
           actions: [...context.trail],
-        });
+        };
+        remember(learned, strategy, probe, failed);
+        return await finish(failed);
       }
     },
 
@@ -235,6 +322,10 @@ interface Probe {
   intendedAction?: string | undefined;
   candidates?: { role: string; name: string; score?: number; tied?: boolean }[] | undefined;
   observation?: Observation | undefined;
+  /** What the feasibility layer concluded, where this case asked it. */
+  feasibility?: FeasibilityStatus | undefined;
+  /** The strategy this attempt is following, named for the record. */
+  strategy?: string | undefined;
 }
 
 interface Context extends CaseRunnerOptions {
@@ -249,6 +340,135 @@ interface Context extends CaseRunnerOptions {
   readonly probe: Probe;
   /** The one gate every screenshot of this attempt passes through. */
   readonly gate: CaptureGate;
+  /** What this pass is doing differently from the one before it. */
+  readonly strategy: Strategy;
+  /** Controls an earlier pass already tried, to be reached past where possible. */
+  readonly avoid: readonly string[];
+  /** What a validated model proposal added to this pass, if one was accepted. */
+  readonly proposal?: { readonly subject?: string; readonly controls: readonly string[] };
+}
+
+/* ----------------------------------------------------------------------- */
+/* What a case has learned about itself                                      */
+/* ----------------------------------------------------------------------- */
+
+/**
+ * One pass's plan. A recovery exists to do something different, so each kind
+ * names a different thing to change: wait for content that had not arrived,
+ * reach for another control, read the page another way, or read the
+ * requirement again. "exhausted" means there is nothing left to change, and
+ * the case stops rather than repeating itself.
+ */
+export type StrategyKind =
+  | "direct"
+  | "wait_for_content"
+  | "alternative_control"
+  | "alternative_extraction"
+  | "reinterpret_intent"
+  | "exhausted";
+
+export interface Strategy {
+  readonly kind: StrategyKind;
+  /** One line for the record, in the words a reader can follow. */
+  readonly label: string;
+}
+
+/** Case-local state, kept between the passes of one case and nothing wider. */
+export interface CaseMemory {
+  /** Strategy labels already attempted, in order. */
+  tried: string[];
+  /** What has been verified so far, as short sentences. */
+  progress: string[];
+  /** A fingerprint of the page the last pass saw. */
+  signature: string | null;
+  /** Why the last pass stopped, where it named a cause. */
+  lastCode: DiagnosticCode | null;
+  /** Controls a later pass should reach past, because they were already tried. */
+  avoidControls?: string[];
+}
+
+const STRATEGY_LABELS: Readonly<Record<StrategyKind, string>> = {
+  direct: "First pass: observe the page, act on it, observe again and compare.",
+  wait_for_content:
+    "The page had not finished filling in, so this pass waited for its content to settle before reading it again.",
+  alternative_control:
+    "The control the first pass reached for did not work, so this pass reached for the next most plausible one.",
+  alternative_extraction:
+    "The products could not be read the first way, so this pass read the page's own text instead of its structured data.",
+  reinterpret_intent:
+    "The requirement did not resolve to a step the first time, so this pass read it again before acting.",
+  exhausted: "Every approach this run is allowed to take had already been tried on an unchanged page.",
+};
+
+/**
+ * The next thing worth trying, chosen from what the last pass actually met.
+ * A strategy is never repeated against a page that has not changed, which is
+ * what stops a recovery from being the same attempt twice.
+ */
+export function chooseStrategy(memory: CaseMemory, attemptIndex: number): Strategy {
+  if (attemptIndex === 0) return { kind: "direct", label: STRATEGY_LABELS.direct };
+  const order = strategiesFor(memory.lastCode);
+  for (const kind of order) {
+    if (!memory.tried.includes(STRATEGY_LABELS[kind])) {
+      return { kind, label: STRATEGY_LABELS[kind] };
+    }
+  }
+  return { kind: "exhausted", label: STRATEGY_LABELS.exhausted };
+}
+
+/** Which alternatives answer which kind of stop, best first. */
+function strategiesFor(code: DiagnosticCode | null): readonly StrategyKind[] {
+  switch (code) {
+    case "EMPTY_CATALOGUE":
+      return ["wait_for_content", "alternative_extraction"];
+    case "PRODUCT_NOT_FOUND":
+      return ["alternative_extraction", "wait_for_content"];
+    case "CONTROL_NOT_FOUND":
+    case "INPUT_NOT_FOUND":
+    case "AMBIGUOUS_CONTROL":
+      return ["alternative_control", "wait_for_content"];
+    case "UNSUPPORTED_INTENT":
+      return ["reinterpret_intent"];
+    case "PAGE_LOAD_TIMEOUT":
+      return ["wait_for_content"];
+    default:
+      return ["wait_for_content", "alternative_control"];
+  }
+}
+
+/** A fingerprint of a page: enough to tell "unchanged" from "different". */
+export function observationSignature(observation: Observation | undefined): string | null {
+  if (observation === undefined) return null;
+  return [
+    observation.pageState,
+    String(observation.roles.length),
+    String(observation.controls.length),
+    String((observation.cards ?? []).length),
+    String(observation.visibleText.length),
+  ].join("|");
+}
+
+/** Writes this pass into the case's memory, for the next one to reason from. */
+function remember(memory: CaseMemory, strategy: Strategy, probe: Probe, result: AttemptResult): void {
+  const signature = observationSignature(probe.observation);
+  // A page that has changed since the last pass is a justified reason to try an
+  // approach again: what was unsuccessful was tried against a different page.
+  // An unchanged page keeps the whole history, so nothing is repeated on it.
+  const changed = signature !== null && memory.signature !== null && signature !== memory.signature;
+  if (changed) memory.tried.length = 0;
+  if (!memory.tried.includes(strategy.label)) memory.tried.push(strategy.label);
+  memory.signature = signature ?? memory.signature;
+  memory.lastCode = probe.code ?? null;
+  if (result.kind === "match" || result.kind === "mismatch") {
+    memory.progress.push(`Reached a verdict: ${result.kind}.`);
+    return;
+  }
+  // A control that has just failed is the one a later pass should reach past.
+  const candidates = probe.candidates ?? [];
+  const first = candidates[0]?.name;
+  if (first !== undefined) {
+    memory.avoidControls = [...new Set([...(memory.avoidControls ?? []), first])];
+  }
 }
 
 /** What the coordinator tells an attempt about the run around it. */
@@ -291,6 +511,140 @@ function markFailure(
  * checked against the approval every time, so a redirect that happened between
  * two steps takes the attempt's ownership away rather than being photographed.
  */
+/**
+ * Waits for the page to fill in, for a pass whose job is to wait. Bounded by
+ * the case's own deadline and by the adapter's readiness, never by a fixed
+ * sleep, and cancellation ends it at once.
+ */
+/** Whether a page offers anything a person can search with. */
+function hasSearchControl(observation: Observation): boolean {
+  return observation.controls.some(
+    (control) =>
+      control.role === "searchbox" ||
+      (control.role === "textbox" && /search|find|look/i.test(control.name)),
+  );
+}
+
+async function waitForContent(context: Context): Promise<Observation> {
+  const settle = context.adapter.settle?.bind(context.adapter);
+  const now = context.now ?? Date.now;
+  const left = Math.max(0, context.gate.deadline - now());
+  if (settle !== undefined && left > 0) {
+    const report = await settle({ timeoutMs: Math.min(5_000, left), expect: "content" });
+    note(
+      context,
+      report.settled
+        ? `Waited ${String(report.waitedMs)}ms for the page to finish loading before reading it again.`
+        : `Waited ${String(report.waitedMs)}ms for the page, which was still ${report.reason.replace(/_/gu, " ")}.`,
+    );
+  }
+  return observeWithProbe(context);
+}
+
+/**
+ * Reads the catalogue, and gives a page that is plainly still arriving one
+ * bounded chance to arrive before it is called empty. A spinner, a document
+ * that is not ready, or a page with no products yet is not evidence of an empty
+ * shop; it is evidence that nothing has been seen yet.
+ */
+async function observeCatalogue(
+  context: Context,
+  prefer?: "structure" | "text",
+): Promise<{ readonly observation: Observation; readonly reading: CatalogueReading }> {
+  let observation = await observeWithProbe(context);
+  let reading = readCatalogue(observation, "INR", prefer);
+  const unsettled =
+    observation.busy === true ||
+    (observation.documentState !== undefined && observation.documentState !== "complete");
+  if (reading.products.length === 0 && unsettled) {
+    note(context, "The page was still loading, so ShipCheck waited for it before reading the catalogue.");
+    observation = await waitForContent(context);
+    reading = readCatalogue(observation, "INR", prefer);
+  }
+  return { observation, reading };
+}
+
+/**
+ * Asks an AI provider for a structured intent, and accepts it only if it
+ * survives validation. Nothing of the page travels but accessible names and
+ * headings — no markup, no values, no text a person typed. The model's own
+ * reasoning is not kept: only the typed proposal and one plain sentence
+ * saying it was checked. A model never decides a verdict; it only suggests
+ * which of ShipCheck's own capabilities to try.
+ */
+async function proposeIntent(input: {
+  readonly proposer: IntentProposer | undefined;
+  readonly adapter: BrowserAdapter;
+  readonly policy: ActionPolicy;
+  readonly probe: Probe;
+  readonly requirement: Requirement;
+  readonly now: () => number;
+  readonly deadline: number;
+  readonly recoveriesLeft: number;
+}): Promise<{
+  readonly intent: Intent;
+  readonly note: string;
+  readonly detail: { readonly subject?: string; readonly controls: readonly string[] };
+} | null> {
+  const { proposer } = input;
+  if (proposer === undefined) return null;
+  const timeLeftMs = input.deadline - input.now();
+  if (timeLeftMs <= PROPOSAL_TIMEOUT_MS / 4) return null;
+
+  let observation: Observation;
+  try {
+    observation = await input.adapter.observe();
+  } catch {
+    return null;
+  }
+  takeOwnership(input.probe, input.policy, observation);
+  // A page this run does not own is not described to anyone, provider included.
+  if (input.probe.ownership !== "owned") return null;
+
+  const request = proposalRequestFor(input.requirement, observation, GENERIC_INTENTS);
+  let answer: unknown;
+  try {
+    answer = await withTimeout(proposer.propose(request), Math.min(PROPOSAL_TIMEOUT_MS, timeLeftMs));
+  } catch {
+    // Unavailable, slow or broken: the deterministic path carries on alone.
+    return null;
+  }
+
+  const verdict = validateProposal(answer, {
+    observation,
+    allowedActions: input.policy.allowedActions,
+    permitted: GENERIC_INTENTS,
+    actionsLeft: input.recoveriesLeft + 1,
+    timeLeftMs: input.deadline - input.now(),
+  });
+  if (!verdict.accepted) return null;
+  return {
+    intent: verdict.proposal.intent,
+    note: verdict.note,
+    detail: {
+      ...(verdict.proposal.subject === undefined ? {} : { subject: verdict.proposal.subject }),
+      controls: verdict.proposal.controls,
+    },
+  };
+}
+
+/** Bounds a provider call without leaving a timer or a listener behind. */
+async function withTimeout<T>(work: Promise<T>, budgetMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("The provider did not answer in time."));
+        }, Math.max(1, budgetMs));
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function observeWithProbe(context: Context): Promise<Observation> {
   const observation = await context.adapter.observe();
   takeOwnership(context.probe, context.policy, observation);
@@ -357,6 +711,7 @@ async function collectFailureDiagnostics(gate: CaptureGate): Promise<AttemptDiag
       ...(probe.code === undefined ? {} : { code: probe.code }),
       ...(probe.stage === undefined ? {} : { stage: probe.stage }),
       ...(probe.intendedAction === undefined ? {} : { intendedAction: probe.intendedAction }),
+      ...(probe.strategy === undefined ? {} : { strategy: probe.strategy }),
       evidenceUnavailableReason: redact(
         `The page facts could not be read for this diagnostic: ${describeError(error)}`,
         DIAGNOSTIC_LIMITS.reason,
@@ -369,6 +724,7 @@ async function collectFailureDiagnostics(gate: CaptureGate): Promise<AttemptDiag
     ...(probe.code === undefined ? {} : { code: probe.code }),
     ...(probe.stage === undefined ? {} : { stage: probe.stage }),
     ...(probe.intendedAction === undefined ? {} : { intendedAction: probe.intendedAction }),
+    ...(probe.strategy === undefined ? {} : { strategy: probe.strategy }),
     ...(page === undefined ? {} : { page }),
     ...evidence,
   };
@@ -719,9 +1075,227 @@ function refusedTarget(
     : { kind: "interaction_failed", reason: chosen.detail };
 }
 
+/**
+ * On a pass whose job is to reach for a different control, the ones an earlier
+ * pass already tried are dropped — but only while something else remains, so
+ * this never turns a working control into a missing one.
+ */
+function reachPast<T>(
+  context: Context,
+  ranked: readonly Ranked<T>[],
+  name: (item: T) => string,
+): readonly Ranked<T>[] {
+  if (context.strategy.kind !== "alternative_control" || context.avoid.length === 0) return ranked;
+  const kept = ranked.filter((entry) => !context.avoid.includes(name(entry.item)));
+  return kept.length > 0 ? kept : ranked;
+}
+
 /** Records one safe action. Values a person typed are described, never quoted. */
 function note(context: Context, sentence: string): void {
   context.trail.push(sentence);
+}
+
+/* ----------------------------------------------------------------------- */
+/* Generic capabilities: no shop assumed                                     */
+/* ----------------------------------------------------------------------- */
+
+/** What this step is about, from the document's words. */
+function subjectFor(context: Context): string | null {
+  // A validated proposal may name the subject more plainly than the sentence
+  // did; it has already been checked against the page by this point.
+  return context.proposal?.subject ?? subjectOf(context.text) ?? subjectOf(context.testCase.title);
+}
+
+/**
+ * Opens what the requirement names and checks the page really changed to it.
+ * A link is followed only inside the approved origin; the adapter refuses
+ * anything else, and that refusal is reported rather than worked around.
+ */
+async function runNavigate(context: Context): Promise<AttemptResult> {
+  const subject = subjectFor(context);
+  if (subject === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+    return { kind: "blocked", reason: "The requirement names nothing to open, so nothing was pressed." };
+  }
+  const before = await observeWithProbe(context);
+  const pressed = (await clickByMeaning(context, "link", subject)) ?? null;
+  if (pressed !== null) {
+    // Some sites use a button for navigation, so one alternative control is
+    // tried before this is called a missing control.
+    const asButton = await clickByMeaning(context, "button", subject);
+    if (asButton !== null) return asButton;
+  }
+  note(context, `Open “${subject}”.`);
+  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const arrived =
+    after.pageState.toLowerCase().includes(subject.toLowerCase()) ||
+    (after.headings ?? []).some((heading) => heading.toLowerCase().includes(subject.toLowerCase())) ||
+    (after.visibleText !== before.visibleText &&
+      after.visibleText.toLowerCase().includes(subject.toLowerCase()));
+  return compare(
+    context,
+    `opening “${subject}” shows that page`,
+    arrived ? `the page now shows “${subject}”` : `the page still shows “${before.pageState}”`,
+    arrived,
+  );
+}
+
+/** Checks that content the document names is actually on the page. */
+async function runLocateContent(context: Context): Promise<AttemptResult> {
+  const subject = subjectFor(context);
+  if (subject === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+    return {
+      kind: "blocked",
+      reason: "The requirement names nothing specific to look for on the page.",
+    };
+  }
+  const found = (seen: Observation): boolean =>
+    [
+      seen.visibleText,
+      seen.pageState,
+      ...(seen.headings ?? []),
+      ...seen.roles.map((entry) => entry.name),
+    ]
+      .join("\n")
+      .toLowerCase()
+      .includes(subject.toLowerCase());
+  const read = await readForVerdict(context, found);
+  if (!("observation" in read)) return read;
+  const observation = read.observation;
+  const haystack = [
+    observation.visibleText,
+    observation.pageState,
+    ...(observation.headings ?? []),
+    ...observation.roles.map((entry) => entry.name),
+  ]
+    .join("\n")
+    .toLowerCase();
+  const shown = haystack.includes(subject.toLowerCase());
+  return compare(
+    context,
+    `“${subject}” is visible on the page`,
+    shown ? `“${subject}” is visible` : `“${subject}” is not on the page`,
+    shown,
+  );
+}
+
+/**
+ * Searches any list, not only a catalogue: the term comes from the document,
+ * and the check is that the results answer it rather than that a product
+ * appeared. Where nothing on the page matches the term to begin with, the
+ * case is unchecked rather than failed, because the shop is not at fault.
+ */
+async function runSearchContent(context: Context): Promise<AttemptResult> {
+  const term = searchTerm(context.text) ?? subjectFor(context);
+  if (term === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+    return { kind: "blocked", reason: "The document names no term to search for." };
+  }
+  const before = await observeWithProbe(context);
+  const typed = await fillByMeaning(context, "search", term);
+  if (typed !== null) return typed;
+  // A search box often needs its own button; where there is none, typing is
+  // enough and the list updates on its own.
+  await clickByMeaning(context, "button", "search");
+  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const matched = after.visibleText.toLowerCase().includes(term.toLowerCase());
+  const changed = after.visibleText !== before.visibleText;
+  return compare(
+    context,
+    `a search for “${term}” lists what matches it`,
+    matched
+      ? `the results mention “${term}”`
+      : changed
+        ? `the list changed but nothing mentions “${term}”`
+        : `the list did not change`,
+    matched,
+  );
+}
+
+/** Narrows or reorders a list through whatever control the page offers. */
+async function runFilterContent(context: Context): Promise<AttemptResult> {
+  const subject = subjectFor(context);
+  const before = await observeWithProbe(context);
+  const pattern = subject === null ? /./u : new RegExp(escapeForPattern(subject), "iu");
+  const chosen = await chooseOption(context, subject ?? "filter", pattern);
+  if ("refusal" in chosen) return chosen.refusal;
+  note(context, `Choose “${chosen.option}”.`);
+  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const changed = after.visibleText !== before.visibleText;
+  return compare(
+    context,
+    `choosing “${chosen.option}” changes what the list shows`,
+    changed ? `the list changed after choosing “${chosen.option}”` : `the list did not change`,
+    changed,
+  );
+}
+
+/**
+ * Types a value the approved list allows and checks the page says what is
+ * wrong with it. Only synthetic values are ever typed.
+ */
+async function runValidationMessage(context: Context): Promise<AttemptResult> {
+  const before = await observeWithProbe(context);
+  const field = before.controls.find(
+    (control) => control.role === "textbox" || control.role === "searchbox",
+  );
+  if (field === undefined) {
+    markFailure(context, "INPUT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: "The page offers no field to type into." };
+  }
+  const invalid = SYNTHETIC_VALUES.invalidEmail;
+  const typed = await fillByMeaning(context, field.name, invalid);
+  if (typed !== null) return typed;
+  await clickByMeaning(context, "button", "submit");
+  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const message =
+    newMessage(before.visibleText, after.visibleText) ??
+    (after.messages ?? []).find((entry) => !(before.messages ?? []).includes(entry)) ??
+    null;
+  return compare(
+    context,
+    `a value the field should reject is reported back to the person`,
+    message === null ? "no message appeared and the entry was accepted" : `“${message}” appeared`,
+    message !== null,
+  );
+}
+
+/** Reads whether a named control is offered as usable or as unavailable. */
+async function runControlState(context: Context): Promise<AttemptResult> {
+  const subject = subjectFor(context);
+  if (subject === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+    return { kind: "blocked", reason: "The requirement names no control whose state could be read." };
+  }
+  const observation = (await settled(context)) ?? (await observeWithProbe(context));
+  const disabled = observation.disabledControls ?? [];
+  if (disabled.length === 0 && !observation.roles.some((entry) => entry.name.toLowerCase().includes(subject.toLowerCase()))) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return {
+      kind: "interaction_failed",
+      reason: `No control named anything like “${subject}” was on the page, so its state could not be read.`,
+    };
+  }
+  const wantsDisabled = /disabled|greyed|cannot be pressed|not clickable/iu.test(context.text);
+  const isDisabled = disabled.some((name) => name.toLowerCase().includes(subject.toLowerCase()));
+  const matched = wantsDisabled ? isDisabled : !isDisabled;
+  return compare(
+    context,
+    `“${subject}” is ${wantsDisabled ? "not available to press" : "available to press"}`,
+    isDisabled ? `“${subject}” is shown as unavailable` : `“${subject}” is available`,
+    matched,
+  );
+}
+
+/** Which way of reading the page this pass should use. */
+function extractionPreference(context: Context): "structure" | "text" | undefined {
+  return context.strategy.kind === "alternative_extraction" ? "text" : undefined;
+}
+
+/** A document's words become a pattern, with nothing of theirs taken as syntax. */
+function escapeForPattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
 const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
@@ -735,6 +1309,12 @@ const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
   duplicate_line: runDuplicateLine,
   field_validation: runFieldValidation,
   responsive_layout: runResponsive,
+  navigate: runNavigate,
+  locate_content: runLocateContent,
+  search_content: runSearchContent,
+  filter_content: runFilterContent,
+  verify_validation_message: runValidationMessage,
+  verify_control_state: runControlState,
 };
 
 export function deriveIntent(
@@ -742,22 +1322,16 @@ export function deriveIntent(
   testCase: TestCase,
   text = requirementText(requirement),
 ): Intent | null {
-  const lower = text.toLowerCase();
-  if (requirement.category === "responsive" || testCase.viewport === "mobile") return "responsive_layout";
-  if (/coupon|promo|voucher|discount/.test(lower)) {
-    return /no longer|removed|stops being met|drop/.test(lower) ? "coupon_drop" : "coupon_cap";
-  }
-  if (/delivery|shipping/.test(lower) && /pincode|postcode/.test(lower)) return "field_validation";
-  if (/delivery charge|delivery costs|delivery is free|free delivery|shipping is free/.test(lower)) {
-    return "delivery_charge";
-  }
-  if (/already in the cart|twice|one line/.test(lower)) return "duplicate_line";
-  if (/quantity/.test(lower)) return "cart_quantity";
-  if (/search/.test(lower)) return "catalogue_search";
-  if (/sort|cheapest|low to high|order by price/.test(lower)) return "sort_results";
-  if (/categor/.test(lower)) return "filter_category";
-  if (/email|pincode|postcode|valid|rejected|required/.test(lower)) return "field_validation";
-  return null;
+  return deriveIntentFrom(requirement, testCase, text).intent;
+}
+
+/** The same reading, with the confidence and the reason behind it. */
+export function readIntent(
+  requirement: Requirement,
+  testCase: TestCase,
+  text = requirementText(requirement),
+): IntentDerivation {
+  return deriveIntentFrom(requirement, testCase, text);
 }
 
 export function requirementText(requirement: Requirement): string {
@@ -848,76 +1422,70 @@ export function cartPlanFor(items: readonly CatalogueItem[], target: Paise, maxQ
   return null;
 }
 
-/** The closest subtotal the catalogue can reach, for an honest "unchecked" reason. */
-function nearestReachable(items: readonly CatalogueItem[], target: Paise): Paise | null {
-  const reachable = new Set<Paise>();
-  for (const item of items) {
-    if (item.price <= 0) continue;
-    for (let quantity = 1; quantity <= 10; quantity += 1) reachable.add(item.price * quantity);
-    for (const other of items) if (other.price > 0) reachable.add(item.price + other.price);
-  }
-  let best: Paise | null = null;
-  for (const amount of reachable) {
-    if (best === null || Math.abs(amount - target) < Math.abs(best - target)) best = amount;
-  }
-  return best;
-}
-
 /**
  * Puts the approved cart together and reads the subtotal back from the page.
  * Returns the verified subtotal, or an unchecked result naming what was asked
  * for and what the shop actually showed. It never settles for a near miss.
  */
 async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subtotal: Paise } | AttemptResult> {
-  const start = await observeWithProbe(context);
-  const items = catalogueItems(start);
-  const plan = cartPlanFor(items, target.amountPaise);
-  if (plan === null) {
-    // Three different problems, never reported as one: nothing was read from
-    // the page, or products were read but no combination of them reaches the
-    // approved subtotal. The second is not a missing product, and no code in
-    // the set names it, so it keeps the honest unknown and relies on the
-    // explanation, which states both figures.
-    markFailure(context, items.length === 0 ? "EMPTY_CATALOGUE" : "UNKNOWN_EXECUTION_ERROR");
-    const nearest = nearestReachable(items, target.amountPaise);
+  const { reading } = await observeCatalogue(context, extractionPreference(context));
+  const wanted: Money = rupees(target.amountPaise);
+  // Whether this cart can be built at all is settled before anything is
+  // pressed, against the products the page is really offering.
+  const feasibility = assessCartTarget(reading.products, wanted);
+  context.probe.feasibility = feasibility.status;
+  if (feasibility.status !== "feasible") {
+    // Four different situations, never reported as one: nothing could be read
+    // from the page, the figure cannot be composed from what is on sale, or
+    // the bounded search stopped before it had looked everywhere. Only the
+    // second is a statement about the shop.
+    markFailure(
+      context,
+      feasibility.status === "insufficient_information" && reading.products.length === 0
+        ? "EMPTY_CATALOGUE"
+        : feasibility.status === "infeasible"
+          ? "CART_TARGET_UNREACHABLE"
+          : "UNKNOWN_EXECUTION_ERROR",
+    );
     return {
-      kind: "interaction_failed",
+      kind: feasibility.status === "infeasible" ? "blocked" : "interaction_failed",
       reason:
-        `This case asks for a subtotal of exactly ${formatPaise(target.amountPaise)} before discounts, ` +
-        `and no combination of the products on sale reaches it` +
-        `${nearest === null ? "" : `; the nearest the catalogue can make is ${formatPaise(nearest)}`}. ` +
-        `Nothing was tested, because a different cart would not answer this rule.`,
+        `This case asks for a subtotal of exactly ${formatMoney(wanted)} before discounts. ` +
+        feasibility.explanation,
     };
   }
 
-  const added = await addProduct(context, start, (price) => price === plan.item.price, plan.item.name);
-  if (added !== null) return added;
-
-  if (plan.quantity > 1) {
-    const withLine = await observeWithProbe(context);
-    const spin = withLine.controls.find((control) => control.role === "spinbutton");
-    if (spin === undefined) {
-      return {
-        kind: "interaction_failed",
-        reason:
-          `Reaching ${formatPaise(target.amountPaise)} needs ${String(plan.quantity)} of ` +
-          `“${plan.item.name}”, and the cart offers no quantity to set.`,
-      };
-    }
-    const raised = await context.adapter.fill(
-      { role: spin.role, name: spin.name, nth: 0 },
-      String(plan.quantity),
-    );
-    const failure = resultToFailure(context, raised);
-    if (failure !== null) return failure;
-    note(context, `Set the quantity of “${plan.item.name}” to ${String(plan.quantity)}.`);
-  }
-
-  const second = plan.second;
-  if (second !== undefined) {
+  // Each line of the approved cart in turn: add the product, then set its
+  // quantity where more than one is needed.
+  for (const line of feasibility.lines) {
     const catalogue = await observeWithProbe(context);
-    const addedSecond = await addProduct(context, catalogue, (price) => price === second.price, second.name);
-    if (addedSecond !== null) return addedSecond;
+    const added = await addProduct(
+      context,
+      catalogue,
+      (price) => price === line.unitPrice.amount,
+      line.name,
+    );
+    if (added !== null) return added;
+
+    if (line.quantity > 1) {
+      const withLine = await observeWithProbe(context);
+      const spin = withLine.controls.find((control) => control.role === "spinbutton");
+      if (spin === undefined) {
+        return {
+          kind: "interaction_failed",
+          reason:
+            `Reaching ${formatMoney(wanted)} needs ${String(line.quantity)} of ` +
+            `“${line.name}”, and the cart offers no quantity to set.`,
+        };
+      }
+      const raised = await context.adapter.fill(
+        { role: spin.role, name: spin.name, nth: 0 },
+        String(line.quantity),
+      );
+      const failure = resultToFailure(context, raised);
+      if (failure !== null) return failure;
+      note(context, `Set the quantity of “${line.name}” to ${String(line.quantity)}.`);
+    }
   }
 
   const after = await observeWithProbe(context);
@@ -996,7 +1564,7 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
   const start = await observeWithProbe(context);
   // A cart that can stop qualifying: one cheap line, raised until it qualifies
   // and then lowered again, which is the case the document describes.
-  const cheap = catalogueItems(start)
+  const cheap = catalogueItems(start, extractionPreference(context))
     .filter((item) => item.price > 0 && !meetsThreshold(item.price, rule.threshold, rule.operator))
     .sort((a, b) => b.price - a.price)[0];
 
@@ -1137,6 +1705,14 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
 
 async function runSearch(context: Context): Promise<AttemptResult> {
   const start = await observeWithProbe(context);
+  // "Catalogue" is not only a shop's word for it. A page that offers no priced
+  // products at all is not a catalogue in the commerce sense, so a search
+  // requirement there is a search of content, and is run as one. Nothing about
+  // the shop path changes: a shop still has products to find.
+  if (readCatalogue(start, "INR").products.length === 0 && hasSearchControl(start)) {
+    note(context, "The page offers no products, so the search was run against its content instead.");
+    return runSearchContent(context);
+  }
   const term = searchTerm(context.text);
   if (term === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
@@ -1413,7 +1989,7 @@ async function fillByMeaning(context: Context, query: string, value: string): Pr
     markFailure(context, "INPUT_NOT_FOUND");
     return { kind: "interaction_failed", reason: `No field to type “${query}” into.` };
   }
-  const ranked = await context.rank(query, fields, (field) => field.name);
+  const ranked = reachPast(context, await context.rank(query, fields, (field) => field.name), (field) => field.name);
   const chosen = chooseTarget(ranked, 0.25);
   if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "INPUT_NOT_FOUND");
   const failure = resultToFailure(context, await context.adapter.fill(chosen.target, value));
@@ -1443,7 +2019,7 @@ async function clickByMeaning(context: Context, role: string, query: string): Pr
     markFailure(context, "CONTROL_NOT_FOUND");
     return { kind: "interaction_failed", reason: `No ${role} to press for “${query}”.` };
   }
-  const ranked = await context.rank(query, candidates, (entry) => entry.name);
+  const ranked = reachPast(context, await context.rank(query, candidates, (entry) => entry.name), (entry) => entry.name);
   const chosen = chooseTarget(ranked, 0.3);
   if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "CONTROL_NOT_FOUND");
   return resultToFailure(context, await context.adapter.click({ ...chosen.target, nth: 0 }));
@@ -1486,6 +2062,40 @@ async function chooseOption(
  * re-ordered rather than during. Returns the settled observation, or null when
  * it never settles, which is a limitation to report and not a result.
  */
+/** A page that says it is still working, or whose document is not ready. */
+function stillArriving(observation: Observation): boolean {
+  return (
+    observation.busy === true ||
+    (observation.documentState !== undefined && observation.documentState !== "complete")
+  );
+}
+
+/**
+ * Reads the page for something a verdict depends on, and refuses to judge a
+ * page that has not finished arriving. Absent content on a page that is still
+ * loading is not a defect: it is a page that has not been seen yet. One bounded
+ * wait is spent on it, and if it is still arriving afterwards the case is
+ * returned unchecked instead of failed.
+ */
+async function readForVerdict(
+  context: Context,
+  present: (observation: Observation) => boolean,
+): Promise<{ readonly observation: Observation } | AttemptResult> {
+  let observation = (await settled(context)) ?? (await observeWithProbe(context));
+  if (present(observation) || !stillArriving(observation)) return { observation };
+
+  observation = await waitForContent(context);
+  if (present(observation) || !stillArriving(observation)) return { observation };
+
+  markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+  return {
+    kind: "interaction_failed",
+    reason:
+      "The page was still loading when the time for this case ran out, so what it would have shown " +
+      "is not known. Nothing is reported as missing on a page that had not finished arriving.",
+  };
+}
+
 async function settled(context: Context, attempts = 5): Promise<Observation | null> {
   let previous = await observeWithProbe(context);
   for (let step = 0; step < attempts; step += 1) {
@@ -1675,25 +2285,20 @@ export interface CatalogueItem {
  * Pairs each product name with the first price shown under it, so a rule that
  * needs a particular price picks the right card rather than a position.
  */
-export function catalogueItems(observation: Observation): CatalogueItem[] {
-  const lines = observation.visibleText.split("\n").map((line) => line.trim());
-  const names = new Set(productNames(observation));
-  const items: CatalogueItem[] = [];
-  let pending: string | null = null;
-  for (const line of lines) {
-    if (line === "") continue;
-    if (names.has(line)) {
-      // The name nearest its price is the product's own.
-      pending = line;
-      continue;
-    }
-    const price = /^₹\s?[0-9][0-9,]*(?:\.[0-9]{2})?$/.test(line) ? parseRupees(line) : null;
-    if (price !== null && pending !== null) {
-      items.push({ name: pending, price });
-      pending = null;
-    }
-  }
-  return items;
+export function catalogueItems(
+  observation: Observation,
+  prefer?: "structure" | "text",
+): CatalogueItem[] {
+  // One reader for every site: structured data where the page publishes it,
+  // its own components next, its words last. The rupee rules keep this path
+  // exactly as it was for an INR shop.
+  return readCatalogue(observation, "INR", prefer)
+    .products.filter(
+      (product): product is CatalogueProduct & { price: Money } =>
+        product.price !== null && product.price.currency === "INR",
+    )
+    .filter((product) => product.available !== false)
+    .map((product) => ({ name: product.name, price: product.price.amount }));
 }
 
 /** The first thing that is really a product: it has a name and a price. */

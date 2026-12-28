@@ -1,0 +1,29 @@
+/** Serves the cross-site fixtures on one origin, for tests only. */
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env["SITES_PORT"] ?? "4326");
+
+/** Only these five pages are served, by exact name. */
+const PAGES = new Set(["usd", "eur", "js", "info", "ambiguous"]);
+
+createServer(async (request, response) => {
+  const path = new URL(request.url ?? "/", `http://127.0.0.1:${String(port)}`).pathname;
+  const name = path.replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!PAGES.has(name)) {
+    response.writeHead(404, { "content-type": "text/plain" }).end("not found");
+    return;
+  }
+  try {
+    const body = await readFile(join(here, "sites", `${name}.html`));
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(body);
+  } catch {
+    response.writeHead(404, { "content-type": "text/plain" }).end("not found");
+  }
+}).listen(port, "127.0.0.1", () => {
+  console.log(`cross-site fixtures on http://127.0.0.1:${String(port)}`);
+});

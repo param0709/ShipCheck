@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Meridian Outfitters</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; }
+      .spinner { color: #555; }
+      .product { border: 1px solid #ccc; padding: 10px; margin: 8px 0; max-width: 320px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site D. Nothing is in the HTML. The catalogue arrives later, announced by
+      a busy region, exactly as a client-rendered shop behaves. A reader that
+      looks once, at DOMContentLoaded, sees an empty shop that is not empty.
+    -->
+    <h1>Meridian Outfitters</h1>
+    <div id="app" aria-busy="true">
+      <p class="spinner" role="status">Loading the catalogue…</p>
+    </div>
+    <section id="cart" aria-label="Cart">
+      <h2>Cart</h2>
+      <ul id="lines"></ul>
+      <p>Subtotal: <span id="sub">₹0</span></p>
+    </section>
+
+    <script>
+      const PRODUCTS = [
+        { name: "Trail Flask", paise: 45_000 },
+        { name: "Summit Gloves", paise: 125_000 },
+        { name: "Ridge Pack", paise: 480_000 },
+      ];
+      const delay = Number(new URLSearchParams(location.search).get("delay") ?? "1200");
+      setTimeout(() => {
+        const app = document.getElementById("app");
+        app.innerHTML = "";
+        const ld = document.createElement("script");
+        ld.type = "application/ld+json";
+        ld.textContent = JSON.stringify(
+          PRODUCTS.map((product) => ({
+            "@context": "https://schema.org",
+            "@type": "Product",
+            name: product.name,
+            offers: {
+              "@type": "Offer",
+              price: (product.paise / 100).toFixed(2),
+              priceCurrency: "INR",
+              availability: "https://schema.org/InStock",
+            },
+          })),
+        );
+        document.head.append(ld);
+        for (const product of PRODUCTS) {
+          const card = document.createElement("div");
+          card.className = "product";
+          const title = document.createElement("h3");
+          title.textContent = product.name;
+          const price = document.createElement("p");
+          price.textContent = "₹" + (product.paise / 100).toLocaleString("en-IN");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = "Add to cart";
+          let sub = 0;
+          button.addEventListener("click", () => {
+            sub += product.paise;
+            const entry = document.createElement("li");
+            entry.textContent = product.name;
+            document.getElementById("lines").append(entry);
+            const current = Number(document.getElementById("sub").dataset.paise ?? "0") + product.paise;
+            document.getElementById("sub").dataset.paise = String(current);
+            document.getElementById("sub").textContent = "₹" + (current / 100).toLocaleString("en-IN");
+          });
+          card.append(title, price, button);
+          app.append(card);
+        }
+        app.setAttribute("aria-busy", "false");
+      }, delay);
+    </script>
+  </body>
+</html>

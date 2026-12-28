@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Westfield Public Library</title>
+    <style>
+      body { font-family: Georgia, serif; margin: 0; padding: 20px; }
+      .result { border-bottom: 1px solid #ddd; padding: 8px 0; }
+      .err { color: #b00; }
+      section { max-width: 560px; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site E. Not a shop at all: a library with navigation, a search, a filter
+      and a form that validates what it is given. There is nothing to buy and
+      no price anywhere, so every commerce capability is correctly unavailable
+      and only the generic ones apply.
+    -->
+    <header>
+      <h1>Westfield Public Library</h1>
+      <nav aria-label="Main">
+        <a href="#catalogue">Catalogue</a>
+        <a href="#events">Events</a>
+        <a href="#card">Get a card</a>
+      </nav>
+    </header>
+
+    <section id="catalogue">
+      <h2>Catalogue</h2>
+      <label for="q">Search the catalogue</label>
+      <input id="q" type="search" />
+      <label for="kind">Format</label>
+      <select id="kind">
+        <option value="all">Everything</option>
+        <option value="book">Books</option>
+        <option value="audio">Audiobooks</option>
+      </select>
+      <button type="button" id="find">Search</button>
+      <div id="results">
+        <div class="result" data-kind="book">
+          <input type="checkbox" id="r1" /><label for="r1">The Riverside Year</label>
+        </div>
+        <div class="result" data-kind="book">
+          <input type="checkbox" id="r2" /><label for="r2">Letters from Westfield</label>
+        </div>
+        <div class="result" data-kind="audio">
+          <input type="checkbox" id="r3" /><label for="r3">Night Walking, read by the author</label>
+        </div>
+        <div class="result" data-kind="audio">
+          <input type="checkbox" id="r4" /><label for="r4">A Short History of Bridges</label>
+        </div>
+      </div>
+      <p id="count">4 items</p>
+      <button type="button" id="reserve" disabled>Reserve selected</button>
+    </section>
+
+    <section id="events">
+      <h2>Events</h2>
+      <p>Reading group meets on Thursdays at 6pm in the Blue Room.</p>
+    </section>
+
+    <section id="card">
+      <h2>Get a card</h2>
+      <form id="join" novalidate>
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" />
+        <label for="postcode">Postcode</label>
+        <input id="postcode" name="postcode" type="text" />
+        <button type="submit" id="submit">Request a card</button>
+      </form>
+      <p class="err" id="message" role="alert"></p>
+    </section>
+
+    <script>
+      document.getElementById("find").addEventListener("click", () => {
+        const term = document.getElementById("q").value.trim().toLowerCase();
+        const kind = document.getElementById("kind").value;
+        let shown = 0;
+        for (const result of document.querySelectorAll(".result")) {
+          const matchesTerm = term === "" || result.textContent.toLowerCase().includes(term);
+          const matchesKind = kind === "all" || result.dataset.kind === kind;
+          result.hidden = !(matchesTerm && matchesKind);
+          if (!result.hidden) shown += 1;
+        }
+        document.getElementById("count").textContent = shown + " items";
+      });
+      for (const box of document.querySelectorAll("#results input[type=checkbox]")) {
+        box.addEventListener("change", () => {
+          const any = [...document.querySelectorAll("#results input[type=checkbox]")].some(
+            (entry) => entry.checked,
+          );
+          document.getElementById("reserve").disabled = !any;
+        });
+      }
+      document.getElementById("kind").addEventListener("change", () => {
+        document.getElementById("find").click();
+      });
+      document.getElementById("join").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const email = document.getElementById("email").value;
+        const message = document.getElementById("message");
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+          message.textContent = "Enter a valid email address.";
+          return;
+        }
+        message.textContent = "Thank you. Your card is on its way.";
+      });
+    </script>
+  </body>
+</html>

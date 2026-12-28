@@ -13,6 +13,9 @@ import {
   type CaptureOptions,
   type CaptureResult,
   type Observation,
+  type ProductCard,
+  type SettleOptions,
+  type SettleReport,
   type SemanticTarget,
   type Viewport,
 } from "@shipcheck/core";
@@ -25,6 +28,12 @@ const CREDENTIAL_FIELD = /password|otp|one-time/i;
  */
 /** Below this a capture cannot finish, so it is not begun. */
 const MIN_CAPTURE_MS = 50;
+
+/** How often readiness is re-read. Short enough to be bounded, not a sleep. */
+const POLL_MS = 120;
+
+/** The most a freshly opened page is given to finish arriving. */
+const OPEN_SETTLE_MS = 5_000;
 
 const EDITABLE = [
   'input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])',
@@ -93,6 +102,11 @@ export class PlaywrightAdapter implements BrowserAdapter {
       await this.#page.goto("about:blank");
       throw new Error(landed.detail);
     }
+
+    // `domcontentloaded` is where a client-rendered page is emptiest, so the
+    // page is given a bounded chance to finish arriving before anyone reads it.
+    // This is readiness, not a sleep: it returns as soon as the page is still.
+    await this.settle({ timeoutMs: OPEN_SETTLE_MS, expect: "content" });
   }
 
   async reset(): Promise<void> {
@@ -145,7 +159,246 @@ export class PlaywrightAdapter implements BrowserAdapter {
       const visible = elements.filter(
         (element) => element.offsetParent !== null || element.tagName === "BODY",
       );
+      const capped = (value: string, length = 120): string => value.trim().slice(0, length);
+      const stockOf = (value: unknown): "in_stock" | "out_of_stock" | "unknown" | undefined => {
+        if (typeof value !== "string" || value.trim() === "") return undefined;
+        if (/out\s?of\s?stock|sold\s?out|unavailable|discontinued|backorder/i.test(value)) return "out_of_stock";
+        if (/in\s?stock|instock|available|limited|preorder/i.test(value)) return "in_stock";
+        return "unknown";
+      };
+      const PRICE =
+        /(?:(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b)[\s\u00a0]*[-+]?\d[\d.,]*)|(?:[-+]?\d[\d.,]*[\s\u00a0]*(?:[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY)\b))/i;
+      const seen = (element: HTMLElement): boolean =>
+        element.offsetParent !== null || getComputedStyle(element).position === "fixed";
+      /**
+       * The two figures a discounted card shows: what it costs now, and what it
+       * is said to have cost. A struck-through figure is never the selling
+       * price, so it is reported as the original and not as the price.
+       */
+      const STRUCK = "del, s, strike, [class*='was' i], [class*='old' i], [class*='strike' i], [class*='original' i]";
+      const pricesIn = (element: HTMLElement): { now: string | null; was: string | null } => {
+        const struck = new Set<string>();
+        for (const node of element.querySelectorAll<HTMLElement>(STRUCK)) {
+          const found = PRICE.exec(node.innerText ?? "");
+          if (found !== null) struck.add(capped(found[0], 40));
+        }
+        for (const node of element.querySelectorAll<HTMLElement>("*")) {
+          if (!/line-through/.test(getComputedStyle(node).textDecorationLine)) continue;
+          const found = PRICE.exec(node.innerText ?? "");
+          if (found !== null) struck.add(capped(found[0], 40));
+        }
+        const all = [...(element.innerText ?? "").matchAll(new RegExp(PRICE, "gi"))].map((found) =>
+          capped(found[0], 40),
+        );
+        const now = all.find((price) => !struck.has(price)) ?? null;
+        const was = all.find((price) => struck.has(price)) ?? null;
+        return { now, was };
+      };
+      const priceIn = (element: HTMLElement): string | null => pricesIn(element).now;
+      const nearestControl = (element: HTMLElement): string | null => {
+        const own = element.querySelector<HTMLElement>("button, [role='button'], a[href]");
+        if (own !== null) return capped(nameOf(own));
+        const sibling = element.parentElement?.querySelector<HTMLElement>("button, [role='button']");
+        return sibling === null || sibling === undefined ? null : capped(nameOf(sibling));
+      };
+
+      // How much structure a card really holds. An illustration can be a
+      // hundred SVG nodes and says nothing about whether this is a product.
+      const countStructure = (element: HTMLElement): number =>
+        element.querySelectorAll("*:not(svg):not(svg *):not(path):not(g)").length;
+
+      // Controls are never products, whatever they are nested in.
+      const furniture = new Set<string>();
+      for (const control of document.querySelectorAll<HTMLElement>("button, [role='button'], select, input")) {
+        const name = capped(nameOf(control));
+        if (name !== "") furniture.add(name);
+      }
+
+      // Layer one: what the page states about itself, in JSON-LD.
+      const stated: Array<Record<string, unknown>> = [];
+      for (const script of document.querySelectorAll("script[type='application/ld+json']")) {
+        const raw = script.textContent ?? "";
+        if (raw.length > 200_000) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          continue;
+        }
+        const queue: unknown[] = [parsed];
+        let steps = 0;
+        while (queue.length > 0 && steps < 500) {
+          steps += 1;
+          const node = queue.shift();
+          if (Array.isArray(node)) {
+            queue.push(...node);
+            continue;
+          }
+          if (node === null || typeof node !== "object") continue;
+          const record = node as Record<string, unknown>;
+          for (const key of ["@graph", "itemListElement", "item", "mainEntity", "hasPart"]) {
+            if (key in record) queue.push(record[key]);
+          }
+          const type = record["@type"];
+          const types = Array.isArray(type) ? type : [type];
+          if (types.some((entry) => typeof entry === "string" && /product/i.test(entry))) {
+            stated.push(record);
+          }
+        }
+      }
+      const offerOf = (record: Record<string, unknown>): Record<string, unknown> => {
+        const offers = record["offers"];
+        const first = Array.isArray(offers) ? offers[0] : offers;
+        return first !== null && typeof first === "object" ? (first as Record<string, unknown>) : {};
+      };
+      const jsonld = stated
+        .map((record) => {
+          const offer = offerOf(record);
+          const price = offer["price"] ?? record["price"];
+          const currency = offer["priceCurrency"] ?? record["priceCurrency"];
+          const availability = offer["availability"] ?? record["availability"];
+          const name = record["name"];
+          return {
+            name: typeof name === "string" ? capped(name) : "",
+            priceText:
+              price === undefined || price === null
+                ? undefined
+                : capped(`${typeof currency === "string" ? currency : ""} ${String(price)}`.trim(), 40),
+            availability: stockOf(availability),
+            source: "jsonld" as const,
+          };
+        })
+        .filter((entry) => entry.name !== "");
+
+      // Layer two: microdata attached to the elements themselves.
+      const microdata = [...document.querySelectorAll<HTMLElement>("[itemtype*='Product' i]")]
+        .map((scope) => {
+          const value = (property: string): string | undefined => {
+            const node = scope.querySelector<HTMLElement>(`[itemprop='${property}']`);
+            if (node === null) return undefined;
+            const content = node.getAttribute("content");
+            return capped(content ?? node.innerText ?? "", 60) || undefined;
+          };
+          const currency = value("priceCurrency");
+          const price = value("price");
+          return {
+            name: value("name") ?? "",
+            priceText: price === undefined ? undefined : capped(`${currency ?? ""} ${price}`.trim(), 40),
+            availability: stockOf(value("availability")),
+            controlName: nearestControl(scope) ?? undefined,
+            source: "microdata" as const,
+          };
+        })
+        .filter((entry) => entry.name !== "");
+
+      // Layer three: containers that name themselves as products, and then any
+      // repeated structure that holds a name and a price.
+      const named = [
+        ...document.querySelectorAll<HTMLElement>(
+          "[class*='product' i], [data-product], [data-testid*='product' i], [itemscope] article, li[class*='item' i]",
+        ),
+      ].filter((element) => seen(element) && countStructure(element) < 60);
+      const groups = new Map<string, HTMLElement[]>();
+      for (const element of document.querySelectorAll<HTMLElement>("li, article, tr, .card, [class*='card' i], div")) {
+        if (!seen(element)) continue;
+        if (countStructure(element) > 40) continue;
+        if (priceIn(element) === null) continue;
+        const parent = element.parentElement;
+        if (parent === null) continue;
+        const key = `${parent.tagName}:${String([...parent.children].indexOf(element) >= 0)}:${element.tagName}:${element.className.slice(0, 40)}`;
+        const bucket = groups.get(key) ?? [];
+        bucket.push(element);
+        groups.set(key, bucket);
+      }
+      const repeated: HTMLElement[] = [];
+      for (const bucket of groups.values()) {
+        if (bucket.length >= 2) repeated.push(...bucket);
+      }
+      const fromElements = (elements: readonly HTMLElement[], source: "container" | "card") =>
+        elements
+          .map((element) => {
+            const heading = element.querySelector<HTMLElement>(
+              "h1, h2, h3, h4, h5, h6, [role='heading'], [class*='title' i], [class*='name' i]",
+            );
+            const { now: price, was } = pricesIn(element);
+            // A row or a plain card carries no heading: the name is then the
+            // first piece of its own text that is neither the price nor a
+            // control, which is what a person reads as the product's name.
+            const fallback = (element.innerText ?? "")
+              .split(/[\n\t]+/u)
+              .map((line) => line.trim())
+              .find(
+                (line) =>
+                  line !== "" &&
+                  line.length < 70 &&
+                  line !== price &&
+                  !PRICE.test(line) &&
+                  !furniture.has(line),
+              );
+            const label = heading === null ? (fallback ?? "") : capped(heading.innerText ?? "");
+            return {
+              name: label,
+              priceText: price ?? undefined,
+              originalPriceText: was ?? undefined,
+              controlName: nearestControl(element) ?? undefined,
+              source,
+            };
+          })
+          .filter((entry) => entry.name !== "" && entry.priceText !== undefined);
+
+      const cards = [
+        ...jsonld,
+        ...microdata,
+        ...fromElements(named, "container"),
+        ...fromElements(repeated, "card"),
+      ].slice(0, 120);
+
+      const marks = new Set<string>();
+      for (const found of (document.body.innerText ?? "").matchAll(
+        /[₹$€£¥]|\b(?:INR|USD|EUR|GBP|AED|CAD|AUD|JPY|Rs\.?|Dhs\.?)\b/gi,
+      )) {
+        marks.add(found[0].toLowerCase());
+        if (marks.size >= 8) break;
+      }
+
+      const busyNodes = [
+        ...document.querySelectorAll<HTMLElement>(
+          "[aria-busy='true'], [role='progressbar'], [class*='spinner' i], [class*='loading' i], [data-loading='true']",
+        ),
+      ].filter(seen);
+
+      const messages = [
+        ...document.querySelectorAll<HTMLElement>(
+          "[role='alert'], [role='status'], [aria-live], [class*='error' i], [class*='invalid' i], [class*='message' i]",
+        ),
+      ]
+        .filter((element) => seen(element) && (element.innerText ?? "").trim() !== "")
+        .map((element) => capped(element.innerText, 200))
+        .slice(0, 20);
+
+      const disabledControls = [
+        ...document.querySelectorAll<HTMLElement>(
+          "button[disabled], input[disabled], select[disabled], textarea[disabled], [aria-disabled='true']",
+        ),
+      ]
+        .map((element) => capped(nameOf(element)))
+        .filter((name) => name !== "")
+        .slice(0, 30);
+
+      const headings = [...document.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6, [role='heading']")]
+        .filter(seen)
+        .map((element) => capped(element.innerText ?? ""))
+        .filter((name) => name !== "")
+        .slice(0, 30);
+
       return {
+        cards,
+        currencyMarks: [...marks],
+        busy: busyNodes.length > 0 || document.body.getAttribute("aria-busy") === "true",
+        documentState: document.readyState,
+        headings,
+        messages,
+        disabledControls,
         text: document.body.innerText,
         title: document.title,
         roles: visible
@@ -180,7 +433,64 @@ export class PlaywrightAdapter implements BrowserAdapter {
       amountsPaise: readAmounts(snapshot.text),
       pageState: snapshot.title,
       observedAt: new Date().toISOString(),
+      cards: snapshot.cards as ProductCard[],
+      currencyMarks: snapshot.currencyMarks,
+      busy: snapshot.busy,
+      documentState: snapshot.documentState,
+      headings: snapshot.headings,
+      messages: snapshot.messages,
+      disabledControls: snapshot.disabledControls,
     };
+  }
+
+  /**
+   * Waits for the page to stop changing, within the caller's bound. There is no
+   * fixed sleep and no reliance on the network going quiet: the document's own
+   * readiness comes first, then any visible loading indicator has to go, and
+   * then two readings of the same digest in a row decide that the page has
+   * settled. A page that is still painting is never reported as settled, so an
+   * empty catalogue can be told from a catalogue that has not arrived.
+   */
+  async settle(options: SettleOptions = {}): Promise<SettleReport> {
+    const started = Date.now();
+    const budget = Math.max(0, options.timeoutMs ?? 5_000);
+    const until = started + budget;
+    const expect = options.expect ?? "content";
+    const waited = (): number => Date.now() - started;
+    if (budget < POLL_MS) return { settled: false, waitedMs: waited(), reason: "no_time" };
+
+    const page = this.page;
+    let previous: string | null = null;
+    let reason = "timeout";
+    while (Date.now() < until) {
+      const digest = await page.evaluate(() => {
+        const loading = [
+          ...document.querySelectorAll<HTMLElement>(
+            "[aria-busy='true'], [role='progressbar'], [class*='spinner' i], [class*='loading' i], [data-loading='true']",
+          ),
+        ].filter((element) => element.offsetParent !== null).length;
+        const text = document.body?.innerText ?? "";
+        return {
+          state: document.readyState,
+          loading,
+          length: text.length,
+          elements: document.querySelectorAll("button, a, input, select, img, li, article").length,
+        };
+      });
+      const ready = digest.state === "complete" || (expect === "document" && digest.state !== "loading");
+      const quiet = digest.loading === 0;
+      const substantive = expect === "document" || digest.length > 0;
+      const signature = `${digest.state}|${String(digest.length)}|${String(digest.elements)}`;
+      if (ready && quiet && substantive && signature === previous) {
+        return { settled: true, waitedMs: waited(), reason: "stable" };
+      }
+      reason = !ready ? "document_loading" : !quiet ? "busy" : "changing";
+      previous = signature;
+      const left = until - Date.now();
+      if (left < POLL_MS) break;
+      await page.waitForTimeout(POLL_MS);
+    }
+    return { settled: false, waitedMs: waited(), reason };
   }
 
   async click(target: SemanticTarget): Promise<ActionResult> {
