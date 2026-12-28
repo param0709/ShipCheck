@@ -31,7 +31,7 @@ test("the assistant answers from the records and refuses to act", async ({ page 
   const drawer = page.getByRole("dialog", { name: "AI Assistant" });
   // Nothing is offered as a badge any more, and nothing is sent before consent.
   await expect(drawer.getByText("Nothing is sent anywhere")).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "Allow Gemini for this session" })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Allow Gemini or Groq for this session" })).toBeVisible();
 
   const failed = await ask(page, "What failed?");
   expect(failed).toMatch(/defects? (was|were) confirmed/);
@@ -76,16 +76,20 @@ test("consent is asked for once, and the records answer when Gemini cannot", asy
   await ask(page, "summarise the report to me");
   expect(calls, "nothing leaves the browser before consent").toHaveLength(0);
 
-  await drawer.getByRole("button", { name: "Allow Gemini for this session" }).click();
-  await expect(drawer.getByText("written by Google Gemini")).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "Allow Gemini for this session" })).toHaveCount(0);
+  await drawer.getByRole("button", { name: "Allow Gemini or Groq for this session" }).click();
+  await expect(drawer.getByText(/written by Google Gemini, or by Groq when Gemini is busy/)).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Allow Gemini or Groq for this session" })).toHaveCount(0);
 
   // This preview server carries no function, so the answer falls back and says so.
   await page.getByRole("textbox", { name: "Ask about this project" }).fill("summarise the report to me");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(drawer.getByText(/Answered from the records instead/)).toBeVisible({ timeout: 35_000 });
   expect(calls.length, "the service is asked once consent is given").toBeGreaterThan(0);
-  expect(await drawer.innerText()).toMatch(/approved requirements/);
+  const shown = await drawer.innerText();
+  expect(shown).toMatch(/approved requirements/);
+  // Whatever went wrong, the reader sees a sentence, never a status or a body.
+  expect(shown).not.toMatch(/\b(50\d|40\d|429)\b/);
+  expect(shown).not.toMatch(/\{|\}|UNAVAILABLE/);
 });
 
 /** A24. One real PDF per request, from the same snapshot the screen shows. */

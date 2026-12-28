@@ -190,3 +190,27 @@ describe("the summary a reader asks for in their own words", () => {
     expect(answer.text).toMatch(/No run has finished/);
   });
 });
+
+describe("questions about the checks that did not complete", () => {
+  it("answers them as unchecked, however they are phrased", () => {
+    for (const asked of [
+      "What could not be checked?",
+      "what couldn't be tested?",
+      "which tests were not completed?",
+      "what is unchecked?",
+      "what was skipped?",
+      "which checks are incomplete?",
+      "what could not be verified?",
+    ]) {
+      const answer = answerQuestion(asked, withReport());
+      expect(answer.refusal, asked).toBeNull();
+      expect(answer.text, asked).toMatch(/unchecked/i);
+      expect(answer.text, asked).not.toMatch(/satisfied \d+ of \d+ approved/);
+    }
+  });
+
+  it("never calls an unchecked check a pass or a failure", () => {
+    const answer = answerQuestion("What could not be checked?", withReport());
+    expect(answer.text).toMatch(/neither a pass nor a defect|nothing is unchecked/i);
+  });
+});

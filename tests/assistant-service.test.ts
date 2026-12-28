@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { askGemini, buildPrompt, discoverModel, parseRequest, readAnswer } from "../api/assistant.js";
+import {
+  askGemini,
+  askGroq,
+  askProviders,
+  buildPrompt,
+  describeFailure,
+  discoverGeminiModel,
+  parseRequest,
+  readChatAnswer,
+  readGeminiAnswer,
+} from "../api/assistant.js";
 import { checkAnswer, citationsAreKnown, numbersAreGrounded } from "@shipcheck/intelligence";
-import { writeAnswer } from "../apps/web/src/assistant/gemini.js";
+import { writeAnswer } from "../apps/web/src/assistant/writer.js";
 
 const RECORDS = [
   "PROJECT: VoltCart",
@@ -59,7 +69,12 @@ describe("one call to Gemini", () => {
       { apiKey: "test-key", model: "gemini-3.8-flash", fetchImpl },
     );
 
-    expect(result).toEqual({ kind: "answer", text: "4 of 18 tests passed.", model: "gemini-3.8-flash" });
+    expect(result).toEqual({
+      kind: "answer",
+      text: "4 of 18 tests passed.",
+      provider: "gemini",
+      model: "gemini-3.8-flash",
+    });
     expect(seen).not.toBeNull();
     const call = seen as unknown as { url: string; body: string; key: string };
     expect(call.url).toBe(
@@ -95,7 +110,12 @@ describe("one call to Gemini", () => {
       { apiKey: "k", model: "gemini-9-flash", fetchImpl },
     );
 
-    expect(result).toEqual({ kind: "answer", text: "An answer.", model: "gemini-3.8-flash" });
+    expect(result).toEqual({
+      kind: "answer",
+      text: "An answer.",
+      provider: "gemini",
+      model: "gemini-3.8-flash",
+    });
     expect(asked.some((address) => address.endsWith("/models"))).toBe(true);
   });
 
@@ -105,8 +125,7 @@ describe("one call to Gemini", () => {
       { question: "What failed?", records: RECORDS },
       { apiKey: "k", model: "gemini-3.8-flash", fetchImpl: failing },
     );
-    expect(result.kind).toBe("unavailable");
-    if (result.kind === "unavailable") expect(result.reason).toContain("429");
+    expect(result).toEqual({ kind: "retryable", reason: "Gemini is rate limited right now." });
 
     const broken = (async () => {
       throw new Error("network down");
@@ -115,14 +134,150 @@ describe("one call to Gemini", () => {
       { question: "What failed?", records: RECORDS },
       { apiKey: "k", model: "gemini-3.8-flash", fetchImpl: broken },
     );
-    expect(offline.kind).toBe("unavailable");
+    expect(offline.kind).toBe("retryable");
   });
 
   it("reads nothing out of an empty reply, and lists no model when the key is refused", async () => {
-    expect(readAnswer({ candidates: [] })).toBeNull();
-    expect(readAnswer({ candidates: [{ content: { parts: [{ text: "  " }] } }] })).toBeNull();
+    expect(readGeminiAnswer({ candidates: [] })).toBeNull();
+    expect(readGeminiAnswer({ candidates: [{ content: { parts: [{ text: "  " }] } }] })).toBeNull();
+    expect(readChatAnswer({ choices: [{ message: { content: "  " } }] })).toBeNull();
+    expect(readChatAnswer({ choices: [{ message: { content: "Groq wrote this." } }] })).toBe(
+      "Groq wrote this.",
+    );
     const refused = (async () => jsonResponse({ error: "bad key" }, 403)) as unknown as typeof fetch;
-    expect(await discoverModel("k", refused)).toBeNull();
+    expect(await discoverGeminiModel("k", refused)).toBeNull();
+  });
+});
+
+describe("the provider chain", () => {
+  const request = { question: "What failed?", records: RECORDS };
+
+  it("hands over to Groq when Gemini is overloaded, and says who answered", async () => {
+    const seen: { url: string; auth: string; body: string }[] = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      const address = String(url);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push({ url: address, auth: headers["authorization"] ?? "", body: String(init?.body ?? "") });
+      if (address.includes("generativelanguage")) {
+        return jsonResponse({ error: { code: 503, status: "UNAVAILABLE" } }, 503);
+      }
+      return jsonResponse({ choices: [{ message: { content: "12 failed, and DEF-01 is the worst." } }] });
+    }) as unknown as typeof fetch;
+
+    const result = await askProviders(request, {
+      geminiKey: "g",
+      geminiModel: "gemini-3.8-flash",
+      groqKey: "q",
+      groqModel: "openai/gpt-oss-120b",
+      fetchImpl,
+    });
+
+    expect(result).toEqual({
+      kind: "answer",
+      text: "12 failed, and DEF-01 is the worst.",
+      provider: "groq",
+      model: "openai/gpt-oss-120b",
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(seen[1]?.auth).toBe("Bearer q");
+    expect(seen[1]?.body).toContain("DEFECT DEF-01");
+  });
+
+  it("hands over on a timeout as well as on a status", async () => {
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("generativelanguage")) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new Error("aborted"));
+          });
+        });
+      }
+      return jsonResponse({ choices: [{ message: { content: "Groq answered." } }] });
+    }) as unknown as typeof fetch;
+
+    const result = await askProviders(request, {
+      geminiKey: "g",
+      geminiModel: "m",
+      groqKey: "q",
+      groqModel: "openai/gpt-oss-120b",
+      fetchImpl,
+      timeoutMs: 20,
+    });
+    expect(result.kind).toBe("answer");
+    if (result.kind === "answer") expect(result.provider).toBe("groq");
+  });
+
+  it("keeps Gemini first when Gemini answers", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "Gemini answered." }] } }] });
+    }) as unknown as typeof fetch;
+
+    const result = await askProviders(request, {
+      geminiKey: "g",
+      geminiModel: "gemini-3.8-flash",
+      groqKey: "q",
+      groqModel: "openai/gpt-oss-120b",
+      fetchImpl,
+    });
+    expect(result.kind).toBe("answer");
+    if (result.kind === "answer") expect(result.provider).toBe("gemini");
+    expect(asked.every((address) => !address.includes("groq"))).toBe(true);
+  });
+
+  it("falls through to the records when neither provider can answer", async () => {
+    const fetchImpl = (async () => jsonResponse({ error: "busy" }, 503)) as unknown as typeof fetch;
+    const result = await askProviders(request, {
+      geminiKey: "g",
+      geminiModel: "m",
+      groqKey: "q",
+      groqModel: "openai/gpt-oss-120b",
+      fetchImpl,
+    });
+    expect(result).toEqual({
+      kind: "unavailable",
+      reason: "Gemini is busy right now. Groq is busy right now.",
+    });
+  });
+
+  it("says a provider is missing rather than calling it", async () => {
+    const fetchImpl = (async () =>
+      jsonResponse({ choices: [{ message: { content: "Groq answered." } }] })) as unknown as typeof fetch;
+    const result = await askProviders(request, {
+      geminiKey: "",
+      geminiModel: "m",
+      groqKey: "q",
+      groqModel: "openai/gpt-oss-120b",
+      fetchImpl,
+    });
+    expect(result.kind).toBe("answer");
+    if (result.kind === "answer") expect(result.provider).toBe("groq");
+  });
+
+  it("carries no status code or error body into what a reader sees", () => {
+    expect(describeFailure("gemini", 503)).toBe("Gemini is busy right now.");
+    expect(describeFailure("gemini", 429)).toBe("Gemini is rate limited right now.");
+    expect(describeFailure("groq", null)).toBe("Groq did not answer in time.");
+    expect(describeFailure("groq", 401)).toBe("Groq refused the key configured for this deployment.");
+    for (const status of [401, 403, 404, 429, 500, 503, 504, 418]) {
+      const sentence = describeFailure("gemini", status);
+      expect(sentence).not.toMatch(/\d/);
+      expect(sentence).not.toMatch(/[{}]/);
+    }
+  });
+
+  it("asks Groq with the same instruction and the same records", async () => {
+    let body = "";
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      body = String(init?.body ?? "");
+      return jsonResponse({ choices: [{ message: { content: "An answer." } }] });
+    }) as unknown as typeof fetch;
+    await askGroq(request, { apiKey: "q", model: "openai/gpt-oss-120b", fetchImpl });
+    expect(body).toContain("Never invent");
+    expect(body).toContain("An unchecked test is neither a pass nor a failure");
+    expect(body).toContain("R01");
   });
 });
 
@@ -132,7 +287,8 @@ describe("what the browser accepts back", () => {
       jsonResponse({
         kind: "answer",
         text: "4 of 18 tests passed. DEF-01 is the discount defect against R01.",
-        model: "gemini-3.8-flash",
+        provider: "groq",
+        model: "openai/gpt-oss-120b",
       })) as unknown as typeof fetch;
 
     const result = await writeAnswer({
@@ -142,6 +298,10 @@ describe("what the browser accepts back", () => {
       fetchImpl,
     });
     expect(result.kind).toBe("written");
+    if (result.kind === "written") {
+      expect(result.provider).toBe("groq");
+      expect(result.model).toBe("openai/gpt-oss-120b");
+    }
   });
 
   it("drops an answer with a figure the records do not contain", async () => {
@@ -171,22 +331,29 @@ describe("what the browser accepts back", () => {
     });
   });
 
-  it("passes the service's own reason through when there is no key", async () => {
-    const fetchImpl = (async () =>
+  it("passes a plain reason through and shows nothing raw", async () => {
+    const plain = (async () =>
       jsonResponse({
         kind: "unavailable",
-        reason: "No GEMINI_API_KEY is configured on this deployment, so the written answer is unavailable.",
+        reason: "Gemini is busy right now. Groq is busy right now.",
       })) as unknown as typeof fetch;
-    const result = await writeAnswer({
-      question: "What failed?",
-      records: RECORDS,
-      allowedIds: [],
-      fetchImpl,
-    });
-    expect(result).toEqual({
-      kind: "unavailable",
-      reason: "No GEMINI_API_KEY is configured on this deployment, so the written answer is unavailable.",
-    });
+    expect(
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: plain }),
+    ).toEqual({ kind: "unavailable", reason: "Gemini is busy right now. Groq is busy right now." });
+
+    const raw = (async () =>
+      jsonResponse({
+        kind: "unavailable",
+        reason: 'Gemini answered 503: {"error":{"code":503,"status":"UNAVAILABLE"}}',
+      })) as unknown as typeof fetch;
+    expect(
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: raw }),
+    ).toEqual({ kind: "unavailable", reason: "The assistant service did not answer." });
+
+    const html = (async () => new Response("<!doctype html><h1>502</h1>", { status: 502 })) as unknown as typeof fetch;
+    expect(
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: html }),
+    ).toEqual({ kind: "unavailable", reason: "The assistant service is unavailable." });
   });
 });
 

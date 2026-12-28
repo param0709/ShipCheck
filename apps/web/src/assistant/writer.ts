@@ -2,22 +2,48 @@ import { checkAnswer } from "@shipcheck/intelligence";
 
 /**
  * The browser's half of the written answer. It posts this project's records
- * to ShipCheck's own endpoint, which holds the API key; the key is never in
- * this bundle and never in the repository. Whatever comes back is checked
- * against the same records before it is shown.
+ * to ShipCheck's own endpoint, which holds the API keys; no key is in this
+ * bundle or in the repository. The endpoint decides which provider answers.
+ * Whatever comes back is checked against the same records before it is shown,
+ * and the provider that wrote it is named on screen.
  */
 
+export type Provider = "gemini" | "groq";
+
 export type WrittenAnswer =
-  | { readonly kind: "written"; readonly text: string; readonly model: string }
+  | {
+      readonly kind: "written";
+      readonly text: string;
+      readonly provider: Provider;
+      readonly model: string;
+    }
   | { readonly kind: "unavailable"; readonly reason: string };
+
+/** How a provider is named to a reader. */
+export function providerName(provider: Provider): string {
+  return provider === "gemini" ? "Google Gemini" : "Groq";
+}
 
 const TIMEOUT_MS = 30_000;
 
 interface ServiceResult {
   readonly kind?: unknown;
   readonly text?: unknown;
+  readonly provider?: unknown;
   readonly model?: unknown;
   readonly reason?: unknown;
+}
+
+/**
+ * The endpoint already writes plain sentences, but a proxy or a crash can
+ * return something else. Nothing raw ever reaches the drawer.
+ */
+function readableReason(reason: unknown): string {
+  if (typeof reason !== "string") return "The assistant service did not answer.";
+  const trimmed = reason.trim();
+  if (trimmed === "" || trimmed.length > 300) return "The assistant service did not answer.";
+  if (/[{}[\]]|^\s*</u.test(trimmed)) return "The assistant service did not answer.";
+  return trimmed;
 }
 
 export async function writeAnswer(request: {
@@ -42,7 +68,7 @@ export async function writeAnswer(request: {
       signal: controller.signal,
     });
     if (!response.ok && response.status >= 500) {
-      return { kind: "unavailable", reason: `The assistant service answered ${String(response.status)}.` };
+      return { kind: "unavailable", reason: "The assistant service is unavailable." };
     }
     body = (await response.json()) as ServiceResult;
   } catch {
@@ -52,10 +78,7 @@ export async function writeAnswer(request: {
   }
 
   if (body.kind !== "answer" || typeof body.text !== "string") {
-    return {
-      kind: "unavailable",
-      reason: typeof body.reason === "string" ? body.reason : "The assistant service returned no answer.",
-    };
+    return { kind: "unavailable", reason: readableReason(body.reason) };
   }
 
   const verdict = checkAnswer(body.text, { facts: request.records, allowedIds: request.allowedIds });
@@ -64,6 +87,7 @@ export async function writeAnswer(request: {
   return {
     kind: "written",
     text: body.text.trim(),
-    model: typeof body.model === "string" ? body.model : "Gemini",
+    provider: body.provider === "groq" ? "groq" : "gemini",
+    model: typeof body.model === "string" ? body.model : "",
   };
 }

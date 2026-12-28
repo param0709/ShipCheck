@@ -3,13 +3,13 @@ import { answerQuestion, type AssistantAnswer, type Citation } from "@shipcheck/
 
 import { useSession } from "../workspace/session.js";
 import { recordsFor } from "./records.js";
-import { writeAnswer } from "./gemini.js";
+import { providerName, writeAnswer } from "./writer.js";
 
 interface Turn {
   readonly id: number;
   readonly question: string;
   readonly answer: AssistantAnswer;
-  readonly source: "records" | "Gemini";
+  readonly source: string;
   readonly note: string | null;
 }
 
@@ -82,12 +82,13 @@ export function AssistantDrawer(): JSX.Element | null {
 
     void writeAnswer({ question: trimmed, records, allowedIds }).then((result) => {
       if (result.kind === "written") {
+        const written = providerName(result.provider);
         add({
           id,
           question: trimmed,
           answer: { ...grounded, text: result.text },
-          source: "Gemini",
-          note: `Written by ${result.model} from this project's records, and every figure and identifier in it checked against them.`,
+          source: result.model === "" ? written : `${written} (${result.model})`,
+          note: `Written by ${written} from this project's records, and every figure and identifier in it checked against them.`,
         });
       } else {
         add({
@@ -138,18 +139,19 @@ export function AssistantDrawer(): JSX.Element | null {
 
       <p className="mt-2 text-xs text-muted">
         {session.aiConsent
-          ? "Answers are written by Google Gemini from this project's requirements, plan and results, and every figure in them is checked against those records first."
+          ? "Answers are written by Google Gemini, or by Groq when Gemini is busy, from this project's requirements, plan and results. Every figure in them is checked against those records first."
           : "Answers are composed from this project's document, plan and results. Nothing is sent anywhere."}
       </p>
 
       {session.aiConsent ? null : (
         <div className="mt-3 rounded-card border border-hairline p-3 text-xs">
-          <p className="font-semibold">Let Gemini write the answers?</p>
+          <p className="font-semibold">Let a language model write the answers?</p>
           <p className="mt-1 text-muted">
-            This sends the requirements, the test plan and the results of this project to Google&apos;s
-            Gemini API through ShipCheck&apos;s own server, for this session only. Your PRD file, your
-            credentials and your site&apos;s pages are never sent. Nothing is stored, and you can carry
-            on without it: the assistant already answers from the records.
+            This sends the requirements, the test plan and the results of this project, through
+            ShipCheck&apos;s own server, to Google&apos;s Gemini API, and to Groq&apos;s API when Gemini is
+            busy, for this session only. Your PRD file, your credentials and your site&apos;s pages
+            are never sent. Nothing is stored by ShipCheck, and you can carry on without it: the
+            assistant already answers from the records.
           </p>
           <button
             type="button"
@@ -158,7 +160,7 @@ export function AssistantDrawer(): JSX.Element | null {
             }}
             className="mt-2 rounded-card bg-action px-3 py-1.5 font-semibold text-white"
           >
-            Allow Gemini for this session
+            Allow Gemini or Groq for this session
           </button>
         </div>
       )}

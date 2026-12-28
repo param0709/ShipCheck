@@ -37,6 +37,15 @@ export interface AssistantContext {
 
 const CHANGE = /\b(edit|change|update|rewrite|add|remove|delete|merge|approve|fix|implement)\b/iu;
 const EXECUTE = /\b(run|rerun|re-run|start|launch|execute|test it|retry)\b/iu;
+/**
+ * The many ways a reader asks about the checks that did not complete. An
+ * unchecked test is not a pass, not a failure and not a choice to skip, so
+ * the question must not fall through to a requirement lookup and come back
+ * with something that reads like an answer but is not one.
+ */
+const UNCHECKED_WORDS =
+  /\bunchecked\b|\bskipped\b|\bincomplete\b|\b(?:not|never|couldn['’]?t|could not|cannot|can['’]?t|unable to|failed to|didn['’]?t)\s+(?:be\s+)?(?:tested?|checked?|verif(?:y|ied)|complete[d]?|run|reach(?:ed)?)\b/iu;
+
 const RESULT_WORDS =
   /\b(fail|failed|failure|defect|bug|pass|passed|result|score|summary|summarise|summarize|report|overview|unchecked|outcome)\b/iu;
 
@@ -249,7 +258,7 @@ export function answerQuestion(question: string, context: AssistantContext): Ass
     };
   }
 
-  if (report !== null && /\bunchecked|not tested|couldn't test|skipped\b/iu.test(asked)) {
+  if (report !== null && UNCHECKED_WORDS.test(asked)) {
     if (report.unchecked.length === 0) {
       return {
         text: "Every approved test reached a result in this run, so nothing is unchecked.",
