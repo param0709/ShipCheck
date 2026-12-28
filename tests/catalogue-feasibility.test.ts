@@ -377,10 +377,42 @@ describe("how much of the catalogue was seen", () => {
   const shop = (over: Partial<Observation> = {}): Observation =>
     observationOf({ visibleText: TEXT, cards: twoProducts, ...over });
 
-  it("calls a settled, fully priced page with nothing more on offer complete", () => {
-    const observation = shop({ visibleText: `${TEXT}\n2 items` });
+  it("calls a catalogue complete only where its own figure says everything was read", () => {
+    const observation = shop({ visibleText: `${TEXT}\nShowing 2 products` });
     const answer = assessCompleteness(observation, readCatalogue(observation));
     expect(answer.state).toBe("complete");
+    expect(answer.reason).toContain("all 2");
+  });
+
+  it("accepts a finite inventory a trustworthy source supplies", () => {
+    const observation = shop();
+    expect(assessCompleteness(observation, readCatalogue(observation), { knownTotal: 2 }).state).toBe(
+      "complete",
+    );
+    // A larger inventory than the page showed is evidence of more, not of less.
+    expect(assessCompleteness(observation, readCatalogue(observation), { knownTotal: 9 }).state).toBe(
+      "partial",
+    );
+    // A figure below what was read means neither can be relied on.
+    expect(assessCompleteness(observation, readCatalogue(observation), { knownTotal: 1 }).state).toBe(
+      "unknown",
+    );
+  });
+
+  it("knows nothing about a settled page that states no figure at all", () => {
+    // An endless list looks exactly like this on its first screen: no "next",
+    // no spinner, a price on every card, and no idea what is below the fold.
+    const observation = shop();
+    const answer = assessCompleteness(observation, readCatalogue(observation));
+    expect(answer.state).toBe("unknown");
+    expect(answer.reason).toContain("how many products");
+  });
+
+  it("knows nothing when the page states two different figures", () => {
+    const observation = shop({ visibleText: `${TEXT}\nShowing 2 products\n48 products in all` });
+    const answer = assessCompleteness(observation, readCatalogue(observation));
+    expect(answer.state).toBe("unknown");
+    expect(answer.reason).toContain("more than one figure");
   });
 
   it("calls a page with a next-page or load-more control partial", () => {
@@ -393,25 +425,28 @@ describe("how much of the catalogue was seen", () => {
   });
 
   it("calls a page that reports more products than it lists partial", () => {
-    const observation = shop({ visibleText: `${TEXT}\nShowing 2 of 48 products` });
+    const observation = shop({ visibleText: `${TEXT}\nShowing 48 products` });
     const answer = assessCompleteness(observation, readCatalogue(observation));
     expect(answer.state).toBe("partial");
     expect(answer.reason).toContain("48");
   });
 
-  it("calls a filtered catalogue partial, and an unfiltered one complete", () => {
+  it("calls a filtered catalogue partial, whatever figure it states", () => {
     const filtered = shop({
+      visibleText: `${TEXT}\nShowing 2 products`,
       controls: [{ role: "combobox", name: "Category", value: "Kitchen", options: ["All", "Kitchen"] }],
     });
     expect(assessCompleteness(filtered, readCatalogue(filtered)).state).toBe("partial");
 
     const unfiltered = shop({
+      visibleText: `${TEXT}\nShowing 2 products`,
       controls: [{ role: "combobox", name: "Category", value: "All", options: ["All", "Kitchen"] }],
     });
     expect(assessCompleteness(unfiltered, readCatalogue(unfiltered)).state).toBe("complete");
 
     // A sort order changes the order of a catalogue, not its membership.
     const sorted = shop({
+      visibleText: `${TEXT}\nShowing 2 products`,
       controls: [
         { role: "combobox", name: "Sort by", value: "Price: low to high", options: ["Relevance", "Price: low to high"] },
       ],
@@ -420,7 +455,7 @@ describe("how much of the catalogue was seen", () => {
   });
 
   it("knows nothing about a page that was still arriving or had nothing to read", () => {
-    const arriving = shop();
+    const arriving = shop({ visibleText: `${TEXT}\nShowing 2 products` });
     expect(assessCompleteness(arriving, readCatalogue(arriving), { settled: false }).state).toBe(
       "unknown",
     );
@@ -428,9 +463,9 @@ describe("how much of the catalogue was seen", () => {
     expect(assessCompleteness(bare, readCatalogue(bare)).state).toBe("unknown");
   });
 
-  it("calls a catalogue with unpriced products partial", () => {
+  it("calls a counted catalogue with unpriced products partial", () => {
     const observation = shop({
-      visibleText: `${TEXT}\nCopper Kettle`,
+      visibleText: `${TEXT}\nCopper Kettle\nShowing 3 products`,
       cards: [...twoProducts, card({ name: "Copper Kettle" })],
     });
     const answer = assessCompleteness(observation, readCatalogue(observation));

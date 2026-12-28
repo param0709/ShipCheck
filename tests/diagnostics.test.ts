@@ -99,6 +99,8 @@ class SyntheticShop implements BrowserAdapter {
     for (const item of items) {
       lines.push(item.name, `₹${(item.price / 100).toLocaleString("en-IN")}`);
     }
+    // The shop states its own catalogue size, as a real listing does.
+    lines.push(`Showing ${String(items.length)} ${items.length === 1 ? "product" : "products"}`);
     lines.push("Subtotal ₹0");
     return {
       origin: "http://shop.test/",

@@ -80,6 +80,23 @@
         document.getElementById("count").textContent = String(shown.length) + " items";
       }
 
+      /** Says the page is working, or that it has finished. */
+      function busy(on) {
+        if (on) document.body.setAttribute("aria-busy", "true");
+        else document.body.removeAttribute("aria-busy");
+      }
+
+      if (fault === "busy-forever") {
+        // A page that never stops working, whose results keep moving under it.
+        busy(true);
+        let tick = 0;
+        setInterval(() => {
+          tick += 1;
+          shown = tick % 2 === 0 ? [...ALL] : [ALL[0], ALL[3]];
+          draw();
+        }, 300);
+      }
+
       if (fault === "busy-stale") {
         document.body.setAttribute("aria-busy", "true");
         const spinner = document.createElement("p");
@@ -91,6 +108,32 @@
         const term = document.getElementById("q").value.trim().toLowerCase();
         if (fault === "search-dead" || fault === "busy-stale") return;
         const hits = ALL.filter((item) => item.title.toLowerCase().includes(term));
+        if (fault === "search-flash") {
+          // The right rows first, while the page is still working, and the
+          // wrong ones once it has finished.
+          busy(true);
+          shown = hits;
+          draw();
+          setTimeout(() => {
+            shown = [...hits, STRAY];
+            draw();
+            busy(false);
+          }, 1200);
+          return;
+        }
+        if (fault === "slow-ok") {
+          // An ordinary slow page: nothing is shown until it is ready, and
+          // what it finally shows is right.
+          busy(true);
+          shown = [];
+          draw();
+          setTimeout(() => {
+            shown = hits;
+            draw();
+            busy(false);
+          }, 1500);
+          return;
+        }
         shown = fault === "search-new" ? [...hits, STRAY] : hits;
         draw();
       });
@@ -99,6 +142,17 @@
         const wanted = event.target.value;
         if (wanted === "all") {
           shown = [...ALL];
+        } else if (fault === "filter-flash") {
+          // The right subset while it is working, the wrong one when it stops.
+          busy(true);
+          shown = ALL.filter((item) => (wanted === "audio") === (item.format === "Audiobook"));
+          draw();
+          setTimeout(() => {
+            shown = [...ALL];
+            draw();
+            busy(false);
+          }, 1200);
+          return;
         } else if (fault === "filter-wrong") {
           // Drops two items, one of them the wrong one, and keeps a book.
           shown = [ALL[1], ALL[2]];
@@ -112,6 +166,22 @@
 
       document.getElementById("to-events").addEventListener("click", (event) => {
         event.preventDefault();
+        if (fault === "nav-flash") {
+          // The heading the rule asks for appears on the way to somewhere else.
+          busy(true);
+          document.getElementById("events").hidden = false;
+          setTimeout(() => {
+            document.getElementById("events").hidden = true;
+            const offers = document.createElement("section");
+            const heading = document.createElement("h2");
+            heading.textContent = "Offers";
+            offers.append(heading);
+            document.body.append(offers);
+            history.pushState({}, "", location.pathname + location.search + "#offers");
+            busy(false);
+          }, 1200);
+          return;
+        }
         if (fault === "nav-wrong") {
           history.pushState({}, "", location.pathname + "?fault=" + fault + "&page=2");
           return;

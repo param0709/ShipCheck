@@ -1333,7 +1333,14 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   }
   note(context, `Open “${subject}”.`);
 
-  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const acted = (await settled(context)) ?? (await observeWithProbe(context));
+  // A page part-way through a navigation can show the intended heading on its
+  // way to somewhere else, so where it is still arriving it is read again and
+  // the verdict is worked out from the destination it actually reached.
+  const after = await finalObservation(context, acted, (seen) =>
+    [seen.origin, seen.pageState, ...(seen.headings ?? [])].join("\n"),
+  );
+  if (after === null) return notSettled(context, `where it was going after “${subject}” was pressed`);
   const matches = (text: string): boolean => mentions(text, subject);
   const movedAddress = after.origin !== before.origin;
   // An address that moved is not an arrival: the destination has to be the one
@@ -1628,7 +1635,14 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
   const pressed = await clickByMeaning(context, "button", "search");
   if (pressed !== null && !optionalControlMissing(pressed)) return pressed;
 
-  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const acted = (await settled(context)) ?? (await observeWithProbe(context));
+  // Nothing below is worked out until the results themselves have stopped
+  // moving: a search that briefly shows the right rows before replacing them
+  // must not be read in the moment that flatters it.
+  const after = await finalObservation(context, acted, (seen) =>
+    [...itemsAfter(beforeGroup, beforeItems, seen, term), String(reportedCount(seen))].join("\n"),
+  );
+  if (after === null) return notSettled(context, `its results after the search for “${term}”`);
   const afterItems = itemsAfter(beforeGroup, beforeItems, after, term);
   const matching = afterItems.filter((line) => mentions(line, term));
   // Every result on the page now, not only the ones that were there before: a
@@ -1692,19 +1706,6 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
   // independent evidence that the search ran: the term is in the box, and the
   // page did not simply ignore it.
   const alreadyOnlyMatching = unrelated.length === 0 && matching.length === beforeItems.length;
-
-  // A page that is still filling in has not finished answering. Matching items
-  // that were already on screen are stale content, not a result, and an
-  // unchanged list on such a page is no evidence either way.
-  if (!executed && stillArriving(after)) {
-    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
-    return {
-      kind: "interaction_failed",
-      reason:
-        `The page was still reporting itself busy after the search for “${term}”, and its results had ` +
-        `not changed, so what it was showing is not evidence about the search either way.`,
-    };
-  }
 
   if (!executed && !alreadyOnlyMatching) {
     if (!termHeld) {
@@ -1813,7 +1814,18 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
   if ("refusal" in chosen) return chosen.refusal;
   note(context, `Choose “${chosen.option}”.`);
 
-  const after = (await settled(context)) ?? (await observeWithProbe(context));
+  const acted = (await settled(context)) ?? (await observeWithProbe(context));
+  // A filter that briefly shows the right subset while the page is still
+  // drawing is not a filter that worked: the list is judged once it has
+  // stopped moving.
+  const after = await finalObservation(context, acted, (seen) =>
+    withoutControlText(
+      itemsAfter(beforeGroup, beforeItems, seen, subject ?? undefined),
+      seen,
+      chosen.option,
+    ).join("\n"),
+  );
+  if (after === null) return notSettled(context, `its list after “${chosen.option}” was chosen`);
   const afterItems = withoutControlText(
     itemsAfter(beforeGroup, beforeItems, after, subject ?? undefined),
     after,
@@ -1861,16 +1873,6 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
       moved,
       after,
     );
-  }
-
-  if (stillArriving(after) && removed.length === 0 && added.length === 0) {
-    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
-    return {
-      kind: "interaction_failed",
-      reason:
-        `The page was still reporting itself busy after “${chosen.option}” was chosen, and its list had ` +
-        `not changed, so what it was showing is not evidence about the filter either way.`,
-    };
   }
 
   // A filter is judged on what the remaining items say they are. A list that
@@ -2671,21 +2673,27 @@ async function compare(
   matched: boolean,
   /**
    * The reading the verdict rests on, where there is one. A page that still
-   * reports itself busy cannot support a negative verdict: what it would have
-   * shown is not known yet, and "nothing happened" would be a finding about
-   * the clock rather than about the page. A positive verdict needs no such
-   * guard, because something demonstrably did happen.
+   * reports itself busy supports no verdict at all — not a defect, because
+   * "nothing happened" would be a finding about the clock, and not a pass
+   * either, because what it is about to show is not known yet. One bounded
+   * readiness check is spent on it; a verdict survives only where the page
+   * then settled with the same thing on it, never on a result worked out
+   * before the wait.
    */
   evidenceOf?: Observation,
 ): Promise<AttemptResult> {
-  if (!matched && evidenceOf !== undefined && stillArriving(evidenceOf)) {
-    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
-    return {
-      kind: "interaction_failed",
-      reason:
-        `The page was still reporting itself busy when this was read, so “${observed}” is not ` +
-        `evidence about ${expected}. Nothing is reported as wrong on a page that had not finished arriving.`,
-    };
+  if (evidenceOf !== undefined && stillArriving(evidenceOf)) {
+    const settledNow = await finalObservation(context, evidenceOf, (seen) => seen.visibleText);
+    if (settledNow === null || settledNow.visibleText !== evidenceOf.visibleText) {
+      markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+      return {
+        kind: "interaction_failed",
+        reason:
+          `The page was still reporting itself busy when this was read, and ` +
+          `${settledNow === null ? "it had not settled before the time for this case ran out" : "what it showed then is not what it settled on"}, ` +
+          `so “${observed}” is not evidence about ${expected} either way.`,
+      };
+    }
   }
   // A verdict's evidence is held to the same policy as a failure's. Where the
   // attempt has not yet established which page it is on, one read-only
@@ -2865,6 +2873,78 @@ function stillArriving(observation: Observation): boolean {
     observation.busy === true ||
     (observation.documentState !== undefined && observation.documentState !== "complete")
   );
+}
+
+/** Below this, there is no time left to wait for anything. */
+const READINESS_FLOOR_MS = 400;
+
+/** How long a still-arriving page is given to say it has finished. */
+const READINESS_WAIT_MS = 5_000;
+
+/** How often it is asked, while that lasts. */
+const READINESS_POLL_MS = 150;
+
+/**
+ * The last word on a page that is still arriving. Where the page says it is
+ * still working, one bounded readiness check is spent and the page is read
+ * again, so no verdict rests on a half-drawn screen. A page that keeps saying
+ * it is busy is not rejected out of hand: background activity is not the
+ * content under test, so where the part being tested has stopped changing
+ * across two reads, that reading is final. Where it is still moving, or there
+ * is no time left to find out, the answer is null and the caller returns
+ * unchecked.
+ *
+ * Callers recompute their verdict from what this returns. A boolean worked out
+ * before the wait describes a page that no longer exists.
+ */
+async function finalObservation(
+  context: Context,
+  reading: Observation,
+  signature: (observation: Observation) => string,
+): Promise<Observation | null> {
+  if (!stillArriving(reading)) return reading;
+  const now = context.now ?? Date.now;
+  if (context.gate.deadline - now() <= READINESS_FLOOR_MS) return null;
+
+  // One bounded readiness check, recorded in the case's own actions, and then
+  // a bounded poll: a page that takes a second or two to draw its answer is an
+  // ordinary page, not an unverifiable one. The adapter's own settle can
+  // report content while the page still says it is working, so what the page
+  // says about itself is what decides.
+  let waited = await waitForContent(context);
+  if (!stillArriving(waited)) return waited;
+
+  const until = Math.min(context.gate.deadline - READINESS_FLOOR_MS, now() + READINESS_WAIT_MS);
+  while (now() < until) {
+    // Cancellation and the case's own deadline still bound every wait.
+    if (context.gate.cancelled()) return null;
+    await new Promise((resolve) => setTimeout(resolve, READINESS_POLL_MS));
+    waited = await observeWithProbe(context);
+    if (!stillArriving(waited)) return waited;
+  }
+
+  // Still arriving after a bounded wait. Whatever it is loading, the page has
+  // not told anyone it has finished, so nothing on it is final: a second
+  // reading that happens to match the first is a page caught twice mid-draw,
+  // not a settled one. The signature is read all the same, so the caller's
+  // diagnostic can say the content was still moving when it was.
+  const again = await observeWithProbe(context);
+  if (signature(again) !== signature(waited)) {
+    note(context, "The part of the page under test was still changing when it was read again.");
+  }
+  return null;
+}
+
+/** What a still-loading page would have shown, said once and said plainly. */
+function notSettled(context: Context, what: string): AttemptResult {
+  markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+  return {
+    kind: "interaction_failed",
+    reason:
+      `The page was still changing ${what} when the time for this case ran out, so what it would ` +
+      `finally have shown is not known. Nothing is reported as right or wrong on a page that had ` +
+      `not finished arriving.`,
+  };
 }
 
 /**

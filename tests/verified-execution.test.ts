@@ -59,6 +59,11 @@ class FixtureShop implements BrowserAdapter {
     for (const item of FixtureShop.ITEMS) {
       lines.push(item.name, `₹${(item.price / 100).toLocaleString("en-IN")}`, "Add to cart");
     }
+    // The listing states its own size, which is what lets "the whole
+    // catalogue was seen" be a fact rather than an assumption.
+    lines.push(
+      `Showing ${String(FixtureShop.ITEMS.length)} ${FixtureShop.ITEMS.length === 1 ? "product" : "products"}`,
+    );
     lines.push("Cart");
     for (const line of this.cart) lines.push(`${line.name} × ${String(line.qty)}`);
     lines.push(`Subtotal ₹${(this.subtotal() / 100).toLocaleString("en-IN")}`);
@@ -412,9 +417,17 @@ describe("a wrong input fails the test even when the counts look the same", () =
         const seen = await super.observe();
         return {
           ...seen,
+          // The shop lists one product fewer, and says so: its own figure
+          // still matches what the page shows, so this is a whole catalogue
+          // that simply cannot reach the approved figure.
           visibleText: seen.visibleText
             .split("\n")
             .filter((line) => !/Replacement ear pads|₹999/.test(line))
+            .map((line) =>
+              /^Showing \d+ products?$/.test(line)
+                ? `Showing ${String(FixtureShop.ITEMS.length - 1)} products`
+                : line,
+            )
             .join("\n"),
           roles: seen.roles.filter((entry) => entry.name !== "Replacement ear pads"),
         };

@@ -85,6 +85,11 @@ class Shop implements BrowserAdapter {
     const add = this.options.addLabel ?? "Add to bag";
     const lines = ["Shop"];
     for (const item of this.onSale) lines.push(item.name, this.money(item.price), add);
+    // A shop that states how many products it is listing, as most do. It is
+    // what makes "this is the whole catalogue" a fact rather than a guess.
+    lines.push(
+      `Showing ${String(this.onSale.length)} ${this.onSale.length === 1 ? "product" : "products"}`,
+    );
     lines.push("Basket");
     for (const line of this.cart) lines.push(`${line.name} × ${String(line.qty)}`);
     lines.push(`Subtotal ${this.money(this.subtotal())}`);

@@ -235,6 +235,13 @@ function readText(
         pending = null;
         continue;
       }
+      // Nothing is sold for nothing. A zero figure beside a label is an empty
+      // basket or a placeholder, and reading it as a product's price invents a
+      // product the shop does not have.
+      if (money.money.amount === 0) {
+        pending = null;
+        continue;
+      }
       if (pending !== null && index - pending.at <= 3) {
         products.push({
           name: pending.name,
@@ -405,9 +412,13 @@ export interface CompletenessFinding {
 const MORE_WORDS =
   /^(load|show|see|view)\s+(more|all|\d+\s+more)|^more\b|^next(\s+(page|results?|products?))?$|^page\s*\d+$|^\d+$|\u203a|\u00bb|→/iu;
 
-/** Wording that reports how many products there are in total. */
+/**
+ * Wording that reports how many products a catalogue holds: "12 products",
+ * "showing 8 of 48 items", "a shop with 10 products". Every figure on the page
+ * is read, because two different figures mean neither can be trusted.
+ */
 const TOTAL_WORDS =
-  /\b(?:of|out\s+of|from)\s+([0-9][0-9,]*)\s+(?:items?|results?|products?|matches)\b|\b([0-9][0-9,]*)\s+(?:items?|results?|products?|matches)\b/iu;
+  /\b([0-9][0-9,]*)\s+(?:items?|results?|products?|matches)\b/giu;
 
 /** A chooser that changes the order of the catalogue, not its membership. */
 const ORDERING_WORDS = /\b(sort|order\s*by|arrange|ranking|relevance)\b/iu;
@@ -415,15 +426,37 @@ const ORDERING_WORDS = /\b(sort|order\s*by|arrange|ranking|relevance)\b/iu;
 /** A chooser value that means "no filter is in force". */
 const UNFILTERED = /^(all|everything|any|none|default|-+|choose|select)\b/iu;
 
+/** What a caller may tell the reading about the catalogue behind the page. */
+export interface CompletenessOptions {
+  /** False where the page had not finished arriving when it was read. */
+  readonly settled?: boolean;
+  /**
+   * How many products the catalogue holds, where something trustworthy says
+   * so: an adapter that can see the inventory, or a controlled fixture. It is
+   * affirmative evidence; nothing is inferred from its absence.
+   */
+  readonly knownTotal?: number;
+}
+
 /**
  * Weighs the page's own evidence about whether its catalogue was seen whole.
- * Nothing here is about a particular shop: it reads the controls a page shows,
- * the count it reports and the state of the reading itself.
+ *
+ * Completeness has to be shown, not assumed. A page with no "next" link, no
+ * spinner and a price on every card may still be the first screen of an
+ * endless list, so the answer there is `unknown`, not `complete`: only a
+ * figure the catalogue states about itself, or a total something trustworthy
+ * supplies, can establish that everything was seen. Evidence that more exists
+ * — a control offering it, a filter in force, a stated total above what was
+ * read — makes it `partial`, and outranks a figure that agrees, because the
+ * page is then contradicting itself.
+ *
+ * Nothing here is about a particular shop: it reads controls, counts and the
+ * state of the reading itself.
  */
 export function assessCompleteness(
   observation: Observation,
   reading: CatalogueReading,
-  options: { readonly settled?: boolean } = {},
+  options: CompletenessOptions = {},
 ): CompletenessFinding {
   if (options.settled === false) {
     return { state: "unknown", reason: "the page was still loading when it was read" };
@@ -431,6 +464,7 @@ export function assessCompleteness(
   if (reading.products.length === 0) {
     return { state: "unknown", reason: "no products could be read from the page" };
   }
+  const read = new Set(reading.products.map((product) => product.name.trim().toLowerCase())).size;
 
   // Something on the page offers more products than it is showing.
   const more = observation.roles.find(
@@ -443,18 +477,6 @@ export function assessCompleteness(
     return {
       state: "partial",
       reason: `the page offers “${more.name.trim()}”, so it is showing only part of the catalogue`,
-    };
-  }
-
-  // The page says how many products there are, and is showing fewer.
-  const match = TOTAL_WORDS.exec(observation.visibleText);
-  const reported = Number.parseInt((match?.[1] ?? match?.[2] ?? "").replace(/,/g, ""), 10);
-  if (Number.isSafeInteger(reported) && reported > reading.products.length) {
-    return {
-      state: "partial",
-      reason:
-        `the page reports ${String(reported)} products and ${String(reading.products.length)} ` +
-        `could be read from it`,
     };
   }
 
@@ -476,7 +498,75 @@ export function assessCompleteness(
     };
   }
 
-  // Products were read but some of them carry no price at all.
+  // Every figure the page states about how many products there are. Two that
+  // disagree are worse than none: neither can be relied on.
+  const stated = new Set<number>();
+  for (const match of observation.visibleText.matchAll(TOTAL_WORDS)) {
+    const value = Number.parseInt((match[1] ?? "").replace(/,/g, ""), 10);
+    if (Number.isSafeInteger(value) && value > 0) stated.add(value);
+  }
+  const totals = [...stated];
+  const known = options.knownTotal;
+
+  if (known !== undefined && Number.isSafeInteger(known)) {
+    if (known > read) {
+      return {
+        state: "partial",
+        reason: `the catalogue holds ${String(known)} products and ${String(read)} could be read from it`,
+      };
+    }
+    if (known < read) {
+      return {
+        state: "unknown",
+        reason:
+          `the catalogue is said to hold ${String(known)} products and ${String(read)} were read from ` +
+          `the page, so neither figure can be relied on`,
+      };
+    }
+    return {
+      state: "complete",
+      reason: `all ${String(known)} products the catalogue holds were read from the page`,
+    };
+  }
+
+  if (totals.length > 1) {
+    return {
+      state: "unknown",
+      reason:
+        `the page states more than one figure for how many products it holds ` +
+        `(${totals.sort((a, b) => a - b).join(", ")}), so none of them can be relied on`,
+    };
+  }
+
+  const total = totals[0];
+  if (total === undefined) {
+    // Nothing offered more, and nothing said how many there are. That is not
+    // evidence that this is the whole catalogue: an endless list looks exactly
+    // like this on its first screen.
+    return {
+      state: "unknown",
+      reason:
+        `nothing on the page says how many products the catalogue holds, so whether all of them were ` +
+        `read could not be established`,
+    };
+  }
+  if (total > read) {
+    return {
+      state: "partial",
+      reason: `the page reports ${String(total)} products and ${String(read)} could be read from it`,
+    };
+  }
+  if (total < read) {
+    return {
+      state: "unknown",
+      reason:
+        `the page reports ${String(total)} products and ${String(read)} were read from it, so neither ` +
+        `figure can be relied on`,
+    };
+  }
+
+  // The page's own figure agrees with what was read. Products with no price
+  // are still missing information, even where the count is right.
   const unpriced = reading.products.filter((product) => product.price === null).length;
   if (unpriced > 0) {
     return {
@@ -486,5 +576,8 @@ export function assessCompleteness(
     };
   }
 
-  return { state: "complete", reason: "" };
+  return {
+    state: "complete",
+    reason: `the page reports ${String(total)} products and all ${String(read)} of them were read`,
+  };
 }

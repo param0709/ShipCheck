@@ -74,6 +74,10 @@
           card.append(title, price, button);
           app.append(card);
         }
+        // The listing states its own size once it has rendered.
+        const counted = document.createElement("p");
+        counted.textContent = "Showing " + PRODUCTS.length + " products";
+        app.append(counted);
         app.setAttribute("aria-busy", "false");
       }, delay);
     </script>

@@ -460,3 +460,37 @@ test("I11: a proposal cannot rescue a search that does not work", async ({ page 
   });
   expect(result.kind, detail(result)).not.toBe("match");
 });
+
+/**
+ * L — the final observation. A page caught mid-draw can show exactly what a
+ * rule asks for a moment before it shows something else, and a page that never
+ * finishes shows something different every time it is read. Neither supports a
+ * verdict, in either direction, and an ordinary slow page still passes.
+ */
+test("L1: results that flash past before the wrong ones arrive are not a pass", async ({ page }) => {
+  const result = await runOn(page, listing("search-flash"), searchRule("R420", false));
+  expect(result.kind, detail(result)).not.toBe("match");
+  // What it settled on is what was judged: an unrelated result that arrived.
+  expect(detail(result)).toMatch(/unrelated|not answer|still/i);
+});
+
+test("L2: a filter that is briefly right while loading is not a pass", async ({ page }) => {
+  const result = await runOn(page, listing("filter-flash"), filterRule("R421"));
+  expect(result.kind, detail(result)).not.toBe("match");
+});
+
+test("L3: a heading seen on the way somewhere else is not an arrival", async ({ page }) => {
+  const result = await runOn(page, listing("nav-flash"), navRule("R422"));
+  expect(result.kind, detail(result)).not.toBe("match");
+});
+
+test("L4: a page that never stops loading produces no verdict either way", async ({ page }) => {
+  const result = await runOn(page, listing("busy-forever"), searchRule("R423", false));
+  expect(result.kind, detail(result)).toBe("interaction_failed");
+  expect(detail(result)).toMatch(/still (changing|loading|reporting)/i);
+});
+
+test("L5: a slow page that settles on the right results passes", async ({ page }) => {
+  const result = await runOn(page, listing("slow-ok"), searchRule("R424", true));
+  expect(result.kind, detail(result)).toBe("match");
+});
