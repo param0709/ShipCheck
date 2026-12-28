@@ -63,8 +63,12 @@ const EVIDENCE_KEYS = new Set(["evidenceRef", "ref"]);
 const STEM_KEY = `[\\w-]*(?:${SECRET_STEMS.join("|")})[\\w-]*`;
 const EXACT_KEY = `(?:${SECRET_EXACT.join("|")})`;
 const ANY_KEY = `(?:${STEM_KEY}|${EXACT_KEY})`;
-/** A value as any of the shapes a credential is written in. */
-const VALUE = `(?:"[^"]*"|'[^']*'|\\[[^\\]]*\\]|\\{[^}]*\\}|[^\\s"',;)}\\]&]+)`;
+/**
+ * A value as any of the shapes a credential is written in. A quoted value runs
+ * to its closing quote through any escaped quotes inside it, so `"ab\"cd"` is
+ * taken whole rather than cut at the escape.
+ */
+const VALUE = `(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\\[[^\\]]*\\]|\\{[^}]*\\}|[^\\s"',;)}\\]&]+)`;
 
 /**
  * Whether a key name, in structured data, names a credential. Only the stems
@@ -154,7 +158,10 @@ export function redactStructured<T>(value: T, limit: number = DIAGNOSTIC_LIMITS.
       out[key] = entry;
       continue;
     }
-    if (isSecretKey(key) && typeof entry !== "object") {
+    // A credential key's value goes whole, whatever shape it has: a string, a
+    // number, a list of tokens or a whole object of them. Looking inside it
+    // would be looking for the one spelling we thought of.
+    if (isSecretKey(key)) {
       out[key] = "(redacted)";
       continue;
     }

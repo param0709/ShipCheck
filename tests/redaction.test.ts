@@ -123,6 +123,26 @@ describe("credential removal, example by example", () => {
     }
   });
 
+  it("redacts a credential key's whole value, whatever shape it has", () => {
+    const input = {
+      tokens: [SECRET, SECOND_SECRET],
+      credentials: { value: SECRET },
+      session: { data: [SECOND_SECRET] },
+      refresh_token: 12345678901234,
+      cookie: { pairs: [{ sid: SECRET }] },
+    };
+    const serialised = JSON.stringify(redactStructured(input));
+    expect(serialised).not.toContain(SECRET);
+    expect(serialised).not.toContain(SECOND_SECRET);
+    expect(serialised).not.toContain("12345678901234");
+  });
+
+  it("takes a quoted value whole, through escaped quotes inside it", () => {
+    const safe = redact(`{"token":"ab\\"${SECRET}\\"cd","price":"₹999"}`, 600);
+    expect(safe).not.toContain(SECRET);
+    expect(safe).toContain("₹999");
+  });
+
   it("sweeps structured data without flattening it or touching our evidence", () => {
     const evidence = `data:image/jpeg;base64,${"A".repeat(80)}`;
     const safe = redactStructured({

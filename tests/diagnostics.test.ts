@@ -703,13 +703,15 @@ describe("a screenshot that timed out", () => {
     expect(firstDiagnostics?.evidenceUnavailableReason).toContain("did not arrive within");
     expect(shop.captures).toBe(1);
 
-    // The next case captures normally, with its own distinct picture.
+    // The next case is told plainly that the browser still owes a picture, and
+    // is given nothing: not an empty frame, and certainly not the first case's.
     shop.setCapture("ok");
     shop.setEvidence("data:image/jpeg;base64,SECOND");
     const second = await runner.attempt(makeCase({ id: "TC02" }), 0, Number.POSITIVE_INFINITY);
     const secondDiagnostics = "diagnostics" in second ? second.diagnostics : undefined;
-    expect(secondDiagnostics?.evidenceRef).toBe("data:image/jpeg;base64,SECOND");
-    expect(secondDiagnostics?.evidenceUnavailableReason).toBeUndefined();
+    expect(secondDiagnostics?.evidenceRef).toBeUndefined();
+    expect(secondDiagnostics?.evidenceUnavailableReason).toContain("had not finished");
+    expect(shop.captures).toBe(1);
     // The first case stays without evidence: nothing was backfilled into it.
     expect(firstDiagnostics?.evidenceRef).toBeUndefined();
   });

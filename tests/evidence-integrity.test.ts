@@ -471,16 +471,14 @@ describe("a capture is bounded and cleans up after itself", () => {
     shop.setCapture("late");
     const first = await runnerFor(shop).attempt(makeCase({ id: "TC01" }), 0, Date.now() + 800);
     expect(diagnosticsOf(first)?.evidenceRef).toBeUndefined();
-
-    shop.setCapture("ok");
-    shop.setEvidence("data:image/jpeg;base64,SECOND");
-    const second = await runnerFor(shop).attempt(makeCase({ id: "TC02" }), 0, Number.POSITIVE_INFINITY);
-    // Wait past the moment the abandoned capture answers.
+    expect(diagnosticsOf(first)?.evidenceUnavailableReason).toContain("did not arrive");
+    // The page is still held until the answer really lands, and when it does
+    // it is dropped where it stands rather than written into the result.
+    expect(captureActivity(shop).active).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 1_600));
-
-    expect(diagnosticsOf(second)?.evidenceRef).toBe("data:image/jpeg;base64,SECOND");
+    expect(captureActivity(shop).active).toBe(0);
+    expect(captureActivity(shop).abandoned).toBe(1);
     expect(JSON.stringify(first)).not.toContain("TOO-LATE");
-    expect(JSON.stringify(second)).not.toContain("TOO-LATE");
   }, 20_000);
 
   it("observes a late failure instead of letting it escape as an unhandled rejection", async () => {
@@ -506,14 +504,14 @@ describe("a capture is bounded and cleans up after itself", () => {
       expect(diagnosticsOf(result)?.code).toBe("INPUT_NOT_FOUND");
       expect(diagnosticsOf(result)?.evidenceRef).toBeUndefined();
     }
-    // Five failures, but the adapter is only asked while it might still
-    // answer: once two captures are outstanding it is left alone, so the work
+    // Five failures, one capture. A capture that has not settled still holds
+    // the page, so the adapter is never asked again while it does: the work
     // behind a wedged page cannot grow with the number of cases.
     const activity = captureActivity(shop);
-    expect(shop.captures).toBe(2);
-    expect(activity.peak).toBeLessThanOrEqual(2);
-    expect(activity.active).toBeLessThanOrEqual(2);
-    expect(activity.skipped).toBe(3);
+    expect(shop.captures).toBe(1);
+    expect(activity.peak).toBe(1);
+    expect(activity.active).toBe(1);
+    expect(activity.skipped).toBe(4);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(unhandled).toEqual([]);
   }, 30_000);

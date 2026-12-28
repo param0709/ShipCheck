@@ -13,6 +13,9 @@ import { VIEWPORT_SIZES } from "@shipcheck/core";
 const MASK = "•";
 
 /** Regions a person types into that are not fields. */
+/** Below this a capture cannot finish, so it is not begun. */
+const MIN_CAPTURE_MS = 50;
+
 const EDITABLE_REGIONS = '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
 
 /**
@@ -191,7 +194,18 @@ export class DomAdapter implements BrowserAdapter {
   }
 
   async captureMasked(options: CaptureOptions = {}): Promise<CaptureResult> {
-    const budget = Math.max(250, Math.min(options.timeoutMs ?? 5_000, 30_000));
+    // The caller's bound is honoured exactly: it is the case's time, not ours
+    // to round up to something comfortable. Below what a draw needs, nothing
+    // is attempted and the reason says so.
+    const requested = options.timeoutMs ?? 5_000;
+    if (requested < MIN_CAPTURE_MS) {
+      return {
+        unavailableReason: `Screenshot skipped: ${String(
+          Math.round(requested),
+        )} ms is not enough time to take and mask one.`,
+      };
+    }
+    const budget = Math.min(requested, 30_000);
     const started = Date.now();
     try {
       const document_ = this.#document;
@@ -249,7 +263,8 @@ export class DomAdapter implements BrowserAdapter {
       // The draw is bounded here, so a capture that cannot finish says so
       // instead of being abandoned while the browser carries on with it.
       await new Promise<void>((resolve, reject) => {
-        const left = Math.max(100, budget - (Date.now() - started));
+        // Whatever is left of the caller's bound, and never more than that.
+        const left = Math.max(1, budget - (Date.now() - started));
         const timer = globalThis.setTimeout(() => {
           image.src = "";
           reject(new Error(`the page was not drawn within ${String(Math.round(left))} ms`));

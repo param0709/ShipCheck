@@ -384,17 +384,8 @@ const CAPTURE_BUDGET_MS = 5_000;
 const CAPTURE_FLOOR_MS = 200;
 /** Time held back for each recovery this case may still attempt. */
 const RECOVERY_RESERVE_MS = 2_000;
-/** How long after its own bound an adapter is given before it is abandoned. */
-const CAPTURE_GRACE_MS = 250;
 /** A data URL longer than this is dropped rather than carried through a report. */
 const MAX_EVIDENCE_CHARS = 1_500_000;
-
-/**
- * How many captures may be outstanding on one adapter at once. A capture that
- * never settles cannot be killed from here, so the only real protection is to
- * stop asking: one unsettled promise is tolerated, a second is not.
- */
-const OUTSTANDING_LIMIT = 2;
 
 /** A value from a capture nobody is waiting for any more. */
 const DISCARDED = Symbol("discarded");
@@ -408,14 +399,15 @@ export interface EvidenceOutcome {
 }
 
 /**
- * How much capture work an adapter still has outstanding. Kept per adapter so
- * a wedged page cannot be asked for a second picture while the first is still
- * running, and so a test can see that nothing accumulated.
+ * How much capture work an adapter still has outstanding. One adapter drives
+ * one page, so one capture at a time is the whole invariant: a capture that
+ * has not settled still holds the page, whether or not anyone is waiting for
+ * it, and no second shutter is allowed while it does.
  */
 export interface CaptureActivity {
-  /** Captures started whose promise has not settled yet. */
+  /** Captures started whose promise has not settled yet. Never above one. */
   readonly active: number;
-  /** The most that were ever outstanding at once. */
+  /** The most that were ever outstanding at once. Never above one. */
   readonly peak: number;
   /** Captures whose answer arrived too late to be used, and was dropped. */
   readonly abandoned: number;
@@ -428,8 +420,13 @@ interface MutableActivity {
   peak: number;
   abandoned: number;
   skipped: number;
-  /** When the outstanding captures stop being plausibly in flight. */
-  busyUntil: number;
+  /**
+   * Held from the moment a caller passes the cheap checks until its capture
+   * either starts or is given up. It is taken and released without awaiting
+   * anything in between, so two callers cannot both pass the check and then
+   * both start a capture across an await.
+   */
+  reserved: boolean;
 }
 
 const ACTIVITY = new WeakMap<BrowserAdapter, MutableActivity>();
@@ -437,7 +434,13 @@ const ACTIVITY = new WeakMap<BrowserAdapter, MutableActivity>();
 function activityOf(adapter: BrowserAdapter): MutableActivity {
   const found = ACTIVITY.get(adapter);
   if (found !== undefined) return found;
-  const fresh: MutableActivity = { active: 0, peak: 0, abandoned: 0, skipped: 0, busyUntil: 0 };
+  const fresh: MutableActivity = {
+    active: 0,
+    peak: 0,
+    abandoned: 0,
+    skipped: 0,
+    reserved: false,
+  };
   ACTIVITY.set(adapter, fresh);
   return fresh;
 }
@@ -467,6 +470,10 @@ interface CaptureGate {
  * Every condition is checked at the moment of capture rather than remembered
  * from earlier in the attempt, and a refusal is a sentence a reader can act on
  * rather than silence.
+ *
+ * The time a capture may take is fixed here as an absolute moment. Nothing
+ * after this point may move it: the checks that follow spend it, and what is
+ * left over is all the adapter gets.
  */
 async function captureEvidence(gate: CaptureGate): Promise<EvidenceOutcome> {
   const activity = activityOf(gate.adapter);
@@ -480,18 +487,11 @@ async function captureEvidence(gate: CaptureGate): Promise<EvidenceOutcome> {
   }
   const allowed = evidenceEligibility({ ownership: gate.probe.ownership, trust: gate.trust });
   if (!allowed.eligible) return skip(allowed.reason);
-  // Nothing is ever stacked on a capture that is still inside its own bound:
-  // the page is busy, and a second shutter on a busy page is how work piles up.
-  if (activity.active > 0 && gate.now() < activity.busyUntil) {
+  // One adapter, one page, one shutter. A capture that has not settled still
+  // holds that page, so nothing is ever started beside it; an answer nobody
+  // waited for does not release it either, only the operation settling does.
+  if (activity.active > 0 || activity.reserved) {
     return skip("A previous screenshot had not finished, so no new one was started.");
-  }
-  // Past its bound an unsettled capture is work this adapter has leaked. One
-  // such promise is tolerated, because a later page is a different page; a
-  // second means the adapter is wedged and is not asked again.
-  if (activity.active >= OUTSTANDING_LIMIT) {
-    return skip(
-      "The browser still has unfinished screenshot work from earlier, so none was started.",
-    );
   }
   const budget = captureBudget(gate);
   if (budget === null) {
@@ -501,13 +501,31 @@ async function captureEvidence(gate: CaptureGate): Promise<EvidenceOutcome> {
         : "No time was left in this case's limit, so no screenshot was taken.",
     );
   }
-  // The page in front of the attempt right now, not the one it last read: a
-  // redirect between the observation and the shutter loses ownership here.
-  const verified = await verifyOwnership(gate);
-  if (verified !== null) return skip(verified);
+  // Taken here, with nothing awaited between the check above and this line, so
+  // two callers can never both believe the adapter is free.
+  activity.reserved = true;
+  // From now on the capture may use time up to this moment and no further.
+  const until = gate.now() + budget;
 
   try {
-    return await boundedCapture(gate, budget, activity);
+    // The page in front of the attempt right now, not the one it last read: a
+    // redirect between the observation and the shutter loses ownership here.
+    // It is bounded by the same deadline, because it is the capture's own time
+    // it is spending.
+    const verified = await verifyOwnership(gate, until);
+    if (verified !== null) return skip(verified);
+    // Cancellation and the clock are both read again: either may have changed
+    // while the page was being confirmed.
+    if (gate.cancelled()) {
+      return skip("The run was cancelled, so no screenshot was taken.");
+    }
+    const left = until - gate.now();
+    if (left < CAPTURE_FLOOR_MS) {
+      return skip(
+        "Confirming which page was on screen used the time this screenshot had, so none was taken.",
+      );
+    }
+    return await boundedCapture(gate, left, activity);
   } catch (error) {
     return {
       evidenceUnavailableReason: redact(
@@ -515,6 +533,10 @@ async function captureEvidence(gate: CaptureGate): Promise<EvidenceOutcome> {
         DIAGNOSTIC_LIMITS.reason,
       ),
     };
+  } finally {
+    // Released on every exit. A capture that actually started has taken the
+    // outstanding slot instead, and keeps it until it settles.
+    activity.reserved = false;
   }
 }
 
@@ -530,16 +552,38 @@ function captureBudget(gate: CaptureGate): number | null {
 }
 
 /**
- * Asks the adapter where it actually is. An adapter that cannot say keeps the
- * ownership the attempt established, which is all it can offer; one that can
- * is believed over anything remembered.
+ * Asks the adapter where it actually is, inside the capture's own deadline. An
+ * adapter that cannot say keeps the ownership the attempt established, which
+ * is all it can offer; one that can is believed over anything remembered, and
+ * one that does not answer in time has told us nothing we may photograph.
  */
-async function verifyOwnership(gate: CaptureGate): Promise<string | null> {
+async function verifyOwnership(gate: CaptureGate, until: number): Promise<string | null> {
   const ask = gate.adapter.currentOrigin?.bind(gate.adapter);
   if (ask === undefined) return null;
+  const allowance = Math.max(0, until - gate.now());
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const origin = await ask();
-    const refusal = checkOrigin(gate.policy, origin);
+    // A late answer or a late failure is observed here, so a slow adapter can
+    // neither hold the case open nor raise an unhandled rejection.
+    const asked = ask().then(
+      (origin) => origin,
+      (error: unknown) => {
+        throw error;
+      },
+    );
+    const bounded = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(TIMED_OUT);
+      }, allowance);
+    });
+    const answer = await Promise.race([asked, bounded]);
+    if (answer === TIMED_OUT) {
+      asked.catch(() => {
+        /* observed: a late failure is nobody's business now */
+      });
+      return "The page could not be confirmed inside this screenshot's time, so none was taken.";
+    }
+    const refusal = checkOrigin(gate.policy, answer);
     if (refusal !== null) {
       gate.probe.ownership = "left_origin";
       gate.probe.observation = undefined;
@@ -552,6 +596,8 @@ async function verifyOwnership(gate: CaptureGate): Promise<string | null> {
       `The page could not be confirmed before the screenshot, so none was taken: ${describeError(error)}`,
       DIAGNOSTIC_LIMITS.reason,
     );
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -559,11 +605,13 @@ async function verifyOwnership(gate: CaptureGate): Promise<string | null> {
  * One masked screenshot of the page as it stands. Masking is the adapter's
  * own, so an adapter that cannot mask cannot be captured. The adapter is given
  * the bound and is expected to stop itself; the timer here is only a backstop
- * for one that does not, and whatever such a capture finally returns is
- * discarded where it stands. A late rejection is observed here too, so a
- * wedged page can never raise an unhandled rejection or reach the case that
- * follows, and the outstanding count falls only when the adapter's own promise
- * settles, so nothing can quietly pile up behind it.
+ * for one that does not, and it fires at the caller's own deadline rather than
+ * a moment later, because that deadline is the case's time and not ours to
+ * extend. Whatever such a capture finally returns is discarded where it
+ * stands, a late rejection included, so a wedged page can never raise an
+ * unhandled rejection or reach the case that follows; and because the
+ * outstanding slot is held until the adapter's promise really settles, nothing
+ * is ever started beside it.
  */
 async function boundedCapture(
   gate: CaptureGate,
@@ -576,7 +624,6 @@ async function boundedCapture(
 
   activity.active += 1;
   activity.peak = Math.max(activity.peak, activity.active);
-  activity.busyUntil = Math.max(activity.busyUntil, gate.now() + budget + CAPTURE_GRACE_MS);
   // Handlers are attached before anything is awaited, so there is no window in
   // which a rejection is unobserved, and no result can arrive unguarded.
   const guarded: Promise<CaptureResult | typeof DISCARDED> = gate.adapter
@@ -606,7 +653,7 @@ async function boundedCapture(
     const stopped = new Promise<typeof TIMED_OUT | typeof CANCELLED>((resolve) => {
       timer = setTimeout(() => {
         resolve(TIMED_OUT);
-      }, budget + CAPTURE_GRACE_MS);
+      }, budget);
       // Cancellation reaches a capture that is already running: it is dropped
       // at once rather than held until its own bound runs out.
       watch = setInterval(() => {
@@ -646,10 +693,6 @@ async function boundedCapture(
     abandoned = true;
     if (timer !== undefined) clearTimeout(timer);
     if (watch !== undefined) clearInterval(watch);
-    // This capture is no longer being waited on, so the next one is held back
-    // by the outstanding limit alone rather than by a window that has to be
-    // timed exactly. Whatever this one finally does is already discarded.
-    activity.busyUntil = Math.min(activity.busyUntil, gate.now());
   }
 }
 

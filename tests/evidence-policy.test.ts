@@ -38,6 +38,12 @@ class Shop implements BrowserAdapter {
   ref = "data:image/jpeg;base64,FIRST";
   /** Run as soon as a capture starts, before it answers. */
   onCapture: (() => void) | null = null;
+  /** Every bound the runner asked this adapter to honour. */
+  readonly budgets: number[] = [];
+  /** Run while the page's origin is being confirmed. */
+  onOrigin: (() => void) | null = null;
+  /** An adapter that never answers where it is. */
+  originHangs = false;
 
   async open(): Promise<void> {}
   async reset(): Promise<void> {}
@@ -47,6 +53,12 @@ class Shop implements BrowserAdapter {
   }
 
   async currentOrigin(): Promise<string> {
+    this.onOrigin?.();
+    if (this.originHangs) {
+      return new Promise(() => {
+        /* never answers */
+      });
+    }
     await Promise.resolve();
     if (this.originError !== null) throw new Error(this.originError);
     if (this.liveOrigin === null) throw new Error("The browser is not open");
@@ -57,6 +69,7 @@ class Shop implements BrowserAdapter {
     this.captures += 1;
     this.onCapture?.();
     const bound = options.timeoutMs ?? 5_000;
+    if (options.timeoutMs !== undefined) this.budgets.push(options.timeoutMs);
     switch (this.mode) {
       case "hang":
         return new Promise(() => {
@@ -458,7 +471,7 @@ describe("a capture lives inside the time the case actually has", () => {
     expect(unhandled).toEqual([]);
   }, 30_000);
 
-  it("isolates the next case from a capture the last one gave up on", async () => {
+  it("lets the next capture through only once the abandoned one has settled", async () => {
     const shop = new Shop();
     shop.mode = "late";
     const runner = runnerFor(shop);
@@ -468,13 +481,124 @@ describe("a capture lives inside the time the case actually has", () => {
     await runner.reset();
     shop.mode = "ok";
     shop.ref = "data:image/jpeg;base64,SECOND";
-    const second = await runner.attempt(makeCase({ id: "TC02" }), 0, Number.POSITIVE_INFINITY);
-    expect(evidenceOf(second).ref).toBe("data:image/jpeg;base64,SECOND");
+    // While the abandoned capture is still unresolved the adapter is left
+    // alone, whatever the next case would like.
+    const during = await runner.attempt(makeCase({ id: "TC02" }), 0, Number.POSITIVE_INFINITY);
+    expect(evidenceOf(during).ref).toBeUndefined();
+    expect(evidenceOf(during).reason).toContain("had not finished");
+    expect(captureActivity(shop).active).toBe(1);
 
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    // Once it really settles, the slot is free and the next eligible capture
+    // proceeds normally.
+    await new Promise((resolve) => setTimeout(resolve, 2_400));
+    expect(captureActivity(shop).active).toBe(0);
+    expect(captureActivity(shop).abandoned).toBe(1);
+    const after = await runner.attempt(makeCase({ id: "TC03" }), 0, Number.POSITIVE_INFINITY);
+    expect(evidenceOf(after).ref).toBe("data:image/jpeg;base64,SECOND");
+    expect(captureActivity(shop).peak).toBe(1);
+
     expect(JSON.stringify(first)).not.toContain("TOO-LATE");
-    expect(JSON.stringify(second)).not.toContain("TOO-LATE");
-    expect(captureActivity(shop).abandoned).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(during)).not.toContain("TOO-LATE");
+    expect(JSON.stringify(after)).not.toContain("TOO-LATE");
     expect(unhandled).toEqual([]);
   }, 30_000);
+
+  it("spends exactly the time it was given, and never the grace of a moment more", async () => {
+    const shop = new Shop();
+    shop.mode = "hang";
+    const clock = new TestClock();
+    // The clock does not move on its own, so the budget at the shutter is the
+    // whole 200 ms and nothing else: a watchdog that waited for a grace period
+    // would come back at 450.
+    const started = Date.now();
+    const result = await runnerFor(shop, { now: () => clock.now() }).attempt(
+      makeCase(),
+      0,
+      clock.now() + 200,
+    );
+    const spent = Date.now() - started;
+    expect(shop.budgets).toEqual([200]);
+    expect(evidenceOf(result).reason).toContain("did not arrive within 200 ms");
+    expect(spent).toBeLessThan(400);
+  }, 20_000);
+
+  it("hands a 220 ms budget on as 220 ms, not as a comfortable minimum", async () => {
+    const shop = new Shop();
+    shop.mode = "hang";
+    const clock = new TestClock();
+    const started = Date.now();
+    const result = await runnerFor(shop, { now: () => clock.now() }).attempt(
+      makeCase(),
+      0,
+      clock.now() + 220,
+    );
+    expect(shop.budgets).toEqual([220]);
+    expect(evidenceOf(result).reason).toContain("did not arrive within 220 ms");
+    expect(Date.now() - started).toBeLessThan(400);
+  }, 20_000);
+
+  it("spends the capture's own budget on confirming the page, and skips when it is gone", async () => {
+    const shop = new Shop();
+    const clock = new TestClock();
+    // Confirming which page is on screen takes 150 of the 200 ms available.
+    shop.onOrigin = (): void => {
+      clock.advance(150);
+    };
+    const result = await runnerFor(shop, { now: () => clock.now() }).attempt(
+      makeCase(),
+      0,
+      clock.now() + 200,
+    );
+    expect(evidenceOf(result).ref).toBeUndefined();
+    expect(evidenceOf(result).reason).toContain("used the time this screenshot had");
+    expect(shop.captures).toBe(0);
+  });
+
+  it("stops for a cancellation that lands while the page is being confirmed", async () => {
+    const shop = new Shop();
+    let cancelled = false;
+    shop.onOrigin = (): void => {
+      cancelled = true;
+    };
+    const result = await runnerFor(shop).attempt(makeCase(), 0, Number.POSITIVE_INFINITY, {
+      cancelled: () => cancelled,
+    });
+    expect(evidenceOf(result).ref).toBeUndefined();
+    expect(evidenceOf(result).reason).toContain("cancelled");
+    expect(shop.captures).toBe(0);
+    expect(captureActivity(shop).active).toBe(0);
+  });
+
+  it("does not let an adapter that will not say where it is hold the case open", async () => {
+    const shop = new Shop();
+    shop.originHangs = true;
+    const clock = new TestClock();
+    const started = Date.now();
+    const result = await runnerFor(shop, { now: () => clock.now() }).attempt(
+      makeCase(),
+      0,
+      clock.now() + 300,
+    );
+    expect(Date.now() - started).toBeLessThan(900);
+    expect(evidenceOf(result).reason).toContain("could not be confirmed inside this screenshot");
+    expect(shop.captures).toBe(0);
+    expect(captureActivity(shop).active).toBe(0);
+  }, 20_000);
+});
+
+/* ----------------------------------------------------------------------- */
+/* C. Neither adapter stretches the bound it was handed                      */
+/* ----------------------------------------------------------------------- */
+
+describe("the demo adapter honours the bound it is given", () => {
+  it("refuses a bound below what a draw needs instead of rounding it up", async () => {
+    const { DomAdapter } = await import("../apps/web/src/demo/dom-adapter.js");
+    // The refusal is decided before the page is touched, so no document is
+    // needed to prove that a small bound is not quietly made comfortable.
+    const adapter = new DomAdapter({} as unknown as HTMLIFrameElement);
+    const shot = await adapter.captureMasked({ timeoutMs: 10 });
+    expect("ref" in shot).toBe(false);
+    if ("ref" in shot) throw new Error("a 10 ms bound produced a screenshot");
+    expect(shot.unavailableReason).toContain("not enough time");
+  });
 });
