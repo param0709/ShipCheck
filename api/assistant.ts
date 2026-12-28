@@ -45,6 +45,7 @@ const INSTRUCTION = [
   "Never claim a verdict on whether the product should ship; ShipCheck reports observations and the decision belongs to the reader.",
   "Never offer to change anything, run anything or fix anything: you can only explain what is in the records.",
   "Write in plain British English, in short paragraphs. Use the identifiers from the records when you refer to a requirement, a test or a defect.",
+  "Write plain text only. The answer is shown as it is written, so use no Markdown: no asterisks, no bold, no headings, no bullet characters and no tables.",
 ].join(" ");
 
 export type Provider = "gemini" | "groq";
@@ -208,11 +209,14 @@ export async function askGemini(
   let response: Response;
   try {
     response = await call(model);
-    if (response.status === 404) {
+    // A renamed model, or one under load: both are answered by asking which
+    // models this key can actually use and trying a different Flash once.
+    if (response.status === 404 || response.status === 429 || response.status >= 500) {
       const found = await discoverGeminiModel(options.apiKey, fetchImpl);
-      if (found === null) return { kind: "retryable", reason: describeFailure("gemini", 404) };
-      model = found;
-      response = await call(model);
+      if (found !== null && found !== model) {
+        model = found;
+        response = await call(model);
+      }
     }
   } catch {
     return { kind: "retryable", reason: describeFailure("gemini", null) };

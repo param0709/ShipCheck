@@ -178,10 +178,11 @@ describe("the provider chain", () => {
       provider: "groq",
       model: "openai/gpt-oss-120b",
     });
-    expect(seen).toHaveLength(2);
-    expect(seen[1]?.url).toBe("https://api.groq.com/openai/v1/chat/completions");
-    expect(seen[1]?.auth).toBe("Bearer q");
-    expect(seen[1]?.body).toContain("DEFECT DEF-01");
+    // Gemini is asked, then asked which models it has, then Groq is asked.
+    expect(seen).toHaveLength(3);
+    expect(seen.at(-1)?.url).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(seen.at(-1)?.auth).toBe("Bearer q");
+    expect(seen.at(-1)?.body).toContain("DEFECT DEF-01");
   });
 
   it("hands over on a timeout as well as on a status", async () => {
@@ -268,6 +269,33 @@ describe("the provider chain", () => {
     }
   });
 
+  it("tries another Flash model before leaving Gemini for Groq", async () => {
+    const asked: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const address = String(url);
+      asked.push(address);
+      if (address.endsWith("/models")) {
+        return jsonResponse({
+          models: [
+            { name: "models/gemini-3.6-flash", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] },
+          ],
+        });
+      }
+      if (address.includes("gemini-3.6-flash")) return jsonResponse({ error: "busy" }, 503);
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "Gemini answered." }] } }] });
+    }) as unknown as typeof fetch;
+
+    const result = await askGemini(request, { apiKey: "g", model: "gemini-3.6-flash", fetchImpl });
+    expect(result).toEqual({
+      kind: "answer",
+      text: "Gemini answered.",
+      provider: "gemini",
+      model: "gemini-3.8-flash",
+    });
+    expect(asked.filter((address) => address.endsWith("/models"))).toHaveLength(1);
+  });
+
   it("asks Groq with the same instruction and the same records", async () => {
     let body = "";
     const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
@@ -277,6 +305,7 @@ describe("the provider chain", () => {
     await askGroq(request, { apiKey: "q", model: "openai/gpt-oss-120b", fetchImpl });
     expect(body).toContain("Never invent");
     expect(body).toContain("An unchecked test is neither a pass nor a failure");
+    expect(body).toContain("no Markdown");
     expect(body).toContain("R01");
   });
 });
