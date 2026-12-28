@@ -44,7 +44,7 @@ function Lightbox({
   );
 }
 
-function Evidence({
+export function Evidence({
   src,
   reason,
   title,

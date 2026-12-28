@@ -1,5 +1,6 @@
 import type {
   Defect,
+  Diagnostics,
   Outcome,
   Requirement,
   RunEvent,
@@ -64,11 +65,16 @@ export interface ReportCase {
   readonly steps: readonly string[];
   readonly evidenceRef: string | null;
   readonly evidenceUnavailableReason: string | null;
+  /** Recovery passes only: the first attempt is not one of them. */
   readonly recoveryAttempts: number;
+  /** Every pass over the case, the first attempt and any confirmation included. */
+  readonly totalAttempts: number;
   readonly log: readonly RunEvent[];
   readonly defectIds: readonly string[];
   readonly explanation: string;
   readonly stale: boolean;
+  /** Why this case did not reach a verdict, when it did not. */
+  readonly diagnostics: Diagnostics | null;
 }
 
 export interface ReportDefect extends Defect {
@@ -87,9 +93,15 @@ export interface UncheckedEntry {
   readonly viewport: Viewport;
   readonly reason: string;
   readonly recoveryAttempts: number;
+  readonly totalAttempts: number;
   readonly lastEvidenceRef: string | null;
   readonly dependencies: readonly string[];
   readonly history: readonly string[];
+  /**
+   * The structured account of where this check stopped: stage, code, the page
+   * as it was, every attempt in order, and the evidence that was kept.
+   */
+  readonly diagnostics: Diagnostics | null;
 }
 
 export interface SeverityCounts {
@@ -425,6 +437,19 @@ export function compareRuns(
   };
 }
 
+/**
+ * Recovery passes, counted from the attempt history where there is one. A
+ * report written before diagnostics existed has only the old `retries` figure,
+ * which counted the first failed pass as a retry, so it is used as it stands
+ * rather than reinterpreted.
+ */
+function recoveriesOf(outcome: Outcome | undefined): number {
+  if (outcome === undefined) return 0;
+  const attempts = outcome.diagnostics?.attempts;
+  if (attempts === undefined) return outcome.retries;
+  return attempts.filter((entry) => entry.kind === "recovery").length;
+}
+
 export function buildReport(input: ReportInput): ReportSnapshot {
   const byCase = new Map(input.outcomes.map((outcome) => [outcome.caseId, outcome]));
   const scheduled = input.cases.filter((testCase) => testCase.selected);
@@ -458,13 +483,23 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       // The steps a reader can follow: the preconditions, then what was
       // actually done. The planner's internal step names are not published.
       steps: [...testCase.preconditions, ...(outcome?.actions ?? [])],
-      evidenceRef: outcome?.evidenceRef ?? observation?.evidenceRef ?? null,
-      evidenceUnavailableReason: observation?.evidenceUnavailableReason ?? null,
-      recoveryAttempts: outcome?.retries ?? 0,
+      // Only this case's own log and outcome are consulted, so a screenshot
+      // can never be borrowed from the case before it.
+      evidenceRef:
+        outcome?.evidenceRef ?? outcome?.diagnostics?.evidenceRef ?? observation?.evidenceRef ?? null,
+      evidenceUnavailableReason:
+        outcome?.diagnostics?.evidenceUnavailableReason ??
+        observation?.evidenceUnavailableReason ??
+        null,
+      // `retries` counts the passes that failed, the first one included, so the
+      // attempt history is the only honest source for "recoveries".
+      recoveryAttempts: recoveriesOf(outcome),
+      totalAttempts: outcome?.diagnostics?.attempts.length ?? (outcome === undefined ? 0 : outcome.retries + 1),
       log,
       defectIds: defectsByCase.get(testCase.id) ?? [],
       explanation: outcome?.explanation ?? "",
       stale: stale.has(testCase.id),
+      diagnostics: outcome?.diagnostics ?? null,
     };
   });
 
@@ -508,6 +543,7 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       viewport: item.viewport,
       reason: item.explanation === "" ? "The run ended before this check was reached." : item.explanation,
       recoveryAttempts: item.recoveryAttempts,
+      totalAttempts: item.totalAttempts,
       lastEvidenceRef: item.evidenceRef,
       dependencies: item.requirementIds.filter((requirementId) =>
         requirements.some(
@@ -515,6 +551,7 @@ export function buildReport(input: ReportInput): ReportSnapshot {
         ),
       ),
       history: item.log.map((event) => `${event.at} · ${event.action}`),
+      diagnostics: item.diagnostics,
     }));
 
   const severity: SeverityCounts = {

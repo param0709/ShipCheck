@@ -146,6 +146,102 @@ export const eventSchema = z.object({
   observation: observationSchema.optional(),
 });
 
+/**
+ * Why a check did not reach a verdict, in a form a machine can group and a
+ * person can read. Codes are assigned only where the evidence supports one;
+ * anything else stays `UNKNOWN_EXECUTION_ERROR` rather than guessing.
+ */
+export const diagnosticCodeSchema = z.enum([
+  "UNSUPPORTED_INTENT",
+  "EMPTY_CATALOGUE",
+  "PRODUCT_NOT_FOUND",
+  "CONTROL_NOT_FOUND",
+  "INPUT_NOT_FOUND",
+  "AMBIGUOUS_CONTROL",
+  "TEST_DATA_UNAVAILABLE",
+  "PAGE_LOAD_TIMEOUT",
+  "NAVIGATION_BLOCKED",
+  "AUTHENTICATION_REQUIRED",
+  "EXECUTION_TIMEOUT",
+  "UNKNOWN_EXECUTION_ERROR",
+]);
+
+/** How far the attempt got before it stopped. */
+export const executionStageSchema = z.enum([
+  "case_setup",
+  "intent_derivation",
+  "navigation",
+  "observation",
+  "interaction",
+  "comparison",
+  "recovery",
+  "cancelled",
+]);
+
+/**
+ * Bounded, sanitised facts about the page the attempt was looking at. Every
+ * count is optional on purpose: an absent count means nothing was collected,
+ * while a zero means the page really offered none. Raw HTML and unrestricted
+ * page text are never stored here.
+ */
+export const pageDiagnosticsSchema = z.object({
+  /** Origin and path only. Query strings, fragments and userinfo are dropped. */
+  url: z.string().max(300).optional(),
+  pageTitle: z.string().max(200).optional(),
+  documentState: z.string().max(40).optional(),
+  interactiveElements: z.number().int().nonnegative().optional(),
+  products: z.number().int().nonnegative().optional(),
+  inputFields: z.number().int().nonnegative().optional(),
+  buttons: z.number().int().nonnegative().optional(),
+  /** The controls that were weighed, best first, with their scores when ranked. */
+  candidates: z
+    .array(
+      z.object({
+        role: z.string().max(40),
+        name: z.string().max(120),
+        score: z.number().optional(),
+        tied: z.boolean().optional(),
+      }),
+    )
+    .max(5)
+    .optional(),
+});
+
+/** One pass over a case: the first one, or a recovery, or the confirmation repeat. */
+export const attemptDiagnosticSchema = z.object({
+  attempt: z.number().int().nonnegative(),
+  kind: z.enum(["initial", "recovery", "confirmation"]),
+  /** What was actually done differently, in plain words. Never a guess. */
+  strategy: z.string().max(240),
+  outcome: z.enum(["match", "mismatch", "interaction_failed", "blocked", "not_started"]),
+  code: diagnosticCodeSchema.optional(),
+  stage: executionStageSchema.optional(),
+  explanation: z.string().max(600).optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  evidenceRef: z.string().optional(),
+  evidenceUnavailableReason: z.string().max(300).optional(),
+  page: pageDiagnosticsSchema.optional(),
+});
+
+/** Everything known about why one case ended without a verdict. */
+export const diagnosticsSchema = z.object({
+  caseId: idSchema,
+  requirementIds: z.array(idSchema),
+  stage: executionStageSchema,
+  code: diagnosticCodeSchema,
+  explanation: z.string().max(600),
+  /** The action the agent meant to take, from the shared action library. */
+  intendedAction: z.string().max(200).optional(),
+  expected: z.string(),
+  observed: z.string(),
+  attemptCount: z.number().int().nonnegative(),
+  attempts: z.array(attemptDiagnosticSchema).max(8),
+  durationMs: z.number().int().nonnegative(),
+  evidenceRef: z.string().optional(),
+  evidenceUnavailableReason: z.string().max(300).optional(),
+  page: pageDiagnosticsSchema.optional(),
+});
+
 export const outcomeSchema = z.object({
   caseId: idSchema,
   status: z.enum(["passed", "failed", "unchecked"]),
@@ -162,6 +258,11 @@ export const outcomeSchema = z.object({
    * never written here, only the fact that a field was filled.
    */
   actions: z.array(z.string()).optional(),
+  /**
+   * Why this case did not reach a verdict, when it did not. Optional, so every
+   * report, event and outcome written before diagnostics existed still parses.
+   */
+  diagnostics: diagnosticsSchema.optional(),
 });
 
 export const defectSchema = z.object({
@@ -199,6 +300,11 @@ export type Observation = z.infer<typeof observationSchema>;
 export type Control = z.infer<typeof controlSchema>;
 export type RunEvent = z.infer<typeof eventSchema>;
 export type Outcome = z.infer<typeof outcomeSchema>;
+export type DiagnosticCode = z.infer<typeof diagnosticCodeSchema>;
+export type ExecutionStage = z.infer<typeof executionStageSchema>;
+export type PageDiagnostics = z.infer<typeof pageDiagnosticsSchema>;
+export type AttemptDiagnostic = z.infer<typeof attemptDiagnosticSchema>;
+export type Diagnostics = z.infer<typeof diagnosticsSchema>;
 export type Defect = z.infer<typeof defectSchema>;
 export type ApprovedRunEnvelope = z.infer<typeof approvedRunEnvelopeSchema>;
 export type Viewport = z.infer<typeof viewportSchema>;

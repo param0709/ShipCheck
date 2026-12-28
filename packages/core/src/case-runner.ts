@@ -1,7 +1,16 @@
 import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
 import type { ActionResult, BrowserAdapter } from "./browser-adapter.js";
-import type { AttemptResult, CaseRunner } from "./coordinator.js";
-import type { CaseTarget, Control, Observation, Requirement, TestCase } from "./contracts.js";
+import type { AttemptDiagnosticsDraft, AttemptResult, CaseRunner } from "./coordinator.js";
+import type {
+  CaseTarget,
+  Control,
+  DiagnosticCode,
+  ExecutionStage,
+  Observation,
+  Requirement,
+  TestCase,
+} from "./contracts.js";
+import { codeForError, codeForRefusal, pageDiagnosticsFrom, redact } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
 import { testCaseSchema } from "./contracts.js";
 import { cappedPercentDiscount, formatPaise, meetsThreshold, parseRupees, type Paise } from "./money.js";
@@ -20,6 +29,11 @@ export type RankFn = <T>(
 
 export interface CaseRunnerOptions {
   readonly adapter: BrowserAdapter;
+  /**
+   * The same clock the coordinator uses, so the deadline it hands over can be
+   * read on the same scale. Defaults to the system clock.
+   */
+  readonly now?: () => number;
   readonly rank: RankFn;
   readonly policy: ActionPolicy;
   readonly requirements: readonly Requirement[];
@@ -53,31 +67,83 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
   const probed = new Set<string>();
 
   return {
-    async attempt(testCase: TestCase): Promise<AttemptResult> {
+    async attempt(
+      testCase: TestCase,
+      attemptIndex = 0,
+      deadline = Number.POSITIVE_INFINITY,
+    ): Promise<AttemptResult> {
+      // A later pass is a recovery, and says so even when it stops before it
+      // reaches a step that can name a finer stage.
+      const probe: Probe = { stage: attemptIndex === 0 ? "case_setup" : "recovery" };
+      const now = options.now ?? Date.now;
+      // Every exit that is not a verdict carries its diagnostics, collected
+      // from what was already seen plus one masked screenshot. Nothing here
+      // navigates, presses anything or retries.
+      const finish = async (result: AttemptResult): Promise<AttemptResult> => {
+        if (result.kind === "match" || result.kind === "mismatch") return result;
+        return {
+          ...result,
+          diagnostics: await collectFailureDiagnostics(options.adapter, probe, deadline, now),
+        };
+      };
+
       const requirement = byId.get(testCase.requirementIds[0] ?? "");
       if (requirement === undefined) {
-        return { kind: "blocked", reason: "The requirement behind this case is no longer in the project." };
+        // No cause is assigned: a missing requirement is a state nobody can see
+        // on the page, so the honest code is the unknown one.
+        probe.code = "UNKNOWN_EXECUTION_ERROR";
+        return finish({
+          kind: "blocked",
+          reason: "The requirement behind this case is no longer in the project.",
+        });
       }
       const offOrigin = checkOrigin(options.policy, options.origin);
-      if (offOrigin !== null) return { kind: "blocked", reason: offOrigin.detail };
+      if (offOrigin !== null) {
+        probe.stage = "navigation";
+        probe.code = "NAVIGATION_BLOCKED";
+        return finish({ kind: "blocked", reason: offOrigin.detail });
+      }
 
       const text = requirementText(requirement);
       const invalid = checkCaseSpec(requirement, testCase, text);
-      if (invalid !== null) return invalid;
+      if (invalid !== null) {
+        probe.code = "TEST_DATA_UNAVAILABLE";
+        return finish(invalid);
+      }
+      probe.stage = "intent_derivation";
       const intent = deriveIntent(requirement, testCase, text);
       if (intent === null) {
-        return {
+        probe.code = "UNSUPPORTED_INTENT";
+        return finish({
           kind: "blocked",
           reason: `ShipCheck could not turn “${requirement.text}” into an action it is allowed to take, so nothing was attempted.`,
-        };
+        });
       }
 
-      const context: Context = { ...options, requirement, testCase, text, intent, documentText, trail: [] };
+      probe.intendedAction = intent;
+      probe.stage = "interaction";
+      const context: Context = {
+        ...options,
+        requirement,
+        testCase,
+        text,
+        intent,
+        documentText,
+        trail: [],
+        probe,
+      };
       try {
         const result = await RUNNERS[intent](context);
-        return context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
+        const withActions =
+          context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
+        return await finish(withActions);
       } catch (error) {
-        return { kind: "interaction_failed", reason: describeError(error), actions: [...context.trail] };
+        probe.code = codeForError(error);
+        return await finish({
+          kind: "interaction_failed",
+          reason: describeError(error),
+          actions: [...context.trail],
+        });
       }
     },
 
@@ -110,6 +176,19 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
   };
 }
 
+/**
+ * What the current step was trying to do, and what the page looked like while
+ * it tried. Written as the attempt proceeds and read only when it fails, so a
+ * stopped check can explain itself without re-opening or re-touching anything.
+ */
+interface Probe {
+  code?: DiagnosticCode | undefined;
+  stage?: ExecutionStage | undefined;
+  intendedAction?: string | undefined;
+  candidates?: { role: string; name: string; score?: number; tied?: boolean }[] | undefined;
+  observation?: Observation | undefined;
+}
+
 interface Context extends CaseRunnerOptions {
   readonly documentText: string;
   readonly requirement: Requirement;
@@ -118,6 +197,149 @@ interface Context extends CaseRunnerOptions {
   readonly intent: Intent;
   /** What has been done on the page so far, in order, safe to publish. */
   readonly trail: string[];
+  /** Diagnostic state for this attempt. Never read on a successful path. */
+  readonly probe: Probe;
+}
+
+/** Records the step about to be taken, and clears the last step's verdict. */
+function beginStep(
+  context: Context,
+  intendedAction: string,
+  stage: ExecutionStage = "interaction",
+): void {
+  context.probe.intendedAction = intendedAction;
+  context.probe.stage = stage;
+  context.probe.code = undefined;
+  context.probe.candidates = undefined;
+}
+
+/** Names the cause of the step that just failed. Only ever called with evidence. */
+function markFailure(
+  context: Context,
+  code: DiagnosticCode,
+  extras: {
+    readonly stage?: ExecutionStage;
+    readonly candidates?: readonly { role: string; name: string; score?: number; tied?: boolean }[];
+  } = {},
+): void {
+  context.probe.code = code;
+  if (extras.stage !== undefined) context.probe.stage = extras.stage;
+  if (extras.candidates !== undefined) context.probe.candidates = [...extras.candidates];
+}
+
+/** One observation, remembered so a later failure can describe the page. */
+async function observeWithProbe(context: Context): Promise<Observation> {
+  const observation = await context.adapter.observe();
+  context.probe.observation = observation;
+  return observation;
+}
+
+/** A screenshot is worth waiting a few seconds for, and never longer. */
+const CAPTURE_BUDGET_MS = 5_000;
+/** A data URL longer than this is dropped rather than carried through a report. */
+const MAX_EVIDENCE_CHARS = 1_500_000;
+
+/**
+ * What a stopped attempt knows, without touching the page again beyond one
+ * masked screenshot. Counts come from the observation already taken, so an
+ * attempt that never observed anything reports no counts at all rather than
+ * zeroes it did not measure.
+ */
+async function collectFailureDiagnostics(
+  adapter: BrowserAdapter,
+  probe: Probe,
+  deadline: number,
+  now: () => number,
+): Promise<AttemptDiagnosticsDraft> {
+  const observation = probe.observation;
+  const page =
+    observation === undefined
+      ? undefined
+      : pageDiagnosticsFrom(observation, {
+          products: catalogueItems(observation).length,
+          ...(probe.candidates === undefined ? {} : { candidates: probe.candidates }),
+        });
+  const evidence = await captureForDiagnostics(adapter, deadline, now);
+  return {
+    ...(probe.code === undefined ? {} : { code: probe.code }),
+    ...(probe.stage === undefined ? {} : { stage: probe.stage }),
+    ...(probe.intendedAction === undefined ? {} : { intendedAction: probe.intendedAction }),
+    ...(page === undefined ? {} : { page }),
+    ...evidence,
+  };
+}
+
+/**
+ * One masked screenshot of the page as it stands. Masking is the adapter's own,
+ * so an adapter that cannot mask cannot be captured. A failure to capture is
+ * always reported as a reason and never thrown away or allowed to change the
+ * outcome of the case.
+ */
+async function captureForDiagnostics(
+  adapter: BrowserAdapter,
+  deadline: number,
+  now: () => number,
+): Promise<{ evidenceRef?: string; evidenceUnavailableReason?: string }> {
+  const remaining = deadline - now();
+  if (Number.isFinite(deadline) && remaining <= 0) {
+    return {
+      evidenceUnavailableReason:
+        "No time was left in this case's limit, so no screenshot was taken.",
+    };
+  }
+  const budget = Number.isFinite(deadline) ? Math.min(CAPTURE_BUDGET_MS, remaining) : CAPTURE_BUDGET_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<"timed_out">((resolve) => {
+      timer = setTimeout(() => {
+        resolve("timed_out");
+      }, budget);
+    });
+    const shot = await Promise.race([adapter.captureMasked(), timeout]);
+    if (shot === "timed_out") {
+      return {
+        evidenceUnavailableReason: `The screenshot did not arrive within ${String(
+          Math.round(budget),
+        )} ms, so none was kept.`,
+      };
+    }
+    if (!("ref" in shot)) return { evidenceUnavailableReason: redact(shot.unavailableReason, 300) };
+    if (shot.ref.length > MAX_EVIDENCE_CHARS) {
+      return {
+        evidenceUnavailableReason:
+          "The screenshot was larger than the report may carry, so it was dropped.",
+      };
+    }
+    return { evidenceRef: shot.ref };
+  } catch (error) {
+    // Never silent: the reason travels with the case.
+    return { evidenceUnavailableReason: redact(`Screenshot unavailable: ${describeError(error)}`, 300) };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * One refusal from the ranker, named and evidenced: the controls that were
+ * weighed and how they scored, so a reader can see why none was chosen.
+ */
+function refusedTarget(
+  context: Context,
+  ranked: readonly Ranked<{ readonly role: string; readonly name: string }>[],
+  chosen: { readonly reason: "ambiguous" | "none"; readonly detail: string },
+  notFound: DiagnosticCode,
+): AttemptResult {
+  markFailure(context, chosen.reason === "ambiguous" ? "AMBIGUOUS_CONTROL" : notFound, {
+    candidates: ranked.slice(0, 5).map((entry) => ({
+      role: entry.item.role,
+      name: entry.item.name,
+      score: entry.score,
+      tied: entry.tied,
+    })),
+  });
+  return chosen.reason === "ambiguous"
+    ? { kind: "blocked", reason: chosen.detail }
+    : { kind: "interaction_failed", reason: chosen.detail };
 }
 
 /** Records one safe action. Values a person typed are described, never quoted. */
@@ -270,10 +492,16 @@ function nearestReachable(items: readonly CatalogueItem[], target: Paise): Paise
  * for and what the shop actually showed. It never settles for a near miss.
  */
 async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subtotal: Paise } | AttemptResult> {
-  const start = await context.adapter.observe();
+  const start = await observeWithProbe(context);
   const items = catalogueItems(start);
   const plan = cartPlanFor(items, target.amountPaise);
   if (plan === null) {
+    // Three different problems, never reported as one: nothing was read from
+    // the page, or products were read but no combination of them reaches the
+    // approved subtotal. The second is not a missing product, and no code in
+    // the set names it, so it keeps the honest unknown and relies on the
+    // explanation, which states both figures.
+    markFailure(context, items.length === 0 ? "EMPTY_CATALOGUE" : "UNKNOWN_EXECUTION_ERROR");
     const nearest = nearestReachable(items, target.amountPaise);
     return {
       kind: "interaction_failed",
@@ -289,7 +517,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
   if (added !== null) return added;
 
   if (plan.quantity > 1) {
-    const withLine = await context.adapter.observe();
+    const withLine = await observeWithProbe(context);
     const spin = withLine.controls.find((control) => control.role === "spinbutton");
     if (spin === undefined) {
       return {
@@ -303,19 +531,19 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
       { role: spin.role, name: spin.name, nth: 0 },
       String(plan.quantity),
     );
-    const failure = resultToFailure(raised);
+    const failure = resultToFailure(context, raised);
     if (failure !== null) return failure;
     note(context, `Set the quantity of “${plan.item.name}” to ${String(plan.quantity)}.`);
   }
 
   const second = plan.second;
   if (second !== undefined) {
-    const catalogue = await context.adapter.observe();
+    const catalogue = await observeWithProbe(context);
     const addedSecond = await addProduct(context, catalogue, (price) => price === second.price, second.name);
     if (addedSecond !== null) return addedSecond;
   }
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const subtotal = labelledAmount(after.visibleText, LABELS.subtotal);
   if (subtotal === null) {
     return { kind: "interaction_failed", reason: "The cart showed no subtotal, so the setup could not be verified." };
@@ -339,6 +567,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
 async function runCouponCap(context: Context): Promise<AttemptResult> {
   const rule = couponRule(context.text);
   if (rule === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state a coupon percentage, so nothing can be checked." };
   }
   const target = context.testCase.target;
@@ -349,10 +578,10 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     if ("kind" in built) return built;
     subtotal = built.subtotal;
   } else {
-    const start = await context.adapter.observe();
+    const start = await observeWithProbe(context);
     const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
     if (added !== null) return added;
-    const afterAdd = await context.adapter.observe();
+    const afterAdd = await observeWithProbe(context);
     const read = labelledAmount(afterAdd.visibleText, LABELS.subtotal);
     if (read === null) {
       return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
@@ -363,7 +592,7 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
   const applied = await applyCoupon(context, rule.code);
   if (applied !== null) return applied;
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const observed = labelledAmount(after.visibleText, LABELS.discount);
   if (observed === null) {
     return { kind: "interaction_failed", reason: `No discount line appeared after applying ${rule.code}.` };
@@ -384,9 +613,10 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
 async function runCouponDrop(context: Context): Promise<AttemptResult> {
   const rule = couponRule(context.text) ?? couponRule(context.documentText);
   if (rule === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state the coupon this rule depends on." };
   }
-  const start = await context.adapter.observe();
+  const start = await observeWithProbe(context);
   // A cart that can stop qualifying: one cheap line, raised until it qualifies
   // and then lowered again, which is the case the document describes.
   const cheap = catalogueItems(start)
@@ -404,7 +634,7 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
 
   if (cheap !== undefined) {
     const needed = Math.ceil(rule.threshold / cheap.price) + (rule.operator === "greater_than" ? 1 : 0);
-    const withLine = await context.adapter.observe();
+    const withLine = await observeWithProbe(context);
     const spin = withLine.controls.find((control) => control.role === "spinbutton");
     if (spin === undefined) {
       return { kind: "interaction_failed", reason: "The cart offers no quantity to raise or lower." };
@@ -413,11 +643,11 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
       { role: spin.role, name: spin.name, nth: 0 },
       String(Math.min(10, needed)),
     );
-    const failure = resultToFailure(raised);
+    const failure = resultToFailure(context, raised);
     if (failure !== null) return failure;
   }
 
-  const qualifying = labelledAmount((await context.adapter.observe()).visibleText, LABELS.subtotal) ?? 0;
+  const qualifying = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.subtotal) ?? 0;
   if (!meetsThreshold(qualifying, rule.threshold, rule.operator)) {
     return {
       kind: "interaction_failed",
@@ -427,7 +657,7 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
 
   const applied = await applyCoupon(context, rule.code);
   if (applied !== null) return applied;
-  const taken = labelledAmount((await context.adapter.observe()).visibleText, LABELS.discount);
+  const taken = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.discount);
   if (taken === null || taken === 0) {
     return {
       kind: "interaction_failed",
@@ -438,7 +668,7 @@ async function runCouponDrop(context: Context): Promise<AttemptResult> {
   const reduced = await reduceCartBelow(context, rule.threshold, rule.operator);
   if (reduced !== null) return reduced;
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const subtotal = labelledAmount(after.visibleText, LABELS.subtotal) ?? 0;
   const discount = labelledAmount(after.visibleText, LABELS.discount);
   const observed = discount === null ? 0 : Math.abs(discount);
@@ -462,7 +692,7 @@ async function reduceCartBelow(
   operator: "at_least" | "greater_than",
 ): Promise<AttemptResult | null> {
   for (let step = 0; step < 4; step += 1) {
-    const observation = await context.adapter.observe();
+    const observation = await observeWithProbe(context);
     const subtotal = labelledAmount(observation.visibleText, LABELS.subtotal);
     if (subtotal === null) return { kind: "interaction_failed", reason: "The cart shows no subtotal." };
     if (!meetsThreshold(subtotal, threshold, operator)) return null;
@@ -475,7 +705,7 @@ async function reduceCartBelow(
       spin === undefined
         ? await context.adapter.click({ role: "button", name: removeLabel(observation), nth: 0 })
         : await context.adapter.fill({ role: spin.role, name: spin.name, nth: 0 }, "1");
-    const failure = resultToFailure(result);
+    const failure = resultToFailure(context, result);
     if (failure !== null) return failure;
   }
   return {
@@ -496,6 +726,7 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
   const threshold = findThresholds(context.text)[0];
   const fee = statedFee(context.text, threshold?.amount);
   if (threshold === undefined || fee === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document does not state both a delivery threshold and a charge." };
   }
 
@@ -506,15 +737,15 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
     if ("kind" in built) return built;
     subtotal = built.subtotal;
   } else {
-    const start = await context.adapter.observe();
+    const start = await observeWithProbe(context);
     const added = await addProduct(context, start, () => true);
     if (added !== null) return added;
-    const read = labelledAmount((await context.adapter.observe()).visibleText, LABELS.subtotal);
+    const read = labelledAmount((await observeWithProbe(context)).visibleText, LABELS.subtotal);
     if (read === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
     subtotal = read;
   }
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const charged = labelledAmount(after.visibleText, LABELS.delivery);
   const free = /free/i.test(lineWith(after.visibleText, LABELS.delivery) ?? "");
   const expected = meetsThreshold(subtotal, threshold.amount, threshold.operator) ? 0 : fee;
@@ -528,9 +759,10 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
 }
 
 async function runSearch(context: Context): Promise<AttemptResult> {
-  const start = await context.adapter.observe();
+  const start = await observeWithProbe(context);
   const term = searchTerm(context.text);
   if (term === null) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document names no term to search for." };
   }
   const expectedName = productContaining(start, term);
@@ -543,7 +775,7 @@ async function runSearch(context: Context): Promise<AttemptResult> {
   const typed = await fillByMeaning(context, SYNONYMS["search_catalogue"]?.[0] ?? "search", term);
   if (typed !== null) return typed;
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const found = after.visibleText.toLowerCase().includes(expectedName.toLowerCase());
   return compare(
     context,
@@ -609,7 +841,7 @@ async function runFilter(context: Context): Promise<AttemptResult> {
   const picked = await chooseCategory(context);
   if ("refusal" in picked) return picked.refusal;
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const leaked = picked.others.filter((other) => after.visibleText.includes(other));
   return compare(
     context,
@@ -622,11 +854,11 @@ async function runFilter(context: Context): Promise<AttemptResult> {
 }
 
 async function runQuantity(context: Context): Promise<AttemptResult> {
-  const start = await context.adapter.observe();
+  const start = await observeWithProbe(context);
   const added = await addProduct(context, start, () => true);
   if (added !== null) return added;
 
-  const withLine = await context.adapter.observe();
+  const withLine = await observeWithProbe(context);
   const subtotalBefore = labelledAmount(withLine.visibleText, LABELS.subtotal);
   const spin = withLine.controls.find((control) => control.role === "spinbutton");
   if (spin === undefined || subtotalBefore === null) {
@@ -635,7 +867,7 @@ async function runQuantity(context: Context): Promise<AttemptResult> {
   const result = await context.adapter.fill({ role: spin.role, name: spin.name }, "0");
   if (!result.ok) return { kind: "interaction_failed", reason: result.detail };
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const subtotalAfter = labelledAmount(after.visibleText, LABELS.subtotal);
   const held = subtotalAfter !== null && subtotalAfter >= subtotalBefore;
   return compare(
@@ -649,9 +881,12 @@ async function runQuantity(context: Context): Promise<AttemptResult> {
 }
 
 async function runDuplicateLine(context: Context): Promise<AttemptResult> {
-  const start = await context.adapter.observe();
+  const start = await observeWithProbe(context);
   const name = firstProductName(start);
-  if (name === null) return { kind: "interaction_failed", reason: "No product name could be read." };
+  if (name === null) {
+    markFailure(context, "PRODUCT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: "No product name could be read." };
+  }
   const baseline = countOccurrences(start.visibleText, name);
 
   for (let i = 0; i < 2; i += 1) {
@@ -659,7 +894,7 @@ async function runDuplicateLine(context: Context): Promise<AttemptResult> {
     if (added !== null) return added;
   }
 
-  const after = await context.adapter.observe();
+  const after = await observeWithProbe(context);
   const lines = countOccurrences(after.visibleText, name) - baseline;
   return compare(
     context,
@@ -673,13 +908,13 @@ async function runFieldValidation(context: Context): Promise<AttemptResult> {
   const pincode = /pincode|postcode/i.test(context.text);
   const value = pincode ? SYNTHETIC_VALUES.shortPincode : SYNTHETIC_VALUES.invalidEmail;
   const query = pincode ? "delivery pincode" : "email address";
-  const before = await context.adapter.observe();
+  const before = await observeWithProbe(context);
   const typed = await fillByMeaning(context, query, value);
   if (typed !== null) return typed;
 
   // Some forms answer as you type and offer nothing to press. Only if nothing
   // has been said yet is a control looked for, and its absence is not a failure.
-  let after = await context.adapter.observe();
+  let after = await observeWithProbe(context);
   let message = newMessage(before.visibleText, after.visibleText);
   if (message === null) {
     const submitted = await clickByMeaning(
@@ -688,7 +923,7 @@ async function runFieldValidation(context: Context): Promise<AttemptResult> {
       pincode ? (SYNONYMS["check_delivery"]?.[0] ?? "check") : (SYNONYMS["submit_safe_form"]?.[0] ?? "place order"),
     );
     if (submitted !== null && submitted.kind === "blocked") return submitted;
-    after = await context.adapter.observe();
+    after = await observeWithProbe(context);
     message = newMessage(before.visibleText, after.visibleText);
   }
 
@@ -702,7 +937,7 @@ async function runFieldValidation(context: Context): Promise<AttemptResult> {
 
 async function runResponsive(context: Context): Promise<AttemptResult> {
   const { horizontalOverflowPx } = await context.adapter.measureOverflow();
-  const observation = await context.adapter.observe();
+  const observation = await observeWithProbe(context);
   return compare(
     context,
     `nothing overflows the ${observation.viewport} viewport sideways`,
@@ -740,6 +975,7 @@ async function addProduct(
   wanted: (price: Paise) => boolean,
   named?: string,
 ): Promise<AttemptResult | null> {
+  beginStep(context, "add_to_cart");
   const buttons = distinct(catalogue.roles.filter((entry) => entry.role === "button"));
   const ranked = await context.rank(
     SYNONYMS["add_to_cart"]?.[0] ?? "add to cart",
@@ -747,11 +983,7 @@ async function addProduct(
     (entry) => entry.name,
   );
   const chosen = chooseTarget(ranked, 0.3);
-  if ("refused" in chosen) {
-    return chosen.reason === "ambiguous"
-      ? { kind: "blocked", reason: chosen.detail }
-      : { kind: "interaction_failed", reason: chosen.detail };
-  }
+  if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "CONTROL_NOT_FOUND");
 
   // Each card's own price, so the product chosen is the one the rule needs.
   // Which copy of the control belongs to which product comes from the order of
@@ -764,7 +996,7 @@ async function addProduct(
   const nth = (item === undefined ? undefined : positions.get(item.name)) ?? 0;
 
   const result = await context.adapter.click({ ...chosen.target, nth });
-  const failure = resultToFailure(result);
+  const failure = resultToFailure(context, result);
   if (failure === null) {
     note(
       context,
@@ -785,19 +1017,19 @@ async function applyCoupon(context: Context, code: string): Promise<AttemptResul
 }
 
 async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
-  const observation = await context.adapter.observe();
+  beginStep(context, "fill_field");
+  const observation = await observeWithProbe(context);
   const fields = observation.controls.filter(
     (control) => control.role === "textbox" || control.role === "searchbox",
   );
-  if (fields.length === 0) return { kind: "interaction_failed", reason: `No field to type “${query}” into.` };
+  if (fields.length === 0) {
+    markFailure(context, "INPUT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `No field to type “${query}” into.` };
+  }
   const ranked = await context.rank(query, fields, (field) => field.name);
   const chosen = chooseTarget(ranked, 0.25);
-  if ("refused" in chosen) {
-    return chosen.reason === "ambiguous"
-      ? { kind: "blocked", reason: chosen.detail }
-      : { kind: "interaction_failed", reason: chosen.detail };
-  }
-  const failure = resultToFailure(await context.adapter.fill(chosen.target, value));
+  if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "INPUT_NOT_FOUND");
+  const failure = resultToFailure(context, await context.adapter.fill(chosen.target, value));
   if (failure === null) {
     // What was typed can be private, so the record says which field was used
     // and what kind of value went in, never the value itself.
@@ -817,17 +1049,17 @@ function describeValue(query: string, value: string): string {
 }
 
 async function clickByMeaning(context: Context, role: string, query: string): Promise<AttemptResult | null> {
-  const observation = await context.adapter.observe();
+  beginStep(context, `press ${query}`);
+  const observation = await observeWithProbe(context);
   const candidates = distinct(observation.roles.filter((entry) => entry.role === role));
-  if (candidates.length === 0) return { kind: "interaction_failed", reason: `No ${role} to press for “${query}”.` };
+  if (candidates.length === 0) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `No ${role} to press for “${query}”.` };
+  }
   const ranked = await context.rank(query, candidates, (entry) => entry.name);
   const chosen = chooseTarget(ranked, 0.3);
-  if ("refused" in chosen) {
-    return chosen.reason === "ambiguous"
-      ? { kind: "blocked", reason: chosen.detail }
-      : { kind: "interaction_failed", reason: chosen.detail };
-  }
-  return resultToFailure(await context.adapter.click({ ...chosen.target, nth: 0 }));
+  if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "CONTROL_NOT_FOUND");
+  return resultToFailure(context, await context.adapter.click({ ...chosen.target, nth: 0 }));
 }
 
 async function chooseOption(
@@ -838,10 +1070,11 @@ async function chooseOption(
   | { option: string; control: Control; before: { value: string; text: string } }
   | { refusal: AttemptResult }
 > {
-  const observation = await context.adapter.observe();
+  const observation = await observeWithProbe(context);
   const selects = observation.controls.filter((control) => control.options.length > 1);
   const candidate = selects.find((select) => select.options.some((option) => optionPattern.test(option)));
   if (candidate === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
     return { refusal: { kind: "interaction_failed", reason: `No control offers “${query}”.` } };
   }
   const ranked = await context.rank(
@@ -851,11 +1084,12 @@ async function chooseOption(
   );
   const option = ranked[0]?.item;
   if (option === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
     return { refusal: { kind: "interaction_failed", reason: `No option matched “${query}”.` } };
   }
   const before = { value: candidate.value, text: observation.visibleText };
   const result = await context.adapter.selectOption({ role: candidate.role, name: candidate.name }, option);
-  const failure = resultToFailure(result);
+  const failure = resultToFailure(context, result);
   if (failure !== null) return { refusal: failure };
   return { option, control: candidate, before };
 }
@@ -866,9 +1100,9 @@ async function chooseOption(
  * it never settles, which is a limitation to report and not a result.
  */
 async function settled(context: Context, attempts = 5): Promise<Observation | null> {
-  let previous = await context.adapter.observe();
+  let previous = await observeWithProbe(context);
   for (let step = 0; step < attempts; step += 1) {
-    const next = await context.adapter.observe();
+    const next = await observeWithProbe(context);
     if (next.visibleText === previous.visibleText) return next;
     previous = next;
   }
@@ -879,7 +1113,7 @@ async function settled(context: Context, attempts = 5): Promise<Observation | nu
 async function chooseCategory(
   context: Context,
 ): Promise<{ option: string; others: string[] } | { refusal: AttemptResult }> {
-  const observation = await context.adapter.observe();
+  const observation = await observeWithProbe(context);
   const selects = observation.controls.filter((control) => control.options.length > 1);
   const lower = context.text.toLowerCase();
   let best: { control: Control; named: string[] } | null = null;
@@ -899,13 +1133,14 @@ async function chooseCategory(
   }
   const option = best.named[0];
   if (option === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
     return { refusal: { kind: "interaction_failed", reason: "The category control offered nothing to choose." } };
   }
   const result = await context.adapter.selectOption(
     { role: best.control.role, name: best.control.name },
     option,
   );
-  const failure = resultToFailure(result);
+  const failure = resultToFailure(context, result);
   if (failure !== null) return { refusal: failure };
   const others = best.control.options.filter(
     (other) => other !== option && other.trim() !== "" && !isEveryOption(other),
@@ -918,8 +1153,13 @@ function isEveryOption(option: string): boolean {
   return lower === "all" || lower === "any" || lower === "every";
 }
 
-function resultToFailure(result: ActionResult): AttemptResult | null {
-  if (result.ok) return null;
+function resultToFailure(context: Context, result: ActionResult): AttemptResult | null {
+  if (result.ok) {
+    context.probe.observation = result.observation;
+    context.probe.code = undefined;
+    return null;
+  }
+  markFailure(context, codeForRefusal(result.refusal));
   if (result.refusal === "credential_prompt" || result.refusal === "unsafe_submission") {
     return { kind: "blocked", reason: result.detail };
   }

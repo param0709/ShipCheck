@@ -157,3 +157,31 @@ test("rerunning failed tests needs fresh approval and compares like with like", 
   expect(Number(/of (\d+) tests/.exec(after)?.[1] ?? "-1")).toBe(total);
   await expect(page.getByTitle("Carried over from an earlier run. It was not tested again.").first()).toBeVisible();
 });
+
+/**
+ * Every unchecked test has to explain itself on screen: what was attempted,
+ * where it stopped, a machine-readable code, the page as it was, each attempt,
+ * and what the reader can do next.
+ */
+test("an unchecked test explains where it stopped and what was collected", async ({ page }) => {
+  await runToReport(page, /Business rules/);
+
+  const tab = page.getByRole("tab", { name: /^Unchecked/ });
+  await tab.click();
+  const entries = page.locator("li", { hasText: "Why it is unchecked" });
+  await expect(entries.first()).toBeVisible();
+
+  const first = entries.first();
+  await expect(first).toContainText("What ShipCheck attempted");
+  await expect(first).toContainText("Where it stopped");
+  await expect(first).toContainText("What you can do next");
+
+  // The technical details open, and carry a code and the page's own counts.
+  await first.locator("summary").click();
+  await expect(first).toContainText(/UNSUPPORTED_INTENT|EMPTY_CATALOGUE|PRODUCT_NOT_FOUND|CONTROL_NOT_FOUND|INPUT_NOT_FOUND|AMBIGUOUS_CONTROL|TEST_DATA_UNAVAILABLE|EXECUTION_TIMEOUT|UNKNOWN_EXECUTION_ERROR/);
+  await expect(first).toContainText("Products read:");
+  await expect(first).toContainText("First attempt");
+
+  // Nothing on screen carries a capability token or a query string.
+  await expect(first).not.toContainText("cap=");
+});

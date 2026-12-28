@@ -1,11 +1,168 @@
 import { canAddAdaptiveCase } from "./budget.js";
-import type { ApprovedRunEnvelope, Outcome, RunEvent, RunState, TestCase } from "./contracts.js";
+import type {
+  ApprovedRunEnvelope,
+  AttemptDiagnostic,
+  DiagnosticCode,
+  Diagnostics,
+  ExecutionStage,
+  Outcome,
+  PageDiagnostics,
+  RunEvent,
+  RunState,
+  TestCase,
+} from "./contracts.js";
+import { DIAGNOSTIC_LIMITS, redact } from "./diagnostics.js";
+
+/**
+ * What one attempt learned about its own failure. The runner fills this in as
+ * it goes; the coordinator turns the attempts of a case into the diagnostics
+ * the report carries.
+ */
+export interface AttemptDiagnosticsDraft {
+  readonly code?: DiagnosticCode;
+  readonly stage?: ExecutionStage;
+  readonly intendedAction?: string;
+  readonly page?: PageDiagnostics;
+  readonly evidenceRef?: string;
+  readonly evidenceUnavailableReason?: string;
+}
 
 export type AttemptResult =
   | { kind: "match"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
   | { kind: "mismatch"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
-  | { kind: "interaction_failed"; reason: string; actions?: readonly string[] }
-  | { kind: "blocked"; reason: string; actions?: readonly string[] };
+  | {
+      kind: "interaction_failed";
+      reason: string;
+      actions?: readonly string[];
+      diagnostics?: AttemptDiagnosticsDraft;
+    }
+  | {
+      kind: "blocked";
+      reason: string;
+      actions?: readonly string[];
+      diagnostics?: AttemptDiagnosticsDraft;
+    };
+
+/** How an attempt was reached, and what was actually done differently. */
+const STRATEGIES = {
+  initial: "First pass: observe, act, observe and compare.",
+  recovery:
+    "The same attempt again, after the page was reloaded to a clean state. The steps themselves were not varied.",
+  confirmation: "The attempt was repeated from a clean state to see whether the same mismatch appeared again.",
+} as const;
+
+/** One row of the attempt history, from the result the attempt returned. */
+function attemptRecord(
+  attempt: number,
+  kind: AttemptDiagnostic["kind"],
+  result: AttemptResult | null,
+  durationMs: number,
+): AttemptDiagnostic {
+  const draft = result === null || result.kind === "match" || result.kind === "mismatch"
+    ? undefined
+    : result.diagnostics;
+  const explanation =
+    result === null
+      ? "No attempt was started."
+      : result.kind === "interaction_failed" || result.kind === "blocked"
+        ? result.reason
+        : `Expected ${result.expected}, observed ${result.observed}`;
+  return {
+    attempt,
+    kind,
+    strategy: STRATEGIES[kind],
+    outcome: result === null ? "not_started" : result.kind,
+    explanation: redact(explanation, DIAGNOSTIC_LIMITS.explanation),
+    durationMs: Math.max(0, Math.round(durationMs)),
+    ...(draft?.code === undefined ? {} : { code: draft.code }),
+    ...(draft?.stage === undefined ? {} : { stage: draft.stage }),
+    ...(draft?.page === undefined ? {} : { page: draft.page }),
+    ...(draft?.evidenceRef === undefined ? {} : { evidenceRef: draft.evidenceRef }),
+    ...(draft?.evidenceUnavailableReason === undefined
+      ? {}
+      : { evidenceUnavailableReason: draft.evidenceUnavailableReason }),
+  };
+}
+
+/**
+ * The diagnostics for one case: what it meant to do, how far it got, what the
+ * page looked like, and every attempt in order. Only the last attempt's
+ * screenshot is carried, so a case can never grow without bound; the attempts
+ * that had one say so in place of the image.
+ */
+function buildDiagnostics(
+  testCase: TestCase,
+  history: readonly AttemptDiagnostic[],
+  summary: {
+    readonly stage: ExecutionStage;
+    readonly code: DiagnosticCode;
+    readonly explanation: string;
+    readonly expected: string;
+    readonly observed: string;
+    readonly durationMs: number;
+    readonly intendedAction?: string;
+  },
+): Diagnostics {
+  const kept = history.slice(-DIAGNOSTIC_LIMITS.attempts);
+  const lastWithEvidence = [...kept].reverse().find((entry) => entry.evidenceRef !== undefined);
+  const attempts: AttemptDiagnostic[] = kept.map((entry) => {
+    if (entry.evidenceRef === undefined || entry === lastWithEvidence) return entry;
+    const rest: AttemptDiagnostic = {
+      attempt: entry.attempt,
+      kind: entry.kind,
+      strategy: entry.strategy,
+      outcome: entry.outcome,
+      evidenceUnavailableReason:
+        "A screenshot was captured for this attempt; only the last one is kept, to bound the size of the report.",
+      ...(entry.code === undefined ? {} : { code: entry.code }),
+      ...(entry.stage === undefined ? {} : { stage: entry.stage }),
+      ...(entry.explanation === undefined ? {} : { explanation: entry.explanation }),
+      ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+      ...(entry.page === undefined ? {} : { page: entry.page }),
+    };
+    return rest;
+  });
+  const last = kept.at(-1);
+
+  return {
+    caseId: testCase.id,
+    requirementIds: [...testCase.requirementIds],
+    stage: summary.stage,
+    code: summary.code,
+    explanation: redact(summary.explanation, DIAGNOSTIC_LIMITS.explanation),
+    expected: summary.expected,
+    observed: summary.observed,
+    attemptCount: history.length,
+    attempts,
+    durationMs: Math.max(0, Math.round(summary.durationMs)),
+    ...(summary.intendedAction === undefined ? {} : { intendedAction: summary.intendedAction }),
+    ...(lastWithEvidence?.evidenceRef === undefined
+      ? {}
+      : { evidenceRef: lastWithEvidence.evidenceRef }),
+    ...(lastWithEvidence === undefined && last?.evidenceUnavailableReason !== undefined
+      ? { evidenceUnavailableReason: last.evidenceUnavailableReason }
+      : {}),
+    ...(last?.page === undefined ? {} : { page: last.page }),
+  };
+}
+
+/** The code the last attempt settled on, or the honest unknown. */
+function codeOf(result: AttemptResult | null, fallback: DiagnosticCode = "UNKNOWN_EXECUTION_ERROR"): DiagnosticCode {
+  if (result === null) return fallback;
+  if (result.kind === "match" || result.kind === "mismatch") return fallback;
+  return result.diagnostics?.code ?? fallback;
+}
+
+function stageOf(result: AttemptResult | null, fallback: ExecutionStage): ExecutionStage {
+  if (result === null) return fallback;
+  if (result.kind === "match" || result.kind === "mismatch") return fallback;
+  return result.diagnostics?.stage ?? fallback;
+}
+
+function intendedActionOf(result: AttemptResult | null): string | undefined {
+  if (result === null || result.kind === "match" || result.kind === "mismatch") return undefined;
+  return result.diagnostics?.intendedAction;
+}
 
 export interface CaseRunner {
   /**
@@ -261,6 +418,9 @@ export class Coordinator {
 
     let retries = 0;
     let last: AttemptResult | null = null;
+    // Every pass is recorded in order, so a reader can tell the first attempt
+    // from the recoveries that followed it and see what each one did.
+    const history: AttemptDiagnostic[] = [];
 
     // The first pass, then at most two recovery attempts.
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -270,7 +430,16 @@ export class Coordinator {
           ? `Working through ${shortTitle(testCase)}`
           : `Trying ${shortTitle(testCase)} another way`;
       this.#emit(testCase.id, "running", this.#currentAction, attempt, attempt === 0 ? "action" : "retry", "running");
+      const attemptStarted = this.#clock.now();
       last = await this.#options.runner.attempt(testCase, attempt, deadline());
+      history.push(
+        attemptRecord(
+          attempt,
+          attempt === 0 ? "initial" : "recovery",
+          last,
+          this.#clock.now() - attemptStarted,
+        ),
+      );
       if (last.kind !== "interaction_failed") break;
       retries += 1;
       if (attempt < 2) await this.#options.runner.reset();
@@ -279,31 +448,51 @@ export class Coordinator {
     this.#activeMs += spent();
 
     if (this.#cancelled) {
+      const explanation = "The run was cancelled before this case finished.";
       this.#record(testCase, {
         status: "unchecked",
         expected: testCase.expectedOutcome,
         observed: "",
-        explanation: "The run was cancelled before this case finished.",
+        explanation,
         durationMs: spent(),
         retries,
         confirmed: false,
+        diagnostics: buildDiagnostics(testCase, history, {
+          stage: "cancelled",
+          code: codeOf(last),
+          explanation,
+          expected: testCase.expectedOutcome,
+          observed: "",
+          durationMs: spent(),
+          ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
+        }),
       });
       return;
     }
 
     if (last === null || last.kind === "interaction_failed") {
+      const explanation =
+        last === null
+          ? `No attempt fitted inside the ${String(caseLimit / 1000)} second limit for a case.`
+          : `The interaction could not be completed after ${String(retries)} attempts: ${last.reason}`;
       this.#record(testCase, {
         status: "unchecked",
         expected: testCase.expectedOutcome,
         observed: "",
-        explanation:
-          last === null
-            ? `No attempt fitted inside the ${String(caseLimit / 1000)} second limit for a case.`
-            : `The interaction could not be completed after ${String(retries)} attempts: ${last.reason}`,
+        explanation,
         durationMs: spent(),
         retries,
         confirmed: false,
         ...(last?.actions === undefined ? {} : { actions: [...last.actions] }),
+        diagnostics: buildDiagnostics(testCase, history, {
+          stage: stageOf(last, last === null ? "case_setup" : "interaction"),
+          code: codeOf(last, last === null ? "EXECUTION_TIMEOUT" : "UNKNOWN_EXECUTION_ERROR"),
+          explanation,
+          expected: testCase.expectedOutcome,
+          observed: "",
+          durationMs: spent(),
+          ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
+        }),
       });
       return;
     }
@@ -319,6 +508,15 @@ export class Coordinator {
         retries,
         confirmed: false,
         ...(last.actions === undefined ? {} : { actions: [...last.actions] }),
+        diagnostics: buildDiagnostics(testCase, history, {
+          stage: stageOf(last, "interaction"),
+          code: codeOf(last),
+          explanation: last.reason,
+          expected: testCase.expectedOutcome,
+          observed: "",
+          durationMs: spent(),
+          ...(intendedActionOf(last) === undefined ? {} : { intendedAction: intendedActionOf(last) as string }),
+        }),
       });
       return;
     }
@@ -341,15 +539,24 @@ export class Coordinator {
 
     // A mismatch is repeated once, from a clean state, before it is reported.
     if (outOfTime()) {
+      const explanation =
+        "A mismatch was seen but no time was left to repeat it, so it is not reported as a defect.";
       this.#record(testCase, {
         status: "unchecked",
         expected: last.expected,
         observed: last.observed,
-        explanation:
-          "A mismatch was seen but no time was left to repeat it, so it is not reported as a defect.",
+        explanation,
         durationMs: spent(),
         retries,
         confirmed: false,
+        diagnostics: buildDiagnostics(testCase, history, {
+          stage: "comparison",
+          code: "EXECUTION_TIMEOUT",
+          explanation,
+          expected: last.expected,
+          observed: last.observed,
+          durationMs: spent(),
+        }),
       });
       return;
     }
@@ -366,7 +573,11 @@ export class Coordinator {
     this.#currentAction = `Repeating ${shortTitle(testCase)} from a clean state`;
     this.#emit(testCase.id, "running", this.#currentAction, retries + 1, "retry", "running");
     await this.#options.runner.reset();
+    const repeatStarted = this.#clock.now();
     const repeat = await this.#options.runner.attempt(testCase, retries + 1, deadline());
+    history.push(
+      attemptRecord(retries + 1, "confirmation", repeat, this.#clock.now() - repeatStarted),
+    );
     this.#activeMs += spent() - beforeRepeat;
 
     if (repeat.kind === "mismatch" && repeat.observed === last.observed) {
@@ -386,17 +597,29 @@ export class Coordinator {
       return;
     }
 
+    const unconfirmed =
+      repeat.kind === "match"
+        ? "The mismatch did not appear the second time, so it is not reported as a defect."
+        : "The repeat did not reproduce the same observation, so nothing is confirmed.";
     this.#record(testCase, {
       status: "unchecked",
       expected: last.expected,
       observed: last.observed,
-      explanation:
-        repeat.kind === "match"
-          ? "The mismatch did not appear the second time, so it is not reported as a defect."
-          : "The repeat did not reproduce the same observation, so nothing is confirmed.",
+      explanation: unconfirmed,
       durationMs: spent(),
       retries,
       confirmed: false,
+      diagnostics: buildDiagnostics(testCase, history, {
+        stage: "recovery",
+        code: codeOf(repeat),
+        explanation: unconfirmed,
+        expected: last.expected,
+        observed: last.observed,
+        durationMs: spent(),
+        ...(intendedActionOf(repeat) === undefined
+          ? {}
+          : { intendedAction: intendedActionOf(repeat) as string }),
+      }),
     });
   }
 
@@ -422,12 +645,16 @@ export class Coordinator {
   }
 
   #record(testCase: TestCase, outcome: Omit<Outcome, "caseId">): void {
-    this.#outcomes.push({ caseId: testCase.id, ...outcome });
+    // One place where every explanation is scrubbed, whatever produced it, so
+    // nothing shaped like a credential can reach an outcome, an event or an
+    // export. Our own wording is unaffected by it.
+    const explanation = redact(outcome.explanation, DIAGNOSTIC_LIMITS.explanation);
+    this.#outcomes.push({ caseId: testCase.id, ...outcome, explanation });
     this.#emit(
       testCase.id,
       "running",
       outcome.status === "unchecked"
-        ? `${shortTitle(testCase)}: ${outcome.explanation}`
+        ? `${shortTitle(testCase)}: ${explanation}`
         : `${shortTitle(testCase)}: ${describeStatus(outcome.status)} — ${outcome.observed}`,
       outcome.retries,
       "result",

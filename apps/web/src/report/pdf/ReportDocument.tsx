@@ -11,8 +11,11 @@ import {
 } from "@react-pdf/renderer";
 import {
   categoryLabel,
+  CODE_NEXT_STEPS,
+  CODE_SUMMARIES,
   formatDuration,
   formatPercent,
+  STAGE_LABELS,
   type ReportSnapshot,
 } from "@shipcheck/core";
 
@@ -212,6 +215,21 @@ function Cell({
       {children}
     </Text>
   );
+}
+
+/** The same split the screen shows: total, initial, recoveries, confirmation. */
+function attemptText(total: number, recoveries: number): string {
+  if (total === 0) return "no attempt was started";
+  const confirmations = Math.max(0, total - 1 - recoveries);
+  return (
+    `${String(total)} attempt(s) in total: 1 initial, ${String(recoveries)} recovery` +
+    (confirmations === 0 ? "" : `, ${String(confirmations)} confirmation`)
+  );
+}
+
+/** A count that was never collected is said to be missing, never shown as zero. */
+function countText(label: string, value: number | undefined): string {
+  return value === undefined ? `${label}: not collected` : `${String(value)} ${label}`;
 }
 
 export function ReportDocument({ report }: { readonly report: ReportSnapshot }): JSX.Element {
@@ -452,15 +470,44 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
               {entry.caseId} · {entry.title}
             </Text>
             <Text>{entry.reason}</Text>
+            {entry.diagnostics === null ? null : (
+              <Text style={styles.muted}>
+                {entry.diagnostics.code} · stopped{" "}
+                {STAGE_LABELS[entry.diagnostics.stage]}
+                {entry.diagnostics.intendedAction === undefined
+                  ? ""
+                  : `, while trying to ${entry.diagnostics.intendedAction.replace(/_/g, " ")}`}
+                {" · "}
+                {CODE_SUMMARIES[entry.diagnostics.code]}
+              </Text>
+            )}
+            {entry.diagnostics?.page === undefined ? null : (
+              <Text style={styles.muted}>
+                Page {entry.diagnostics.page.url ?? "(not recorded)"} ·{" "}
+                {countText("interactive elements", entry.diagnostics.page.interactiveElements)} ·{" "}
+                {countText("products", entry.diagnostics.page.products)} ·{" "}
+                {countText("input fields", entry.diagnostics.page.inputFields)} ·{" "}
+                {countText("buttons", entry.diagnostics.page.buttons)}
+              </Text>
+            )}
             <Text style={styles.muted}>
-              {entry.recoveryAttempts} recovery attempt(s) ·{" "}
-              {entry.lastEvidenceRef === null
-                ? "no screenshot was captured before it stopped"
-                : "the last safe evidence is held with the test"}
+              {attemptText(entry.totalAttempts, entry.recoveryAttempts)}
+              {" · "}
+              {(entry.diagnostics?.evidenceRef ?? entry.lastEvidenceRef) === null ||
+              (entry.diagnostics?.evidenceRef ?? entry.lastEvidenceRef) === undefined
+                ? (entry.diagnostics?.evidenceUnavailableReason ??
+                  "no screenshot was captured before it stopped")
+                : "a masked screenshot was captured and is shown below"}
               {entry.dependencies.length === 0
                 ? ""
                 : ` · depends on ${entry.dependencies.join(", ")}, which already failed`}
             </Text>
+            {entry.diagnostics === null ? null : (
+              <Text style={styles.muted}>What to do next: {CODE_NEXT_STEPS[entry.diagnostics.code]}</Text>
+            )}
+            {entry.diagnostics?.evidenceRef === undefined ? null : (
+              <Image style={styles.evidence} src={entry.diagnostics.evidenceRef} />
+            )}
           </View>
         ))}
         <View style={styles.section}>
