@@ -11,7 +11,7 @@ import type {
   RunState,
   TestCase,
 } from "./contracts.js";
-import { DIAGNOSTIC_LIMITS, redact } from "./diagnostics.js";
+import { DIAGNOSTIC_LIMITS, redact, redactStructured } from "./diagnostics.js";
 
 /**
  * What one attempt learned about its own failure. The runner fills this in as
@@ -28,8 +28,23 @@ export interface AttemptDiagnosticsDraft {
 }
 
 export type AttemptResult =
-  | { kind: "match"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
-  | { kind: "mismatch"; expected: string; observed: string; evidenceRef?: string; actions?: readonly string[] }
+  | {
+      kind: "match";
+      expected: string;
+      observed: string;
+      evidenceRef?: string;
+      /** Why a verdict carries no picture, when the policy withheld one. */
+      evidenceUnavailableReason?: string;
+      actions?: readonly string[];
+    }
+  | {
+      kind: "mismatch";
+      expected: string;
+      observed: string;
+      evidenceRef?: string;
+      evidenceUnavailableReason?: string;
+      actions?: readonly string[];
+    }
   | {
       kind: "interaction_failed";
       reason: string;
@@ -191,6 +206,21 @@ function leanAttempt(entry: AttemptDiagnostic): AttemptDiagnostic {
   };
 }
 
+/**
+ * A verdict's evidence as the report carries it: the picture when the policy
+ * allowed one, and otherwise the sentence saying why it did not.
+ */
+function evidenceOf(result: {
+  readonly evidenceRef?: string;
+  readonly evidenceUnavailableReason?: string;
+}): { evidenceRef?: string; evidenceUnavailableReason?: string } {
+  if (result.evidenceRef !== undefined) return { evidenceRef: result.evidenceRef };
+  if (result.evidenceUnavailableReason !== undefined) {
+    return { evidenceUnavailableReason: result.evidenceUnavailableReason };
+  }
+  return {};
+}
+
 /** The code the last attempt settled on, or the honest unknown. */
 function codeOf(result: AttemptResult | null, fallback: DiagnosticCode = "UNKNOWN_EXECUTION_ERROR"): DiagnosticCode {
   if (result === null) return fallback;
@@ -214,7 +244,17 @@ export interface CaseRunner {
    * One observe, act, observe and compare pass. It never retries by itself and
    * it must give up by `deadline`, which already accounts for both time limits.
    */
-  attempt(testCase: TestCase, attempt: number, deadline: number): Promise<AttemptResult>;
+  attempt(
+    testCase: TestCase,
+    attempt: number,
+    deadline: number,
+    signals?: {
+      /** True once the run has been cancelled. */
+      readonly cancelled?: () => boolean;
+      /** Recoveries this case may still attempt after this one. */
+      readonly recoveriesLeft?: number;
+    },
+  ): Promise<AttemptResult>;
   /** Returns the site to a known state before a repeat. */
   reset(): Promise<void>;
   /** May propose one extra case when an observation justifies it. */
@@ -488,7 +528,12 @@ export class Coordinator {
           : `Trying ${shortTitle(testCase)} another way`;
       this.#emit(testCase.id, "running", this.#currentAction, attempt, attempt === 0 ? "action" : "retry", "running");
       const attemptStarted = this.#clock.now();
-      last = await this.#options.runner.attempt(testCase, attempt, deadline());
+      last = await this.#options.runner.attempt(testCase, attempt, deadline(), {
+        cancelled: () => this.#cancelled,
+        // The passes still permitted after this one, whose time evidence
+        // collection is not allowed to spend.
+        recoveriesLeft: Math.max(0, 2 - attempt),
+      });
       history.push(
         attemptRecord(
           attempt,
@@ -587,7 +632,7 @@ export class Coordinator {
         durationMs: spent(),
         retries,
         confirmed: false,
-        ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+        ...evidenceOf(last),
         ...(last.actions === undefined ? {} : { actions: [...last.actions] }),
       }, history);
       this.#maybePropose(testCase, last);
@@ -631,7 +676,10 @@ export class Coordinator {
     this.#emit(testCase.id, "running", this.#currentAction, retries + 1, "retry", "running");
     await this.#options.runner.reset();
     const repeatStarted = this.#clock.now();
-    const repeat = await this.#options.runner.attempt(testCase, retries + 1, deadline());
+    const repeat = await this.#options.runner.attempt(testCase, retries + 1, deadline(), {
+      cancelled: () => this.#cancelled,
+      recoveriesLeft: 0,
+    });
     history.push(
       attemptRecord(retries + 1, "confirmation", repeat, this.#clock.now() - repeatStarted),
     );
@@ -646,7 +694,9 @@ export class Coordinator {
         durationMs: spent(),
         retries,
         confirmed: true,
-        ...(last.evidenceRef === undefined ? {} : { evidenceRef: last.evidenceRef }),
+        // The confirmed defect's own picture, or the policy's reason there is
+        // none: the second pass is the one a reader is shown.
+        ...evidenceOf(repeat.evidenceRef === undefined ? last : repeat),
         // The steps of the replay, which is the run a reader can repeat.
         ...(repeat.actions === undefined ? {} : { actions: [...repeat.actions] }),
       }, history);
@@ -713,12 +763,20 @@ export class Coordinator {
     // The history every surface counts from, including a case that passed. It
     // is always written, even empty, so a record that carries no field at all
     // is known to be one from before attempts were tracked.
-    this.#outcomes.push({
-      caseId: testCase.id,
-      ...outcome,
-      explanation,
-      attempts: history.map(leanAttempt),
-    });
+    // Everything an outcome publishes passes one sanitisation boundary, with
+    // its structure kept: the actions, what was expected and observed, the
+    // diagnostics and every attempt's own words. Our evidence is left alone.
+    this.#outcomes.push(
+      redactStructured(
+        {
+          caseId: testCase.id,
+          ...outcome,
+          explanation,
+          attempts: history.map(leanAttempt),
+        },
+        DIAGNOSTIC_LIMITS.explanation,
+      ),
+    );
     this.#emit(
       testCase.id,
       "running",
@@ -744,7 +802,9 @@ export class Coordinator {
       sequence: this.#sequence,
       state,
       at: new Date(this.#clock.now()).toISOString(),
-      action,
+      // The activity log is published too, and one of these lines quotes what
+      // an attempt observed, so it passes the same boundary as an outcome.
+      action: redact(action, DIAGNOSTIC_LIMITS.explanation),
       attempt,
       kind,
       ...(status === undefined ? {} : { status }),

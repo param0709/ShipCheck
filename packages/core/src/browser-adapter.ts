@@ -19,6 +19,13 @@ export interface BrowserAdapter {
    * left running behind a caller that stopped waiting.
    */
   captureMasked(options?: CaptureOptions): Promise<CaptureResult>;
+  /**
+   * The origin of the page as it stands right now, for an adapter that can say
+   * cheaply. It is asked immediately before a screenshot, so a page that moved
+   * since the last observation is never photographed. Optional: an adapter that
+   * cannot answer leaves the attempt with the ownership it had established.
+   */
+  currentOrigin?(): Promise<string>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }

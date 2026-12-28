@@ -105,6 +105,8 @@ export interface UncheckedEntry {
   readonly attempts: AttemptAccounting;
   readonly attemptSummary: string;
   readonly lastEvidenceRef: string | null;
+  /** Why no screenshot is shown, whether the policy withheld it or none was taken. */
+  readonly evidenceUnavailableReason: string | null;
   readonly dependencies: readonly string[];
   readonly history: readonly string[];
   /**
@@ -290,7 +292,9 @@ export function groupDefects(
       evidenceUnavailableReason:
         evidenceRefs.length > 0
           ? null
-          : "No screenshot was captured for this check, so the observed values below are the evidence.",
+          : (members.find((outcome) => outcome.evidenceUnavailableReason !== undefined)
+              ?.evidenceUnavailableReason ??
+            "No screenshot was captured for this check, so the observed values below are the evidence."),
     });
   }
   const order: Record<Defect["severity"], number> = { high: 0, medium: 1, low: 2 };
@@ -505,6 +509,7 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       evidenceRef:
         outcome?.evidenceRef ?? outcome?.diagnostics?.evidenceRef ?? observation?.evidenceRef ?? null,
       evidenceUnavailableReason:
+        outcome?.evidenceUnavailableReason ??
         outcome?.diagnostics?.evidenceUnavailableReason ??
         observation?.evidenceUnavailableReason ??
         null,
@@ -567,6 +572,7 @@ export function buildReport(input: ReportInput): ReportSnapshot {
       attempts: item.attempts,
       attemptSummary: item.attemptSummary,
       lastEvidenceRef: item.evidenceRef,
+      evidenceUnavailableReason: item.evidenceUnavailableReason,
       dependencies: item.requirementIds.filter((requirementId) =>
         requirements.some(
           (requirement) => requirement.id === requirementId && requirement.failed > 0,

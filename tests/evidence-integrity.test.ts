@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   accountAttempts,
+  captureActivity,
   buildReport,
   Coordinator,
   createCaseRunner,
@@ -468,7 +469,7 @@ describe("a capture is bounded and cleans up after itself", () => {
   it("discards a screenshot that arrives after it was given up on", async () => {
     const shop = new Shop();
     shop.setCapture("late");
-    const first = await runnerFor(shop).attempt(makeCase({ id: "TC01" }), 0, Date.now() + 300);
+    const first = await runnerFor(shop).attempt(makeCase({ id: "TC01" }), 0, Date.now() + 800);
     expect(diagnosticsOf(first)?.evidenceRef).toBeUndefined();
 
     shop.setCapture("ok");
@@ -485,7 +486,7 @@ describe("a capture is bounded and cleans up after itself", () => {
   it("observes a late failure instead of letting it escape as an unhandled rejection", async () => {
     const shop = new Shop();
     shop.setCapture("reject_late");
-    const result = await runnerFor(shop).attempt(makeCase(), 0, Date.now() + 300);
+    const result = await runnerFor(shop).attempt(makeCase(), 0, Date.now() + 800);
     expect(diagnosticsOf(result)?.evidenceRef).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 1_600));
     expect(unhandled).toEqual([]);
@@ -499,13 +500,20 @@ describe("a capture is bounded and cleans up after itself", () => {
       const result = await runner.attempt(
         makeCase({ id: `TC0${String(index)}` }),
         0,
-        Date.now() + 300,
+        Date.now() + 800,
       );
       expect(result.kind).toBe("interaction_failed");
       expect(diagnosticsOf(result)?.code).toBe("INPUT_NOT_FOUND");
       expect(diagnosticsOf(result)?.evidenceRef).toBeUndefined();
     }
-    expect(shop.captures).toBe(5);
+    // Five failures, but the adapter is only asked while it might still
+    // answer: once two captures are outstanding it is left alone, so the work
+    // behind a wedged page cannot grow with the number of cases.
+    const activity = captureActivity(shop);
+    expect(shop.captures).toBe(2);
+    expect(activity.peak).toBeLessThanOrEqual(2);
+    expect(activity.active).toBeLessThanOrEqual(2);
+    expect(activity.skipped).toBe(3);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(unhandled).toEqual([]);
   }, 30_000);

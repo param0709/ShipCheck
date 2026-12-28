@@ -151,7 +151,8 @@ export function UncheckedTab({
       {report.unchecked.map((entry) => {
         const diagnostics = entry.diagnostics;
         const evidenceRef = diagnostics?.evidenceRef ?? entry.lastEvidenceRef;
-        const evidenceReason = diagnostics?.evidenceUnavailableReason ?? null;
+        const evidenceReason =
+          entry.evidenceUnavailableReason ?? diagnostics?.evidenceUnavailableReason ?? null;
         return (
           <li key={entry.caseId} className="rounded-card border border-hairline p-4">
             <div className="flex flex-wrap items-center gap-3">

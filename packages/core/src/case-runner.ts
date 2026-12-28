@@ -88,6 +88,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       testCase: TestCase,
       attemptIndex = 0,
       deadline = Number.POSITIVE_INFINITY,
+      signals: AttemptSignals = {},
     ): Promise<AttemptResult> {
       // A later pass is a recovery, and says so even when it stops before it
       // reaches a step that can name a finer stage.
@@ -97,6 +98,19 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       };
       const now = options.now ?? Date.now;
       const trust: EvidenceTrust = options.evidenceTrust ?? "unknown";
+      const cancelled = signals.cancelled ?? ((): boolean => false);
+      // One gate for every screenshot this attempt might take, whatever the
+      // verdict turns out to be. Nothing else reaches the adapter's shutter.
+      const gate: CaptureGate = {
+        adapter: options.adapter,
+        probe,
+        policy: options.policy,
+        trust,
+        deadline,
+        now,
+        cancelled,
+        recoveriesLeft: signals.recoveriesLeft ?? 0,
+      };
       // Every exit that is not a verdict carries its diagnostics, collected
       // from what was already seen plus one masked screenshot. Nothing here
       // navigates, presses anything or retries.
@@ -104,11 +118,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         if (result.kind === "match" || result.kind === "mismatch") return result;
         return {
           ...result,
-          diagnostics: await collectFailureDiagnostics(options.adapter, probe, {
-            deadline,
-            now,
-            trust,
-          }),
+          diagnostics: await collectFailureDiagnostics(gate),
         };
       };
 
@@ -158,6 +168,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         documentText,
         trail: [],
         probe,
+        gate,
       };
       try {
         const result = await RUNNERS[intent](context);
@@ -236,6 +247,16 @@ interface Context extends CaseRunnerOptions {
   readonly trail: string[];
   /** Diagnostic state for this attempt. Never read on a successful path. */
   readonly probe: Probe;
+  /** The one gate every screenshot of this attempt passes through. */
+  readonly gate: CaptureGate;
+}
+
+/** What the coordinator tells an attempt about the run around it. */
+export interface AttemptSignals {
+  /** True once the run has been cancelled; read, never remembered. */
+  readonly cancelled?: () => boolean;
+  /** Recoveries this case may still attempt after this one. */
+  readonly recoveriesLeft?: number;
 }
 
 /** Records the step about to be taken, and clears the last step's verdict. */
@@ -318,11 +339,8 @@ function noteOwnershipFromError(probe: Probe, error: unknown): void {
  * fails in a way nobody foresaw, that is reported in place of the evidence and
  * the execution failure behind it is returned untouched.
  */
-async function collectFailureDiagnostics(
-  adapter: BrowserAdapter,
-  probe: Probe,
-  limits: { readonly deadline: number; readonly now: () => number; readonly trust: EvidenceTrust },
-): Promise<AttemptDiagnosticsDraft> {
+async function collectFailureDiagnostics(gate: CaptureGate): Promise<AttemptDiagnosticsDraft> {
+  const probe = gate.probe;
   let page: PageDiagnostics | undefined;
   try {
     const observation = probe.observation;
@@ -346,7 +364,7 @@ async function collectFailureDiagnostics(
     };
   }
 
-  const evidence = await collectEvidence(adapter, probe, limits);
+  const evidence = await captureEvidence(gate);
   return {
     ...(probe.code === undefined ? {} : { code: probe.code }),
     ...(probe.stage === undefined ? {} : { stage: probe.stage }),
@@ -356,20 +374,140 @@ async function collectFailureDiagnostics(
   };
 }
 
+/* ----------------------------------------------------------------------- */
+/* The one capture path                                                      */
+/* ----------------------------------------------------------------------- */
+
+/** A screenshot is worth waiting a few seconds for, and never longer. */
+const CAPTURE_BUDGET_MS = 5_000;
+/** Below this there is no point starting: a capture needs room to finish. */
+const CAPTURE_FLOOR_MS = 200;
+/** Time held back for each recovery this case may still attempt. */
+const RECOVERY_RESERVE_MS = 2_000;
+/** How long after its own bound an adapter is given before it is abandoned. */
+const CAPTURE_GRACE_MS = 250;
+/** A data URL longer than this is dropped rather than carried through a report. */
+const MAX_EVIDENCE_CHARS = 1_500_000;
+
 /**
- * A screenshot is taken only when this attempt owns an approved page and the
- * page's content is one a capture may carry. Every other case states why there
- * is none, which is information in its own right.
+ * How many captures may be outstanding on one adapter at once. A capture that
+ * never settles cannot be killed from here, so the only real protection is to
+ * stop asking: one unsettled promise is tolerated, a second is not.
  */
-async function collectEvidence(
-  adapter: BrowserAdapter,
-  probe: Probe,
-  limits: { readonly deadline: number; readonly now: () => number; readonly trust: EvidenceTrust },
-): Promise<{ evidenceRef?: string; evidenceUnavailableReason?: string }> {
-  const allowed = evidenceEligibility({ ownership: probe.ownership, trust: limits.trust });
-  if (!allowed.eligible) return { evidenceUnavailableReason: allowed.reason };
+const OUTSTANDING_LIMIT = 2;
+
+/** A value from a capture nobody is waiting for any more. */
+const DISCARDED = Symbol("discarded");
+const TIMED_OUT = Symbol("timed_out");
+const CANCELLED = Symbol("cancelled");
+
+/** What a capture produced, in the shape every surface reads it in. */
+export interface EvidenceOutcome {
+  readonly evidenceRef?: string;
+  readonly evidenceUnavailableReason?: string;
+}
+
+/**
+ * How much capture work an adapter still has outstanding. Kept per adapter so
+ * a wedged page cannot be asked for a second picture while the first is still
+ * running, and so a test can see that nothing accumulated.
+ */
+export interface CaptureActivity {
+  /** Captures started whose promise has not settled yet. */
+  readonly active: number;
+  /** The most that were ever outstanding at once. */
+  readonly peak: number;
+  /** Captures whose answer arrived too late to be used, and was dropped. */
+  readonly abandoned: number;
+  /** Captures that were never started, with the reason counted once each. */
+  readonly skipped: number;
+}
+
+interface MutableActivity {
+  active: number;
+  peak: number;
+  abandoned: number;
+  skipped: number;
+  /** When the outstanding captures stop being plausibly in flight. */
+  busyUntil: number;
+}
+
+const ACTIVITY = new WeakMap<BrowserAdapter, MutableActivity>();
+
+function activityOf(adapter: BrowserAdapter): MutableActivity {
+  const found = ACTIVITY.get(adapter);
+  if (found !== undefined) return found;
+  const fresh: MutableActivity = { active: 0, peak: 0, abandoned: 0, skipped: 0, busyUntil: 0 };
+  ACTIVITY.set(adapter, fresh);
+  return fresh;
+}
+
+/** The outstanding capture work for one adapter, as a reading, not a handle. */
+export function captureActivity(adapter: BrowserAdapter): CaptureActivity {
+  const { active, peak, abandoned, skipped } = activityOf(adapter);
+  return { active, peak, abandoned, skipped };
+}
+
+/** Everything a capture is allowed to depend on, read at the moment it runs. */
+interface CaptureGate {
+  readonly adapter: BrowserAdapter;
+  readonly probe: Probe;
+  readonly policy: ActionPolicy;
+  readonly trust: EvidenceTrust;
+  readonly deadline: number;
+  readonly now: () => number;
+  readonly cancelled: () => boolean;
+  /** Recoveries this case may still attempt, whose time must be left alone. */
+  readonly recoveriesLeft: number;
+}
+
+/**
+ * The only way a screenshot is ever taken, whatever the verdict: a match, a
+ * mismatch, a confirmation, a recovery or a diagnostic all come through here.
+ * Every condition is checked at the moment of capture rather than remembered
+ * from earlier in the attempt, and a refusal is a sentence a reader can act on
+ * rather than silence.
+ */
+async function captureEvidence(gate: CaptureGate): Promise<EvidenceOutcome> {
+  const activity = activityOf(gate.adapter);
+  const skip = (reason: string): EvidenceOutcome => {
+    activity.skipped += 1;
+    return { evidenceUnavailableReason: reason };
+  };
+
+  if (gate.cancelled()) {
+    return skip("The run was cancelled, so no screenshot was taken.");
+  }
+  const allowed = evidenceEligibility({ ownership: gate.probe.ownership, trust: gate.trust });
+  if (!allowed.eligible) return skip(allowed.reason);
+  // Nothing is ever stacked on a capture that is still inside its own bound:
+  // the page is busy, and a second shutter on a busy page is how work piles up.
+  if (activity.active > 0 && gate.now() < activity.busyUntil) {
+    return skip("A previous screenshot had not finished, so no new one was started.");
+  }
+  // Past its bound an unsettled capture is work this adapter has leaked. One
+  // such promise is tolerated, because a later page is a different page; a
+  // second means the adapter is wedged and is not asked again.
+  if (activity.active >= OUTSTANDING_LIMIT) {
+    return skip(
+      "The browser still has unfinished screenshot work from earlier, so none was started.",
+    );
+  }
+  const budget = captureBudget(gate);
+  if (budget === null) {
+    return skip(
+      gate.recoveriesLeft > 0
+        ? "The time left in this case was kept for another attempt, so no screenshot was taken."
+        : "No time was left in this case's limit, so no screenshot was taken.",
+    );
+  }
+  // The page in front of the attempt right now, not the one it last read: a
+  // redirect between the observation and the shutter loses ownership here.
+  const verified = await verifyOwnership(gate);
+  if (verified !== null) return skip(verified);
+
   try {
-    return await captureForDiagnostics(adapter, limits.deadline, limits.now);
+    return await boundedCapture(gate, budget, activity);
   } catch (error) {
     return {
       evidenceUnavailableReason: redact(
@@ -380,63 +518,107 @@ async function collectEvidence(
   }
 }
 
-/** A screenshot is worth waiting a few seconds for, and never longer. */
-const CAPTURE_BUDGET_MS = 5_000;
-/** How long after its own bound an adapter is given before it is abandoned. */
-const CAPTURE_GRACE_MS = 250;
-/** A data URL longer than this is dropped rather than carried through a report. */
-const MAX_EVIDENCE_CHARS = 1_500_000;
-
-/** A value from a capture nobody is waiting for any more. */
-const DISCARDED = Symbol("discarded");
-const TIMED_OUT = Symbol("timed_out");
+/** The time a capture may take, or null when it may not run at all. */
+function captureBudget(gate: CaptureGate): number | null {
+  if (!Number.isFinite(gate.deadline)) return CAPTURE_BUDGET_MS;
+  const remaining = gate.deadline - gate.now();
+  // A recovery that may still be attempted keeps its time: evidence is
+  // best-effort and never worth the attempt that could have succeeded.
+  const usable = remaining - gate.recoveriesLeft * RECOVERY_RESERVE_MS;
+  if (usable < CAPTURE_FLOOR_MS) return null;
+  return Math.min(CAPTURE_BUDGET_MS, usable);
+}
 
 /**
- * One masked screenshot of the page as it stands. Masking is the adapter's own,
- * so an adapter that cannot mask cannot be captured. The adapter is given the
- * bound and is expected to stop itself; the timer here is only a backstop for
- * one that does not, and whatever such a capture finally returns is discarded
- * where it stands. A late rejection is observed here too, so a wedged page can
- * never raise an unhandled rejection or reach the case that follows.
+ * Asks the adapter where it actually is. An adapter that cannot say keeps the
+ * ownership the attempt established, which is all it can offer; one that can
+ * is believed over anything remembered.
  */
-async function captureForDiagnostics(
-  adapter: BrowserAdapter,
-  deadline: number,
-  now: () => number,
-): Promise<{ evidenceRef?: string; evidenceUnavailableReason?: string }> {
-  const remaining = deadline - now();
-  if (Number.isFinite(deadline) && remaining <= 0) {
-    return {
-      evidenceUnavailableReason:
-        "No time was left in this case's limit, so no screenshot was taken.",
-    };
+async function verifyOwnership(gate: CaptureGate): Promise<string | null> {
+  const ask = gate.adapter.currentOrigin?.bind(gate.adapter);
+  if (ask === undefined) return null;
+  try {
+    const origin = await ask();
+    const refusal = checkOrigin(gate.policy, origin);
+    if (refusal !== null) {
+      gate.probe.ownership = "left_origin";
+      gate.probe.observation = undefined;
+      return "The page moved off the approved origin before the screenshot, so none was taken.";
+    }
+    return null;
+  } catch (error) {
+    noteOwnershipFromError(gate.probe, error);
+    return redact(
+      `The page could not be confirmed before the screenshot, so none was taken: ${describeError(error)}`,
+      DIAGNOSTIC_LIMITS.reason,
+    );
   }
-  const budget = Number.isFinite(deadline) ? Math.min(CAPTURE_BUDGET_MS, remaining) : CAPTURE_BUDGET_MS;
+}
+
+/**
+ * One masked screenshot of the page as it stands. Masking is the adapter's
+ * own, so an adapter that cannot mask cannot be captured. The adapter is given
+ * the bound and is expected to stop itself; the timer here is only a backstop
+ * for one that does not, and whatever such a capture finally returns is
+ * discarded where it stands. A late rejection is observed here too, so a
+ * wedged page can never raise an unhandled rejection or reach the case that
+ * follows, and the outstanding count falls only when the adapter's own promise
+ * settles, so nothing can quietly pile up behind it.
+ */
+async function boundedCapture(
+  gate: CaptureGate,
+  budget: number,
+  activity: MutableActivity,
+): Promise<EvidenceOutcome> {
   let abandoned = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let watch: ReturnType<typeof setInterval> | undefined;
+
+  activity.active += 1;
+  activity.peak = Math.max(activity.peak, activity.active);
+  activity.busyUntil = Math.max(activity.busyUntil, gate.now() + budget + CAPTURE_GRACE_MS);
   // Handlers are attached before anything is awaited, so there is no window in
   // which a rejection is unobserved, and no result can arrive unguarded.
-  const guarded: Promise<CaptureResult | typeof DISCARDED> = adapter
+  const guarded: Promise<CaptureResult | typeof DISCARDED> = gate.adapter
     .captureMasked({ timeoutMs: Math.round(budget) })
     .then(
-      (shot) => (abandoned ? DISCARDED : shot),
-      (error: unknown) =>
-        abandoned
-          ? DISCARDED
-          : {
-              unavailableReason: redact(
-                `Screenshot unavailable: ${describeError(error)}`,
-                DIAGNOSTIC_LIMITS.reason,
-              ),
-            },
+      (shot) => {
+        activity.active -= 1;
+        if (!abandoned) return shot;
+        activity.abandoned += 1;
+        return DISCARDED;
+      },
+      (error: unknown) => {
+        activity.active -= 1;
+        if (abandoned) {
+          activity.abandoned += 1;
+          return DISCARDED;
+        }
+        return {
+          unavailableReason: redact(
+            `Screenshot unavailable: ${describeError(error)}`,
+            DIAGNOSTIC_LIMITS.reason,
+          ),
+        };
+      },
     );
   try {
-    const watchdog = new Promise<typeof TIMED_OUT>((resolve) => {
+    const stopped = new Promise<typeof TIMED_OUT | typeof CANCELLED>((resolve) => {
       timer = setTimeout(() => {
         resolve(TIMED_OUT);
       }, budget + CAPTURE_GRACE_MS);
+      // Cancellation reaches a capture that is already running: it is dropped
+      // at once rather than held until its own bound runs out.
+      watch = setInterval(() => {
+        if (gate.cancelled()) resolve(CANCELLED);
+      }, 25);
     });
-    const shot = await Promise.race([guarded, watchdog]);
+    const shot = await Promise.race([guarded, stopped]);
+    if (shot === CANCELLED) {
+      return {
+        evidenceUnavailableReason: "The run was cancelled, so no screenshot was kept.",
+      };
+    }
     if (shot === TIMED_OUT || shot === DISCARDED) {
       return {
         evidenceUnavailableReason: `The screenshot did not arrive within ${String(
@@ -453,11 +635,21 @@ async function captureForDiagnostics(
           "The screenshot was larger than the report may carry, so it was dropped.",
       };
     }
+    // A cancellation that lands while the picture was being read still wins:
+    // nothing collected after the run stopped is kept.
+    if (gate.cancelled()) {
+      return { evidenceUnavailableReason: "The run was cancelled, so no screenshot was kept." };
+    }
     return { evidenceRef: shot.ref };
   } finally {
     // Nothing that arrives after this point may be written anywhere.
     abandoned = true;
     if (timer !== undefined) clearTimeout(timer);
+    if (watch !== undefined) clearInterval(watch);
+    // This capture is no longer being waited on, so the next one is held back
+    // by the outstanding limit alone rather than by a window that has to be
+    // timed exactly. Whatever this one finally does is already discarded.
+    activity.busyUntil = Math.min(activity.busyUntil, gate.now());
   }
 }
 
@@ -1100,13 +1292,23 @@ async function compare(
   observed: string,
   matched: boolean,
 ): Promise<AttemptResult> {
-  const evidence = await context.adapter.captureMasked();
-  const ref = "ref" in evidence ? evidence.ref : undefined;
+  // A verdict's evidence is held to the same policy as a failure's. Where the
+  // attempt has not yet established which page it is on, one read-only
+  // observation settles it: nothing is navigated or pressed to get a picture.
+  if (context.probe.ownership === "none") {
+    try {
+      await observeWithProbe(context);
+    } catch {
+      // An unreadable page simply has no evidence; the verdict already stands
+      // on the measurement that produced it.
+    }
+  }
+  const evidence = await captureEvidence(context.gate);
   return {
     kind: matched ? "match" : "mismatch",
     expected,
     observed,
-    ...(ref === undefined ? {} : { evidenceRef: ref }),
+    ...evidence,
   };
 }
 

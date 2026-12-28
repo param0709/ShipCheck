@@ -22,26 +22,61 @@ export const DIAGNOSTIC_LIMITS = {
   attempts: 8,
 } as const;
 
-const SECRET_KEYS = [
-  "cap",
+/**
+ * Key names whose value is never publishable, in any casing, wherever they
+ * appear inside a larger word: `refresh_token`, `X-Api-Key` and `sessionId`
+ * are all caught by their stem.
+ */
+const SECRET_STEMS = [
   "token",
   "secret",
-  "key",
   "password",
+  "passwd",
   "pwd",
+  "passphrase",
+  "credential",
   "auth",
+  "authorization",
   "session",
-  "sig",
-  "signature",
-  "code",
-  "otp",
-  "access_token",
-  "id_token",
-  "api_key",
+  "sid",
+  "jwt",
   "apikey",
-  "bearer",
+  "api_key",
+  "otp",
   "cookie",
+  "signature",
+  "bearer",
+  "privatekey",
+  "private_key",
 ];
+
+/**
+ * Key names that are only credentials when they stand exactly as written. They
+ * are left narrow on purpose: widening "code" would swallow a barcode and
+ * widening "key" a keyboard, and a report's job is to stay readable.
+ */
+const SECRET_EXACT = ["cap", "key", "code", "otp", "pin", "sig", "nonce", "state"];
+
+/** Keys whose value is our own evidence and must survive untouched. */
+const EVIDENCE_KEYS = new Set(["evidenceRef", "ref"]);
+
+const STEM_KEY = `[\\w-]*(?:${SECRET_STEMS.join("|")})[\\w-]*`;
+const EXACT_KEY = `(?:${SECRET_EXACT.join("|")})`;
+const ANY_KEY = `(?:${STEM_KEY}|${EXACT_KEY})`;
+/** A value as any of the shapes a credential is written in. */
+const VALUE = `(?:"[^"]*"|'[^']*'|\\[[^\\]]*\\]|\\{[^}]*\\}|[^\\s"',;)}\\]&]+)`;
+
+/**
+ * Whether a key name, in structured data, names a credential. Only the stems
+ * count here: the narrow list exists for free text, where `cap=abc` is a
+ * credential, while a field actually named `code` or `state` in a report of
+ * ours is a diagnostic code or a run state and must survive intact.
+ */
+export function isSecretKey(name: string): boolean {
+  const key = name.trim().toLowerCase();
+  if (EVIDENCE_KEYS.has(name.trim())) return false;
+  return SECRET_STEMS.some((stem) => key.includes(stem));
+}
 
 /**
  * Origin and path only. A capability token, a session id or a reset code lives
@@ -66,22 +101,66 @@ export function sanitiseUrl(candidate: string): string {
 /**
  * Removes anything shaped like a credential from free text, then caps it. Used
  * on every explanation and reason before it reaches a report or an event.
+ *
+ * The pairs are matched by their key, whatever quoting or spacing the source
+ * used, so `{"token":"abc"}`, `token = abc`, `'Token': 'abc'` and a nested
+ * `{"outer":{"apiKey":"abc"}}` are all covered; a whole cookie or
+ * authorization header is dropped rather than filtered pair by pair, because
+ * every value in one is a credential. What remains is a conservative sweep for
+ * shapes no sentence contains. This is credential removal, not PII detection:
+ * a name or an address written as ordinary prose is not what it looks for.
  */
 export function redact(text: string, limit: number = DIAGNOSTIC_LIMITS.explanation): string {
   let safe = text;
-  // key=value and "key": "value" pairs, whatever quoting the source used.
-  const keys = SECRET_KEYS.join("|");
-  // A key only counts as one when it stands as a word and is followed by a
-  // value, so a document's own "capped at ₹200" is never mistaken for a token.
-  safe = safe.replace(new RegExp(`\\b(?:${keys})\\s*[=:]\\s*"?[^\\s"&,;)]+`, "giu"), "(redacted)");
-  // Bearer tokens and long opaque runs that no sentence would contain.
-  safe = safe.replace(/\bBearer\s+[\w.-]+/giu, "(redacted)");
+  // Whole-header forms first: a cookie header holds several pairs, and every
+  // one of them is a credential, so the header's value goes as a whole.
+  safe = safe.replace(
+    /\b(set-cookie|cookie|authorization|proxy-authorization|x-api-key|api-key)\b\s*["']?\s*[:=]\s*[^\n\r]*/giu,
+    (_match, name: string) => `${name}: (redacted)`,
+  );
+  // An authentication scheme and whatever follows it.
+  safe = safe.replace(/\b(?:bearer|basic|digest|token)\s+[\w.~+/=-]{4,}/giu, "(redacted)");
+  // key=value and "key": "value" pairs, nested objects and arrays included.
+  safe = safe.replace(
+    new RegExp(`["']?\\b${ANY_KEY}\\b["']?\\s*[:=]\\s*${VALUE}`, "giu"),
+    "(redacted)",
+  );
+  // Shapes that are credentials whatever names them: a JWT, a long hex digest,
+  // a long opaque run of token characters.
+  safe = safe.replace(/\beyJ[\w-]+\.[\w-]+(?:\.[\w-]+)?/gu, "(redacted)");
   safe = safe.replace(/\b[A-Fa-f0-9]{32,}\b/gu, "(redacted)");
   safe = safe.replace(/\b[A-Za-z0-9_-]{40,}\b/gu, "(redacted)");
   // Any address inside the text keeps its origin and path only.
   safe = safe.replace(/https?:\/\/[^\s"'<>)]+/giu, (match) => sanitiseUrl(match));
   safe = safe.trim();
   return safe.length > limit ? `${safe.slice(0, limit - 1)}…` : safe;
+}
+
+/**
+ * The same removal for data that still has its shape. A value under a key that
+ * names a credential goes whatever it looks like, every string is swept as free
+ * text, and our own evidence is left alone. Structure is kept, so a report
+ * stays a report: only the values change.
+ */
+export function redactStructured<T>(value: T, limit: number = DIAGNOSTIC_LIMITS.explanation): T {
+  if (typeof value === "string") return redact(value, limit) as unknown as T;
+  if (Array.isArray(value)) {
+    return value.map((entry) => redactStructured(entry, limit)) as unknown as T;
+  }
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (EVIDENCE_KEYS.has(key)) {
+      out[key] = entry;
+      continue;
+    }
+    if (isSecretKey(key) && typeof entry !== "object") {
+      out[key] = "(redacted)";
+      continue;
+    }
+    out[key] = redactStructured(entry, limit);
+  }
+  return out as unknown as T;
 }
 
 export interface PageDiagnosticsExtras {

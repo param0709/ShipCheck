@@ -487,7 +487,8 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
               {entry.attemptSummary}
               {" · "}
               {entry.diagnostics?.evidenceRef === undefined
-                ? (entry.diagnostics?.evidenceUnavailableReason ??
+                ? (entry.evidenceUnavailableReason ??
+                  entry.diagnostics?.evidenceUnavailableReason ??
                   "no screenshot was captured before it stopped")
                 : `a masked screenshot was captured${
                     entry.diagnostics.evidenceAttempt === undefined

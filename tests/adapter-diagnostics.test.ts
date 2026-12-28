@@ -313,7 +313,38 @@ describe("masking covers everything a person can type into", () => {
       const spent = Date.now() - started;
       // Either it was quick enough, or it said why it stopped. It never hangs.
       expect(spent).toBeLessThan(10_000);
-      if (!("ref" in shot)) expect(shot.unavailableReason).toMatch(/unavailable|withheld/i);
+      if (!("ref" in shot)) expect(shot.unavailableReason).toMatch(/unavailable|withheld|skipped/i);
+    } finally {
+      await adapter.close();
+    }
+  }, 120_000);
+
+  it("honours a bound smaller than a capture needs instead of rounding it up", async () => {
+    const adapter = adapterFor(origin);
+    try {
+      await adapter.open(`${origin}/private`, "desktop");
+      const started = Date.now();
+      const shot = await adapter.captureMasked({ timeoutMs: 10 });
+      const spent = Date.now() - started;
+      // A bound this small is refused at once: the case's time is not ours to
+      // extend, so nothing is attempted and the reason says so.
+      expect(spent).toBeLessThan(1_000);
+      expect("ref" in shot).toBe(false);
+      if ("ref" in shot) throw new Error("a 10 ms bound produced a screenshot");
+      expect(shot.unavailableReason).toContain("not enough time");
+    } finally {
+      await adapter.close();
+    }
+  }, 120_000);
+
+  it("says which origin the page is actually on, before anything is photographed", async () => {
+    const adapter = adapterFor(origin);
+    try {
+      await adapter.open(`${origin}/private`, "desktop");
+      expect(await adapter.currentOrigin()).toBe(new URL(origin).origin);
+      await adapter.close();
+      // A browser that has gone cannot vouch for a page, and says so.
+      await expect(adapter.currentOrigin()).rejects.toThrow(/not open/i);
     } finally {
       await adapter.close();
     }

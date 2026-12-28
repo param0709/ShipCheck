@@ -23,6 +23,9 @@ const CREDENTIAL_FIELD = /password|otp|one-time/i;
  * Anything that can hold what a person typed or chose. Checkboxes and radios
  * are left visible: they carry a state the report needs and no free text.
  */
+/** Below this a capture cannot finish, so it is not begun. */
+const MIN_CAPTURE_MS = 50;
+
 const EDITABLE = [
   'input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])',
   "textarea",
@@ -257,6 +260,16 @@ export class PlaywrightAdapter implements BrowserAdapter {
   }
 
   /**
+   * The page the browser is actually showing, asked for immediately before a
+   * screenshot so one that moved since the last observation is never kept.
+   */
+  async currentOrigin(): Promise<string> {
+    const page = this.page;
+    await Promise.resolve();
+    return new URL(page.url()).origin;
+  }
+
+  /**
    * Everything a person can type into is covered before the shutter, in the
    * page and in every frame it holds: text and password fields, numbers,
    * dates, textareas, editable regions and the lists a choice is made from.
@@ -264,9 +277,19 @@ export class PlaywrightAdapter implements BrowserAdapter {
    * capture is withheld and says why rather than risking what it would show.
    */
   async captureMasked(options: CaptureOptions = {}): Promise<CaptureResult> {
-    const budget = Math.max(250, Math.min(options.timeoutMs ?? 5_000, 30_000));
+    // The caller's bound is honoured exactly: it is the time the case has, and
+    // raising it to a comfortable minimum would spend time that is not ours.
+    const requested = options.timeoutMs ?? 5_000;
+    if (requested < MIN_CAPTURE_MS) {
+      return {
+        unavailableReason: `Screenshot skipped: ${String(
+          Math.round(requested),
+        )} ms is not enough time to take and mask one.`,
+      };
+    }
+    const budget = Math.min(requested, 30_000);
     const started = Date.now();
-    const left = (): number => Math.max(100, budget - (Date.now() - started));
+    const left = (): number => Math.max(1, budget - (Date.now() - started));
     try {
       const page = this.page;
       const masked = [page.locator(EDITABLE)];

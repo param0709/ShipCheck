@@ -175,6 +175,21 @@ export class DomAdapter implements BrowserAdapter {
    * observation instead and the report says why. No stock image is ever
    * substituted for a capture that did not happen.
    */
+  /** Where the frame actually is, read straight from the document it holds. */
+  async currentOrigin(): Promise<string> {
+    const document_ = this.#frame.contentDocument;
+    if (document_ === null) throw new Error("The demo frame is not available");
+    await Promise.resolve();
+    const url = document_.URL;
+    try {
+      return new URL(url).origin;
+    } catch {
+      // A frame still on about:blank has no origin of its own; the demo's is
+      // the one it was opened with.
+      return this.#origin;
+    }
+  }
+
   async captureMasked(options: CaptureOptions = {}): Promise<CaptureResult> {
     const budget = Math.max(250, Math.min(options.timeoutMs ?? 5_000, 30_000));
     const started = Date.now();

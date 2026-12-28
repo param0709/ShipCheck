@@ -271,6 +271,12 @@ export const outcomeSchema = z.object({
    */
   attempts: z.array(attemptDiagnosticSchema).max(8).optional(),
   /**
+   * Why this result carries no screenshot, when the evidence policy withheld
+   * one. A verdict can be perfectly sound with no picture behind it, and
+   * saying so is better than a blank panel.
+   */
+  evidenceUnavailableReason: z.string().max(300).optional(),
+  /**
    * Why this case did not reach a verdict, when it did not. Optional, so every
    * report, event and outcome written before diagnostics existed still parses.
    */

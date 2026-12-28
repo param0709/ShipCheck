@@ -695,8 +695,9 @@ describe("a screenshot that timed out", () => {
     const shop = ownedPageFailure("hang");
     const runner = runnerFor(shop, [COUPON]);
 
-    // A deadline 200 ms away: the capture is attempted and times out.
-    const first = await runner.attempt(makeCase({ id: "TC01" }), 0, Date.now() + 200);
+    // A deadline comfortably above the floor a capture needs, so one is begun,
+    // and far below what a wedged page would take, so it times out.
+    const first = await runner.attempt(makeCase({ id: "TC01" }), 0, Date.now() + 800);
     const firstDiagnostics = "diagnostics" in first ? first.diagnostics : undefined;
     expect(firstDiagnostics?.evidenceRef).toBeUndefined();
     expect(firstDiagnostics?.evidenceUnavailableReason).toContain("did not arrive within");
