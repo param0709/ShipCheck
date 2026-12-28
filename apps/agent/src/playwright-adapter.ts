@@ -53,14 +53,27 @@ export class PlaywrightAdapter implements BrowserAdapter {
   readonly kind = "playwright" as const;
   readonly #policy: ActionPolicy;
   readonly #headless: boolean;
+  /**
+   * Which Chromium to drive. Undefined means the one Playwright brought with
+   * it, which is what a container uses: nothing then depends on a Chrome
+   * installed on the machine underneath.
+   */
+  readonly #channel: string | undefined;
   #browser: Browser | null = null;
   #page: Page | null = null;
   #profileDir: string | null = null;
   #viewport: Viewport = "desktop";
 
-  constructor(policy: ActionPolicy, options: { readonly headless?: boolean } = {}) {
+  constructor(
+    policy: ActionPolicy,
+    options: { readonly headless?: boolean; readonly channel?: string | undefined } = {},
+  ) {
     this.#policy = policy;
     this.#headless = options.headless ?? true;
+    // "chromium" and an empty value both mean the browser in the image, so a
+    // container never reaches for a channel it does not have.
+    const named = options.channel ?? process.env["SHIPCHECK_BROWSER_CHANNEL"] ?? "chrome";
+    this.#channel = named.trim() === "" || named.trim() === "chromium" ? undefined : named.trim();
   }
 
   /** Visible for tests that supply their own page. */
@@ -79,10 +92,13 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (refusal !== null) throw new Error(refusal.detail);
 
     if (this.#page === null) {
-      this.#profileDir = await mkdtemp(join(tmpdir(), "shipcheck-profile-"));
+      // A container's writable space is not always the system temp directory,
+      // so the runtime may name it. Everything written here is thrown away
+      // with the run.
+      this.#profileDir = await mkdtemp(join(scratchDir(), "shipcheck-profile-"));
       const extraArgs = (process.env["SHIPCHECK_BROWSER_ARGS"] ?? "").split(" ").filter((arg) => arg !== "");
       this.#browser = await chromium.launch({
-        channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] ?? "chrome",
+        ...(this.#channel === undefined ? {} : { channel: this.#channel }),
         headless: this.#headless,
         ...(extraArgs.length === 0 ? {} : { args: extraArgs }),
       });
@@ -114,14 +130,22 @@ export class PlaywrightAdapter implements BrowserAdapter {
   }
 
   async close(): Promise<void> {
-    await this.#page?.context().close();
-    await this.#browser?.close();
+    // Closing happens on the way out, including after a cancellation that has
+    // already torn a page down, so a browser that is on its way out anyway
+    // must not stop the profile directory from being removed.
+    const page = this.#page;
+    const browser = this.#browser;
     this.#page = null;
     this.#browser = null;
-    // Only the directories this run made are removed, by their exact paths.
-    if (this.#profileDir !== null) {
-      await rm(this.#profileDir, { recursive: true, force: true });
-      this.#profileDir = null;
+    try {
+      await page?.context().close();
+      await browser?.close();
+    } finally {
+      // Only the directories this run made are removed, by their exact paths.
+      if (this.#profileDir !== null) {
+        await rm(this.#profileDir, { recursive: true, force: true });
+        this.#profileDir = null;
+      }
     }
   }
 
@@ -681,4 +705,10 @@ function readAmounts(text: string): number[] {
     amounts.push(Number.parseInt(whole.replace(/,/g, ""), 10) * 100 + Number.parseInt(match[2] ?? "0", 10));
   }
   return amounts;
+}
+
+/** Where throwaway browser profiles are made: the runtime's choice, or the system's. */
+function scratchDir(): string {
+  const named = (process.env["SHIPCHECK_TMPDIR"] ?? "").trim();
+  return named === "" ? tmpdir() : named;
 }

@@ -185,7 +185,10 @@ function parseDigits(input: string, rules: CurrencyRules): number | null {
   const text = input.replace(/[^\d.,-]/gu, "");
   if (!/\d/u.test(text)) return null;
   const negative = text.startsWith("-");
-  const body = negative ? text.slice(1) : text;
+  // A figure at the end of a sentence keeps the full stop: "costs US$4.95."
+  // A separator with nothing behind it is punctuation, not a decimal point,
+  // and reading it as part of the number multiplies the amount by a hundred.
+  const body = (negative ? text.slice(1) : text).replace(/[.,]+$/u, "");
   if (!/^[\d.,]+$/u.test(body)) return null;
 
   const lastDot = body.lastIndexOf(".");

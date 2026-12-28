@@ -9,7 +9,13 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REPO = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main";
+/**
+ * Pinned to one revision, so an image built today and an image built in a year
+ * carry the same weights. Override with SHIPCHECK_MODEL_REVISION only when you
+ * mean to move to another revision on purpose.
+ */
+const REVISION = process.env.SHIPCHECK_MODEL_REVISION ?? "751bff37182d3f1213fa05d7196b954e230abad9";
+const REPO = `https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/${REVISION}`;
 const FILES = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx"];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");

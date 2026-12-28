@@ -24,6 +24,9 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404, { "content-type": "text/plain" }).end("not found");
   }
-}).listen(port, "127.0.0.1", () => {
+// Loopback by default, which is what the test suite wants. A container that
+// serves these fixtures to a sibling container sets SITES_HOST=0.0.0.0; it is
+// never set outside that controlled local setup.
+}).listen(port, process.env["SITES_HOST"] ?? "127.0.0.1", () => {
   console.log(`cross-site fixtures on http://127.0.0.1:${String(port)}`);
 });

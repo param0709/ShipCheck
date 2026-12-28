@@ -1,0 +1,99 @@
+# A local, credential-free way to run both containers and point them at a
+# controlled fixture site. Nothing here needs Google Cloud, a paid service or
+# anything beyond the container runtime.
+#
+#   docker compose -f docker/compose.yaml --profile service up --build
+#   docker compose -f docker/compose.yaml --profile worker run --rm worker
+#
+# Published ports are bound to loopback on purpose: these containers are for
+# this machine, not for the network it is on.
+
+name: shipcheck
+
+services:
+  # The site under test: the repository's own fixtures, served read-only.
+  fixtures:
+    profiles: ["service", "worker", "fixtures"]
+    image: shipcheck/service:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: service
+    command: ["node", "/fixtures/serve-sites.mjs"]
+    environment:
+      SITES_PORT: "4326"
+      # Reachable from the sibling containers on this private network only.
+      SITES_HOST: "0.0.0.0"
+    volumes:
+      - ../tests/fixtures:/fixtures:ro
+    ports:
+      - "127.0.0.1:4326:4326"
+    read_only: true
+    tmpfs:
+      # The root filesystem is read-only, so the two places that must be
+      # writable are named and thrown away: scratch space, and the browser
+      # account's home, where Chromium keeps its own caches and crash state.
+      - /tmp
+      - /home/pwuser
+    security_opt:
+      - no-new-privileges:true
+
+  service:
+    profiles: ["service"]
+    image: shipcheck/service:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: service
+    environment:
+      PORT: "8080"
+      # Local development token. Never a real secret, and never baked into the
+      # image: in Cloud Run this comes from Secret Manager.
+      SHIPCHECK_SERVICE_TOKEN: "${SHIPCHECK_SERVICE_TOKEN:?set SHIPCHECK_SERVICE_TOKEN to a 32+ character value}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - fixtures
+    init: true
+    read_only: true
+    tmpfs:
+      # The root filesystem is read-only, so the two places that must be
+      # writable are named and thrown away: scratch space, and the browser
+      # account's home, where Chromium keeps its own caches and crash state.
+      - /tmp
+      - /home/pwuser
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  # One job, then gone. Give it a job on standard input:
+  #   docker compose -f docker/compose.yaml --profile worker run --rm -T worker < job.json
+  worker:
+    profiles: ["worker"]
+    image: shipcheck/worker:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: worker
+    environment:
+      SHIPCHECK_JOB_FILE: "${SHIPCHECK_JOB_FILE:--}"
+      SHIPCHECK_RESULT_FILE: "${SHIPCHECK_RESULT_FILE:--}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+    depends_on:
+      - fixtures
+    init: true
+    read_only: true
+    tmpfs:
+      # The root filesystem is read-only, so the two places that must be
+      # writable are named and thrown away: scratch space, and the browser
+      # account's home, where Chromium keeps its own caches and crash state.
+      - /tmp
+      - /home/pwuser
+    security_opt:
+      - no-new-privileges:true

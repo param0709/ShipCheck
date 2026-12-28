@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   addMoney,
   cappedPercentDiscount,
-  majorUnit,
-  meetsThreshold,
-  percentOf,
   formatMoney,
   formatPaise,
+  majorUnit,
+  meetsThreshold,
   parseMoney,
   parseRupees,
+  percentOf,
+  statedFee,
   type CurrencyCode,
 } from "@shipcheck/core";
 
@@ -159,5 +160,35 @@ describe("the same arithmetic away from rupees", () => {
     expect(majorUnit("INR")).toBe(100);
     expect(majorUnit("USD")).toBe(100);
     expect(majorUnit("JPY")).toBe(1);
+  });
+});
+
+/**
+ * A figure written at the end of a sentence keeps the sentence's full stop, and
+ * a PRD is nothing but sentences. Reading that stop as a decimal point made
+ * "US$4.95." into $495.00 and turned a correct shop into a reported defect.
+ */
+describe("a figure at the end of a sentence", () => {
+  it("is the figure, not a hundred times it", () => {
+    expect(parseMoney("US$4.95.", "USD")?.money).toEqual({ amount: 495, currency: "USD" });
+    expect(parseMoney("₹49.90.", "INR")?.money).toEqual({ amount: 4_990, currency: "INR" });
+    expect(parseMoney("12,50 €.", "EUR")?.money).toEqual({ amount: 1_250, currency: "EUR" });
+    expect(parseMoney("£3.50,", "GBP")?.money).toEqual({ amount: 350, currency: "GBP" });
+    // Whole figures were already right, and stay right.
+    expect(parseMoney("₹999.", "INR")?.money).toEqual({ amount: 99_900, currency: "INR" });
+  });
+
+  it("leaves real grouping and real decimals alone", () => {
+    expect(parseMoney("₹1,250.00", "INR")?.money).toEqual({ amount: 125_000, currency: "INR" });
+    expect(parseMoney("12,50 €", "EUR")?.money).toEqual({ amount: 1_250, currency: "EUR" });
+    expect(parseMoney("US$1,499", "USD")?.money).toEqual({ amount: 149_900, currency: "USD" });
+  });
+});
+
+describe("the charge a document states", () => {
+  it("is read from a sentence that ends in it", () => {
+    const text = "Free delivery on orders of US$25.00 or more. Delivery otherwise costs US$4.95.";
+    expect(statedFee(text, 2_500, "USD")).toBe(495);
+    expect(statedFee("Delivery is free over ₹999. Otherwise it costs ₹49.", 99_900, "INR")).toBe(4_900);
   });
 });

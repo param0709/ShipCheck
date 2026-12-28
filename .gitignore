@@ -11,6 +11,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.container.example
 *.gguf
 *.onnx
 *.log
@@ -27,3 +28,6 @@ private/
 /captures/
 *.pdf
 !apps/web/public/samples/*.pdf
+
+# Local container configuration, never committed.
+.env.container

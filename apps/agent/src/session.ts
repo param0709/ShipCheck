@@ -41,3 +41,17 @@ export function isLoopbackOrigin(origin: string | undefined, port: number): bool
   if (parsed.port !== String(port)) return false;
   return parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
 }
+
+/**
+ * Compares a presented bearer token with the configured one in constant time,
+ * so a wrong token tells an attacker nothing by how long the answer took. The
+ * token itself is never logged, and never appears in a URL.
+ */
+export function matchesToken(expected: string | undefined, presented: string | undefined): boolean {
+  // A server with no token configured matches nothing: the closed state.
+  if (expected === undefined || presented === undefined) return false;
+  const left = Buffer.from(expected, "utf8");
+  const right = Buffer.from(presented, "utf8");
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
