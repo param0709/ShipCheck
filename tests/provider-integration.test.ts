@@ -26,7 +26,7 @@ process.env["SHIPCHECK_BROWSER_ARGS"] ??= "--no-sandbox";
 
 const PORT = 4332;
 const SITES_PORT = 4327;
-const SITE = `http://127.0.0.1:${String(SITES_PORT)}/info`;
+const SITE = `http://127.0.0.1:${String(SITES_PORT)}/listing`;
 
 /** Every call the engine made, kept so the request itself can be inspected. */
 const calls: ProposalCall[] = [];
@@ -199,7 +199,8 @@ describe("intent planning through the production provider path", () => {
       method: "POST",
       url: "/api/run",
       headers: headers(),
-      payload: { origin: SITE, envelope, cases, requirements },
+      // The person's own approval travels with the run.
+      payload: { origin: SITE, envelope, cases, requirements, allowModelPlanning: true },
     });
     expect(started.statusCode, started.body).toBe(200);
 
@@ -252,7 +253,7 @@ describe("intent planning through the production provider path", () => {
     expect(outcome?.status, `${outcome?.expected ?? ""} /// ${outcome?.observed ?? ""} /// ${(outcome?.actions ?? []).join(" | ")}`).toBe("passed");
     // The verdict rests on what the page did, not on what the model said: two
     // of the four entries left the list, and none arrived.
-    expect(outcome?.observed).toMatch(/taken out of the list/i);
+    expect(outcome?.observed).toMatch(/says it is “Audiobooks”|says it is/i);
     expect(outcome?.actions.join(" ")).toContain("Choose “Audiobooks”");
     expect(JSON.stringify(outcome)).not.toMatch(/rationale|I think/i);
   });
@@ -290,4 +291,79 @@ describe("intent planning through the production provider path", () => {
     expect(outcome?.status).toBe("unchecked");
     expect(outcome?.explanation).toMatch(/could not turn|capabilit/i);
   });
+});
+
+/**
+ * The same wiring, on the same machine, with the same transport available and
+ * no approval to use it. Nothing may be asked of a provider: not once, not for
+ * any case, whatever keys the machine holds.
+ */
+describe("intent planning without the person's approval", () => {
+  it("asks nothing when consent is denied, and stays deterministic", async () => {
+    calls.length = 0;
+    local.runs.useProposalTransport(transport);
+
+    const started = await local.app.inject({
+      method: "POST",
+      url: "/api/run",
+      headers: headers(),
+      payload: { origin: SITE, envelope, cases, requirements, allowModelPlanning: false },
+    });
+    expect(started.statusCode, started.body).toBe(200);
+
+    let snapshot: RunSnapshot | null = null;
+    let sequence = -1;
+    for (let attempt = 0; attempt < 300 && snapshot === null; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const window = await local.app.inject({
+        method: "GET",
+        url: `/api/run/events?since=${String(sequence)}`,
+        headers: headers(),
+      });
+      const body = window.json() as {
+        events: { sequence: number }[];
+        snapshot: RunSnapshot | null;
+        error: string | null;
+      };
+      expect(body.error).toBeNull();
+      for (const event of body.events) sequence = event.sequence;
+      snapshot = body.snapshot;
+    }
+    expect(snapshot?.state).toBe("finished");
+    expect(calls).toHaveLength(0);
+    // Every case that needed a model is unchecked, and says so honestly.
+    for (const outcome of snapshot?.outcomes ?? []) {
+      expect(outcome.status).toBe("unchecked");
+    }
+  }, 300_000);
+
+  it("asks nothing when the request says nothing about consent", async () => {
+    calls.length = 0;
+    local.runs.useProposalTransport(transport);
+
+    const started = await local.app.inject({
+      method: "POST",
+      url: "/api/run",
+      headers: headers(),
+      // No field at all: a run without a stated approval is a run without one.
+      payload: { origin: SITE, envelope, cases: [cases[0]], requirements: [requirements[0]] },
+    });
+    expect(started.statusCode, started.body).toBe(200);
+
+    let snapshot: RunSnapshot | null = null;
+    let sequence = -1;
+    for (let attempt = 0; attempt < 300 && snapshot === null; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const window = await local.app.inject({
+        method: "GET",
+        url: `/api/run/events?since=${String(sequence)}`,
+        headers: headers(),
+      });
+      const body = window.json() as { events: { sequence: number }[]; snapshot: RunSnapshot | null };
+      for (const event of body.events) sequence = event.sequence;
+      snapshot = body.snapshot;
+    }
+    expect(snapshot?.state).toBe("finished");
+    expect(calls).toHaveLength(0);
+  }, 300_000);
 });

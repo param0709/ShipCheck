@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Marlowe Lending Library</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; max-width: 680px; }
+      li { padding: 4px 0; }
+      section[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <!--
+      Site I. A listing whose items say what they are, so a filter and a search
+      can be judged on membership rather than on the list merely getting
+      shorter. One page, several behaviours, chosen by ?fault=:
+
+        none          search and filter both work, and Events opens
+        filter-wrong  a filter that drops the wrong items
+        search-new    a search that brings in something unrelated
+        search-dead   a search that does nothing, without the word "only"
+        nav-wrong     a link that moves the address somewhere else entirely
+        nav-hash      a link that changes the fragment to something unrelated
+        busy-stale    a page that never stops loading, showing stale matches
+    -->
+    <h1>Marlowe Lending Library</h1>
+    <nav aria-label="Sections">
+      <a href="#" id="to-events">Events</a> · <a href="#" id="to-about">About</a>
+    </nav>
+
+    <h2>Catalogue</h2>
+    <label for="q">Search the catalogue</label>
+    <input id="q" type="search" />
+    <button type="button" id="find">Search</button>
+
+    <label for="kind">Format</label>
+    <select id="kind">
+      <option value="all">Everything</option>
+      <option value="book">Books</option>
+      <option value="audio">Audiobooks</option>
+    </select>
+
+    <!--
+      A real, enabled, harmless text field that has nothing to do with the
+      catalogue. A model that proposes it is proposing the wrong control, and
+      the ranking has to say so on its own.
+    -->
+    <label for="news">Email me the newsletter</label>
+    <input id="news" type="text" />
+
+    <ul id="results"></ul>
+    <p id="count"></p>
+
+    <section id="events" hidden>
+      <h2>Events</h2>
+      <p>The reading group meets on Thursdays at 6pm.</p>
+    </section>
+
+    <script>
+      const fault = new URLSearchParams(location.search).get("fault") || "none";
+
+      const ALL = [
+        { title: "The Riverside Year", format: "Book" },
+        { title: "Letters from Westfield", format: "Book" },
+        { title: "Night Walking", format: "Audiobook" },
+        { title: "A Short History of Bridges", format: "Audiobook" },
+      ];
+      const STRAY = { title: "Garden Tools Quarterly", format: "Book" };
+
+      let shown = [...ALL];
+
+      function draw() {
+        const list = document.getElementById("results");
+        list.textContent = "";
+        for (const item of shown) {
+          const row = document.createElement("li");
+          row.textContent = item.title + " — " + item.format;
+          list.append(row);
+        }
+        document.getElementById("count").textContent = String(shown.length) + " items";
+      }
+
+      if (fault === "busy-stale") {
+        document.body.setAttribute("aria-busy", "true");
+        const spinner = document.createElement("p");
+        spinner.textContent = "Loading the rest of the catalogue…";
+        document.body.prepend(spinner);
+      }
+
+      document.getElementById("find").addEventListener("click", () => {
+        const term = document.getElementById("q").value.trim().toLowerCase();
+        if (fault === "search-dead" || fault === "busy-stale") return;
+        const hits = ALL.filter((item) => item.title.toLowerCase().includes(term));
+        shown = fault === "search-new" ? [...hits, STRAY] : hits;
+        draw();
+      });
+
+      document.getElementById("kind").addEventListener("change", (event) => {
+        const wanted = event.target.value;
+        if (wanted === "all") {
+          shown = [...ALL];
+        } else if (fault === "filter-wrong") {
+          // Drops two items, one of them the wrong one, and keeps a book.
+          shown = [ALL[1], ALL[2]];
+        } else {
+          shown = ALL.filter(
+            (item) => (wanted === "audio") === (item.format === "Audiobook"),
+          );
+        }
+        draw();
+      });
+
+      document.getElementById("to-events").addEventListener("click", (event) => {
+        event.preventDefault();
+        if (fault === "nav-wrong") {
+          history.pushState({}, "", location.pathname + "?fault=" + fault + "&page=2");
+          return;
+        }
+        if (fault === "nav-hash") {
+          history.pushState({}, "", location.pathname + location.search + "#x7");
+          return;
+        }
+        history.pushState({}, "", location.pathname + location.search + "#events");
+        document.getElementById("events").hidden = false;
+      });
+
+      document.getElementById("to-about").addEventListener("click", (event) => {
+        event.preventDefault();
+      });
+
+      draw();
+    </script>
+  </body>
+</html>

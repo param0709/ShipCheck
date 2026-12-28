@@ -38,6 +38,8 @@ export type AttemptResult =
       /** Why a verdict carries no picture, when the policy withheld one. */
       evidenceUnavailableReason?: string;
       actions?: readonly string[];
+      /** What this attempt tried, so a successful recovery names its approach. */
+      strategy?: string;
     }
   | {
       kind: "mismatch";
@@ -46,6 +48,7 @@ export type AttemptResult =
       evidenceRef?: string;
       evidenceUnavailableReason?: string;
       actions?: readonly string[];
+      strategy?: string;
     }
   | {
       kind: "interaction_failed";
@@ -84,12 +87,14 @@ function attemptRecord(
       : result.kind === "interaction_failed" || result.kind === "blocked"
         ? result.reason
         : `Expected ${result.expected}, observed ${result.observed}`;
+  // An attempt that reached a verdict names its approach too: a recovery that
+  // succeeded by trying something else is only legible if the history says so.
   const chosen =
     result === null
       ? undefined
       : result.kind === "interaction_failed" || result.kind === "blocked"
         ? result.diagnostics?.strategy
-        : undefined;
+        : result.strategy;
   return {
     attempt,
     kind,

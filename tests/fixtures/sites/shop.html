@@ -65,8 +65,23 @@
       document.getElementById("policy").textContent =
         "Delivery is " + write(fee) + ". Orders of " + write(free) + " or more are delivered free.";
 
+      // ?pages=1 shows the first half of the catalogue and offers the rest;
+      // ?pages=2 shows the second half. The whole catalogue is the same four
+      // products either way, so a figure only the second page can reach is not
+      // impossible — it is simply not on the page being read.
+      const pages = params.get("pages");
+      const shown =
+        pages === "1" ? products.slice(0, 2) : pages === "2" ? products.slice(2) : products;
+      if (pages === "1") {
+        const next = document.createElement("a");
+        next.href = "?cur=" + kind + "&pages=2";
+        next.id = "next-page";
+        next.textContent = "Next page";
+        document.getElementById("policy").after(next);
+      }
+
       const catalogue = document.getElementById("catalogue");
-      for (const item of products) {
+      for (const item of shown) {
         const card = document.createElement("div");
         card.className = "card";
         const title = document.createElement("h3");

@@ -103,6 +103,13 @@ export interface CatalogueEvidence {
    * figure is out of reach.
    */
   readonly complete?: boolean;
+  /**
+   * What is known about whether the whole catalogue was seen: `complete`,
+   * `partial` (the page itself offers more) or `unknown`. Only `complete`
+   * supports a statement about what the shop cannot do. Where it is absent,
+   * `complete` above is read instead, so older callers behave as they did.
+   */
+  readonly state?: "complete" | "partial" | "unknown";
   readonly reason?: string;
 }
 
@@ -186,9 +193,17 @@ export function assessCartTarget(
   const nearest = state.nearest === null ? null : { amount: state.nearest, currency: target.currency };
   const closest = nearest === null ? "" : ` The closest it reached was ${formatMoney(nearest)}.`;
 
-  // A catalogue that was not read in full cannot support a proof either way.
+  // A catalogue that was not read in full cannot support a proof either way,
+  // and the nearest figure it reached is the nearest among what was read, not
+  // the nearest the shop can make.
   const unknownPrices = priced.length !== products.length;
-  if (evidence.complete === false || unknownPrices) {
+  const whole = evidence.state === undefined ? evidence.complete !== false : evidence.state === "complete";
+  if (!whole || unknownPrices) {
+    const partOnly =
+      nearest === null
+        ? ""
+        : ` The closest the products that were read came was ${formatMoney(nearest)}, which says nothing ` +
+          `about the rest of the catalogue.`;
     return {
       status: "insufficient_information",
       lines: [],
@@ -196,9 +211,9 @@ export function assessCartTarget(
       examined: state.examined,
       explanation:
         `Nothing in what could be read of the catalogue reaches exactly ${formatMoney(target)}, but the ` +
-        `catalogue itself was not read in full${evidence.reason === undefined ? "" : `: ${evidence.reason}`}` +
+        `catalogue itself was not read in full${evidence.reason === undefined || evidence.reason === "" ? "" : `: ${evidence.reason}`}` +
         `${unknownPrices ? ", and some products showed no price" : ""}. ` +
-        `Whether the figure can be reached is therefore not known.${closest}`,
+        `Whether the figure can be reached is therefore not known.${partOnly}`,
     };
   }
 

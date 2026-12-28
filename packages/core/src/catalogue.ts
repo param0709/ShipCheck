@@ -378,3 +378,113 @@ export function currencyFromMarks(marks: readonly string[]): {
   const unique = [...new Set(named)];
   return { currency: unique[0] ?? null, ambiguous: unique.length > 1 ? unique : [] };
 }
+
+/* ----------------------------------------------------------------------- */
+
+/**
+ * What is known about whether the whole catalogue was seen.
+ *
+ * - `complete`: the page settled, every product it lists was read with a
+ *   price, and nothing on it offers more.
+ * - `partial`: the page itself says there is more — another page, a load-more
+ *   control, a reported total above what is listed, or a filter in force.
+ * - `unknown`: the reading cannot be trusted either way, because the page was
+ *   still arriving or nothing could be read from it.
+ *
+ * Only `complete` can support a statement about what a shop cannot do.
+ */
+export type CatalogueCompleteness = "complete" | "partial" | "unknown";
+
+export interface CompletenessFinding {
+  readonly state: CatalogueCompleteness;
+  /** Why, in the words the report prints. Empty where the catalogue is whole. */
+  readonly reason: string;
+}
+
+/** Controls that offer more of the catalogue than is on the page right now. */
+const MORE_WORDS =
+  /^(load|show|see|view)\s+(more|all|\d+\s+more)|^more\b|^next(\s+(page|results?|products?))?$|^page\s*\d+$|^\d+$|\u203a|\u00bb|→/iu;
+
+/** Wording that reports how many products there are in total. */
+const TOTAL_WORDS =
+  /\b(?:of|out\s+of|from)\s+([0-9][0-9,]*)\s+(?:items?|results?|products?|matches)\b|\b([0-9][0-9,]*)\s+(?:items?|results?|products?|matches)\b/iu;
+
+/** A chooser that changes the order of the catalogue, not its membership. */
+const ORDERING_WORDS = /\b(sort|order\s*by|arrange|ranking|relevance)\b/iu;
+
+/** A chooser value that means "no filter is in force". */
+const UNFILTERED = /^(all|everything|any|none|default|-+|choose|select)\b/iu;
+
+/**
+ * Weighs the page's own evidence about whether its catalogue was seen whole.
+ * Nothing here is about a particular shop: it reads the controls a page shows,
+ * the count it reports and the state of the reading itself.
+ */
+export function assessCompleteness(
+  observation: Observation,
+  reading: CatalogueReading,
+  options: { readonly settled?: boolean } = {},
+): CompletenessFinding {
+  if (options.settled === false) {
+    return { state: "unknown", reason: "the page was still loading when it was read" };
+  }
+  if (reading.products.length === 0) {
+    return { state: "unknown", reason: "no products could be read from the page" };
+  }
+
+  // Something on the page offers more products than it is showing.
+  const more = observation.roles.find(
+    (role) =>
+      (role.role === "button" || role.role === "link") &&
+      MORE_WORDS.test(role.name.trim()) &&
+      !(observation.disabledControls ?? []).includes(role.name),
+  );
+  if (more !== undefined) {
+    return {
+      state: "partial",
+      reason: `the page offers “${more.name.trim()}”, so it is showing only part of the catalogue`,
+    };
+  }
+
+  // The page says how many products there are, and is showing fewer.
+  const match = TOTAL_WORDS.exec(observation.visibleText);
+  const reported = Number.parseInt((match?.[1] ?? match?.[2] ?? "").replace(/,/g, ""), 10);
+  if (Number.isSafeInteger(reported) && reported > reading.products.length) {
+    return {
+      state: "partial",
+      reason:
+        `the page reports ${String(reported)} products and ${String(reading.products.length)} ` +
+        `could be read from it`,
+    };
+  }
+
+  // A filter or a category choice is in force, so other products are hidden.
+  const narrowed = observation.controls.find(
+    (control) =>
+      (control.role === "combobox" || control.role === "listbox") &&
+      // A sort order hides nothing, so it leaves the catalogue whole.
+      !ORDERING_WORDS.test(`${control.name} ${control.value}`) &&
+      control.value.trim() !== "" &&
+      !UNFILTERED.test(control.value.trim()) &&
+      control.options.length > 1,
+  );
+  if (narrowed !== undefined) {
+    return {
+      state: "partial",
+      reason:
+        `“${narrowed.name.trim()}” is set to “${narrowed.value.trim()}”, so the catalogue is filtered`,
+    };
+  }
+
+  // Products were read but some of them carry no price at all.
+  const unpriced = reading.products.filter((product) => product.price === null).length;
+  if (unpriced > 0) {
+    return {
+      state: "partial",
+      reason:
+        `${String(unpriced)} of the ${String(reading.products.length)} products read showed no price`,
+    };
+  }
+
+  return { state: "complete", reason: "" };
+}

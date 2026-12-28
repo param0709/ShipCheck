@@ -61,7 +61,21 @@ function readChatText(payload: unknown): string | null {
  * A transport that asks the configured providers in turn. Nothing but the
  * bounded prompt this project assembled is sent.
  */
-export function createProviderProposalTransport(config: ProviderChainConfig): ProposalTransport {
+/** What the caller must state before any request may leave this machine. */
+export interface ProviderConsent {
+  /**
+   * Whether the person approved sending a bounded planning request to a
+   * provider for this run. False or absent means nothing is sent, whatever
+   * keys the machine holds: the check lives here, at the boundary itself, as
+   * well as wherever the proposer is built.
+   */
+  readonly consent?: boolean;
+}
+
+export function createProviderProposalTransport(
+  config: ProviderChainConfig,
+  consent: ProviderConsent = {},
+): ProposalTransport {
   const fetchImpl = config.fetchImpl ?? fetch;
   const geminiKey = config.geminiKey?.trim() ?? "";
   const groqKey = config.groqKey?.trim() ?? "";
@@ -120,6 +134,14 @@ export function createProviderProposalTransport(config: ProviderChainConfig): Pr
 
   return {
     async ask(call, signal): Promise<ProposalReply> {
+      if (consent.consent !== true) {
+        return {
+          kind: "unavailable",
+          reason:
+            "No one approved sending a planning request for this run, so nothing was sent and " +
+            "intent planning stayed deterministic.",
+        };
+      }
       const reasons: string[] = [];
       for (const [key, ask] of [
         [geminiKey, askGemini],

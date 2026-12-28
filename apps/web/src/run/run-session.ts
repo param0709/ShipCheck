@@ -1,9 +1,9 @@
 import {
   Coordinator,
+  freshPageRunner,
   EventBuffer,
   createCaseRunner,
   type ApprovedRunEnvelope,
-  type AttemptResult,
   type CaseRunner,
   type Progress,
   type RankFn,
@@ -97,17 +97,8 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   });
 
   // Every attempt starts from a freshly loaded page at the case's own viewport,
-  // so one case can never inherit another's cart.
-  const runner: CaseRunner = {
-    async attempt(testCase: TestCase, attempt: number, deadline: number): Promise<AttemptResult> {
-      await adapter.open(input.origin, testCase.viewport);
-      return agent.attempt(testCase, attempt, deadline);
-    },
-    async reset(): Promise<void> {
-      await adapter.reset();
-    },
-    ...(agent.propose === undefined ? {} : { propose: agent.propose.bind(agent) }),
-  };
+  // and every signal the coordinator sends travels on with it.
+  const runner: CaseRunner = freshPageRunner({ inner: agent, adapter, origin: input.origin });
 
   const buffer = new EventBuffer(500);
   const coordinator = new Coordinator({
@@ -177,6 +168,9 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
       envelope: input.envelope,
       cases: input.cases.filter((testCase) => testCase.selected),
       requirements: input.requirements,
+      // The person's own choice travels with the run. The agent will not ask a
+      // provider anything without it, whatever keys that machine holds.
+      allowModelPlanning: input.allowModelPlanning === true,
     }),
   });
   if (!started.ok) {

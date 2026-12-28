@@ -233,6 +233,31 @@ const ACTING_STEPS = new Set([
   "apply",
 ]);
 
+/**
+ * The control roles each capability can actually be carried out with. A model
+ * may name a real, enabled, safe control and still be naming the wrong kind of
+ * thing: a link is not a filter, and a filter is not a search box. An empty
+ * list means the capability presses nothing, so no control is appropriate.
+ */
+export const INTENT_ROLES: Readonly<Record<Intent, readonly string[]>> = {
+  coupon_cap: ["textbox", "button", "searchbox"],
+  coupon_drop: ["textbox", "button", "searchbox", "spinbutton"],
+  delivery_charge: ["textbox", "button", "combobox"],
+  catalogue_search: ["searchbox", "textbox", "button"],
+  sort_results: ["combobox", "listbox", "button", "radio"],
+  filter_category: ["combobox", "listbox", "checkbox", "radio", "button", "link"],
+  cart_quantity: ["spinbutton", "textbox", "button"],
+  duplicate_line: ["button"],
+  field_validation: ["textbox", "searchbox", "combobox", "button"],
+  responsive_layout: [],
+  navigate: ["link", "button"],
+  locate_content: [],
+  search_content: ["searchbox", "textbox", "button"],
+  filter_content: ["combobox", "listbox", "checkbox", "radio", "button"],
+  verify_validation_message: ["textbox", "searchbox", "combobox", "button"],
+  verify_control_state: ["button", "link", "checkbox", "combobox", "textbox", "searchbox", "spinbutton", "radio"],
+};
+
 export const INTENT_ACTIONS: Readonly<Record<Intent, readonly ActionName[]>> = {
   coupon_cap: ["observe", "add_to_cart", "apply_coupon"],
   coupon_drop: ["observe", "add_to_cart", "apply_coupon", "set_quantity"],
@@ -303,8 +328,18 @@ function significantWords(text: string): readonly string[] {
  * answering it would report a pass for a requirement nobody tested.
  */
 export function subjectMatchesObjective(subject: string, objective: string): boolean {
+  const wanted = subject.trim().toLowerCase();
+  if (wanted === "") return false;
   const words = significantWords(subject);
-  if (words.length === 0) return true;
+  if (words.length === 0) {
+    // A short subject carries no word long enough to weigh — "XL", "4K", "€".
+    // It is legitimate where the requirement itself says it, and is checked
+    // literally rather than waved through: a subject that identifies nothing
+    // was being accepted as relevant to everything.
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${wanted.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}([^\\p{L}\\p{N}]|$)`, "iu").test(
+      objective,
+    );
+  }
   const inObjective = new Set(significantWords(objective));
   return words.every((word) => inObjective.has(word));
 }
@@ -410,6 +445,29 @@ export function validateProposal(raw: unknown, context: ProposalContext): Propos
       reason: `${unusable.map((name) => `“${name}”`).join(", ")} cannot be used on this page right now, so the proposal was ignored.`,
     };
   }
+  // A control has to be the kind of thing the capability needs. A real,
+  // enabled, safe control of the wrong kind is still the wrong control, even
+  // where the subject the model named is exactly the right one.
+  const roles = INTENT_ROLES[proposal.intent];
+  if (roles.length > 0) {
+    for (const name of proposal.controls) {
+      const role = seen.get(name.trim().toLowerCase())?.role ?? "";
+      if (!roles.includes(role)) {
+        return {
+          accepted: false,
+          reason:
+            `“${name}” is a ${role === "" ? "control of an unknown kind" : role} and ` +
+            `“${proposal.intent}” needs ${roles.slice(0, 3).join(", ")}, so the proposal was ignored.`,
+        };
+      }
+    }
+  } else if (proposal.controls.length > 0) {
+    return {
+      accepted: false,
+      reason: `“${proposal.intent}” presses nothing, so naming a control for it was ignored.`,
+    };
+  }
+
   // Nothing that takes a credential or a payment is ever proposed into use.
   for (const name of proposal.controls) {
     const unsafe = checkTargetIsSafe({ role: seen.get(name.trim().toLowerCase())?.role ?? "button", name });

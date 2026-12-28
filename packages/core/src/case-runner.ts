@@ -30,7 +30,13 @@ import {
   type Intent,
   type IntentDerivation,
 } from "./intents.js";
-import { readCatalogue, type CatalogueProduct, type CatalogueReading } from "./catalogue.js";
+import {
+  assessCompleteness,
+  readCatalogue,
+  type CatalogueCompleteness,
+  type CatalogueProduct,
+  type CatalogueReading,
+} from "./catalogue.js";
 import {
   GENERIC_INTENTS,
   proposalRequestFor,
@@ -285,7 +291,13 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         remember(learned, strategy, probe, result);
         const withActions =
           context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
-        return await finish(withActions);
+        // A verdict carries the approach that reached it, so a recovery that
+        // worked by doing something different can be told from a repeat.
+        const named =
+          withActions.kind === "match" || withActions.kind === "mismatch"
+            ? { ...withActions, strategy: strategy.label }
+            : withActions;
+        return await finish(named);
       } catch (error) {
         probe.code = codeForError(error);
         // A browser that has gone owns no page, and a page the run left is not
@@ -350,6 +362,8 @@ interface Probe {
   observation?: Observation | undefined;
   /** What the feasibility layer concluded, where this case asked it. */
   feasibility?: FeasibilityStatus | undefined;
+  /** Whether the catalogue behind that conclusion was seen whole. */
+  catalogueCompleteness?: CatalogueCompleteness | undefined;
   /** The strategy this attempt is following, named for the record. */
   strategy?: string | undefined;
   /** Steps this attempt has taken on the page, against its action budget. */
@@ -1241,11 +1255,12 @@ function reachPast<T>(
 }
 
 /**
- * Puts a control a validated proposal named at the front of the ranking, where
- * the page really offers it. A proposal that is accepted and then ignored is
- * theatre: if a model's suggestion passed every check, the step it suggested is
- * the step that gets taken. Where none of the named controls is among the
- * candidates, the ranking is left exactly as the ranker produced it.
+ * Narrows the ranking to the controls a validated proposal named, where the
+ * page really offers them and they stand on their own merits. A model may
+ * recommend; it may not vouch. Every score is left exactly as the ranker
+ * produced it, so the minimum-score gate, the ambiguity check and the safety
+ * refusals all still apply to what it suggested, and a control the ranker
+ * found irrelevant stays irrelevant however confidently it was proposed.
  */
 function preferProposed<T>(
   context: Context,
@@ -1257,9 +1272,17 @@ function preferProposed<T>(
   const lower = new Set(wanted.map((entry) => entry.trim().toLowerCase()));
   const named = ranked.filter((entry) => lower.has(name(entry.item).trim().toLowerCase()));
   if (named.length === 0) return ranked;
-  // Scored as chosen on purpose, so the minimum-score gate still applies to a
-  // control the page shows and the proposal named.
-  return [...named.map((entry) => ({ ...entry, score: Math.max(entry.score, 0.9) }))];
+  // The suggestion breaks a tie and nothing more. Candidates stay in the
+  // ranker's own order, with a proposed control ahead of anything the page
+  // finds equally plausible, so a suggestion the page scores lower than its
+  // own best control is simply not the control that gets used.
+  return [...ranked].sort((left, right) => {
+    if (left.score !== right.score) return right.score - left.score;
+    const leftNamed = lower.has(name(left.item).trim().toLowerCase());
+    const rightNamed = lower.has(name(right.item).trim().toLowerCase());
+    if (leftNamed === rightNamed) return 0;
+    return leftNamed ? -1 : 1;
+  });
 }
 
 /** Records one safe action. Values a person typed are described, never quoted. */
@@ -1313,12 +1336,21 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   const after = (await settled(context)) ?? (await observeWithProbe(context));
   const matches = (text: string): boolean => mentions(text, subject);
   const movedAddress = after.origin !== before.origin;
+  // An address that moved is not an arrival: the destination has to be the one
+  // the requirement names. A query parameter the site added to the same page,
+  // or a hash that belongs to something else, is not evidence of arriving.
+  const addressAbout = movedAddress && addressIsAbout(before.origin, after.origin, subject);
   const movedTitle = after.pageState !== before.pageState && matches(after.pageState);
   const newHeading = (after.headings ?? []).some(
     (heading) => matches(heading) && !beforeHeadings.has(heading.toLowerCase()),
   );
   const newContent = contentLines(after).filter((line) => !beforeItems.includes(line));
-  const arrived = movedAddress || movedTitle || newHeading || newContent.some((line) => matches(line));
+  const contentAbout = newContent.some((line) => matches(line));
+  // Same-page and single-page sites arrive without the address moving at all,
+  // so a title, a heading or content about the destination counts as much as
+  // an address does.
+  const arrived = addressAbout || movedTitle || newHeading || contentAbout;
+  const wentElsewhere = movedAddress && !arrived;
   // The destination was already on screen before anything was pressed, so
   // nothing here can show that pressing it did something.
   const alreadyThere =
@@ -1337,15 +1369,17 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   return compare(
     context,
     `opening “${subject}” arrives at that page`,
-    movedAddress
-      ? `the address moved to ${sanitiseUrl(after.origin)}`
-      : movedTitle
-        ? `the page is now titled “${after.pageState}”`
-        : newHeading
-          ? `a heading for “${subject}” appeared`
-          : arrived
-            ? `content about “${subject}” appeared`
-            : `the page did not change`,
+    wentElsewhere
+      ? `the address moved to ${sanitiseUrl(after.origin)}, which is not “${subject}”`
+      : addressAbout
+        ? `the address moved to ${sanitiseUrl(after.origin)}`
+        : movedTitle
+          ? `the page is now titled “${after.pageState}”`
+          : newHeading
+            ? `a heading for “${subject}” appeared`
+            : arrived
+              ? `content about “${subject}” appeared`
+              : `the page did not change`,
     arrived,
     after,
   );
@@ -1488,9 +1522,70 @@ function itemsAfter(
   return beforeItems.filter((line) => after.visibleText.includes(line));
 }
 
-/** Whether a line is about the thing that was asked for. */
+/**
+ * Whether the address really moved to the destination the requirement names.
+ * Only the path and the fragment are read: a site that adds a tracking
+ * parameter to the page you are already on has not taken you anywhere, and
+ * neither has a fragment that belongs to something else.
+ */
+function addressIsAbout(before: string, after: string, subject: string): boolean {
+  const place = (url: string): string => {
+    try {
+      const parsed = new URL(url);
+      return `${parsed.pathname} ${decodeURIComponent(parsed.hash)}`.toLowerCase();
+    } catch {
+      return url.toLowerCase();
+    }
+  };
+  const went = place(after);
+  if (went === place(before)) return false;
+  const words = keyWords(subject);
+  if (words.length === 0) return false;
+  return words.some((word) => went.includes(word));
+}
+
+/** The words of a phrase that carry its meaning, for matching against text. */
+function keyWords(text: string): string[] {
+  const common = new Set([
+    "the", "and", "for", "with", "from", "that", "this", "page", "area", "section", "link",
+    "open", "opens", "show", "shows", "shown", "view", "site", "must", "able", "reach",
+  ]);
+  return [
+    ...new Set(
+      text
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length >= 3 && !common.has(word)),
+    ),
+  ];
+}
+
+/**
+ * The number a page states about its own list ("4 items", "12 results"). It is
+ * evidence that something happened when it changes, and nothing at all when
+ * the page states none.
+ */
+function reportedCount(observation: Observation): number | null {
+  const match = /\b([0-9][0-9,]*)\s+(items?|results?|products?|matches|entries|titles?)\b/iu.exec(
+    observation.visibleText,
+  );
+  if (match === null) return null;
+  const value = Number.parseInt((match[1] ?? "").replace(/,/g, ""), 10);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/**
+ * Whether a line is about the thing that was asked for. A chooser usually
+ * offers "Audiobooks" while each item calls itself an "Audiobook", so one
+ * trailing s either way is not a different word.
+ */
 function mentions(line: string, term: string): boolean {
-  return line.toLowerCase().includes(term.toLowerCase());
+  const text = line.toLowerCase();
+  const wanted = term.toLowerCase().trim();
+  if (wanted === "") return false;
+  if (text.includes(wanted)) return true;
+  const other = wanted.endsWith("s") ? wanted.slice(0, -1) : `${wanted}s`;
+  return other.length >= 4 && text.includes(other);
 }
 
 /**
@@ -1523,6 +1618,7 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
   const before = await observeWithProbe(context);
   const beforeGroup = resultList(before, term);
   const beforeItems = beforeGroup ?? contentLines(before, [term]);
+  const beforeCount = reportedCount(before);
 
   const typed = await fillByMeaning(context, "search", term);
   if (typed !== null) return typed;
@@ -1535,10 +1631,29 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
   const after = (await settled(context)) ?? (await observeWithProbe(context));
   const afterItems = itemsAfter(beforeGroup, beforeItems, after, term);
   const matching = afterItems.filter((line) => mentions(line, term));
+  // Every result on the page now, not only the ones that were there before: a
+  // search that brings in something unrelated has not answered the term.
   const unrelated = afterItems.filter((line) => !mentions(line, term));
   const removed = beforeItems.filter((line) => !afterItems.includes(line));
+  const added = afterItems.filter((line) => !beforeItems.includes(line));
+  const arrivedUnrelated = added.filter((line) => !mentions(line, term));
   const couldMatch = beforeItems.filter((line) => mentions(line, term));
   const saysNothingFound = NOTHING_FOUND.test(after.visibleText);
+  const afterCount = reportedCount(after);
+  // Did the search run at all? Only the page's own list or its own count can
+  // say so. The term echoed back as a heading is the page talking about
+  // itself, and proves nothing about what it did.
+  const changed = removed.length > 0 || added.length > 0;
+  const countMoved = beforeCount !== null && afterCount !== null && beforeCount !== afterCount;
+  const executed = changed || countMoved || saysNothingFound;
+  // The term really is in the box, which is what makes an unchanged list of
+  // nothing but matching results believable rather than a coincidence.
+  const termHeld = after.controls.some(
+    (control) =>
+      (control.role === "searchbox" || control.role === "textbox" || control.role === "combobox") &&
+      control.value !== undefined &&
+      mentions(control.value, term),
+  );
   // "only the matching results remain" is a stronger requirement than "the
   // matching results are shown", and it is judged more strictly.
   const onlyMatching = /\bonly\b/iu.test(context.text) || /\bonly\b/iu.test(context.requirement.expected);
@@ -1572,16 +1687,74 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
     );
   }
 
-  const keptUnrelated = unrelated.filter((line) => beforeItems.includes(line));
-  const worked = matching.length > 0 && (!onlyMatching || keptUnrelated.length === 0);
+  // A list that was already nothing but matching results has nothing to
+  // remove, so it is allowed to stay as it was — but only where there is
+  // independent evidence that the search ran: the term is in the box, and the
+  // page did not simply ignore it.
+  const alreadyOnlyMatching = unrelated.length === 0 && matching.length === beforeItems.length;
+
+  // A page that is still filling in has not finished answering. Matching items
+  // that were already on screen are stale content, not a result, and an
+  // unchanged list on such a page is no evidence either way.
+  if (!executed && stillArriving(after)) {
+    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `The page was still reporting itself busy after the search for “${term}”, and its results had ` +
+        `not changed, so what it was showing is not evidence about the search either way.`,
+    };
+  }
+
+  if (!executed && !alreadyOnlyMatching) {
+    if (!termHeld) {
+      markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+      return {
+        kind: "interaction_failed",
+        reason:
+          `The page did not take “${term}” into its search box, and nothing about its results changed, ` +
+          `so whether a search happened at all could not be told from what is shown.`,
+      };
+    }
+    // The term was entered, the page did nothing, and results that do not
+    // answer it are still listed. That is a finding about the page.
+    return compare(
+      context,
+      onlyMatching
+        ? `a search for “${term}” leaves only the results that match it`
+        : `a search for “${term}” lists the results that match it`,
+      `the list did not change and ${String(unrelated.length)} result${unrelated.length === 1 ? "" : "s"} that ` +
+        `${unrelated.length === 1 ? "does" : "do"} not answer “${term}” ${unrelated.length === 1 ? "is" : "are"} still listed`,
+      false,
+      after,
+    );
+  }
+
+  if (!executed && alreadyOnlyMatching && !termHeld) {
+    markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `Everything on the page already answered “${term}” before the search, the list did not change, ` +
+        `and the box does not hold the term, so whether the search ran could not be told from what is shown.`,
+    };
+  }
+
+  const worked =
+    matching.length > 0 &&
+    arrivedUnrelated.length === 0 &&
+    (!onlyMatching || unrelated.length === 0);
   const observed =
     matching.length === 0
       ? removed.length === 0
         ? "the list did not change and nothing matching was shown"
         : "the matching items were removed instead of shown"
-      : keptUnrelated.length === 0
-        ? `${String(matching.length)} matching result${matching.length === 1 ? "" : "s"} and nothing unrelated`
-        : `${String(matching.length)} matching and ${String(keptUnrelated.length)} unrelated result${keptUnrelated.length === 1 ? "" : "s"} still listed`;
+      : arrivedUnrelated.length > 0
+        ? `${String(arrivedUnrelated.length)} unrelated result${arrivedUnrelated.length === 1 ? "" : "s"} ` +
+          `appeared that ${arrivedUnrelated.length === 1 ? "was" : "were"} not listed before`
+        : unrelated.length === 0
+          ? `${String(matching.length)} matching result${matching.length === 1 ? "" : "s"} and nothing unrelated`
+          : `${String(matching.length)} matching and ${String(unrelated.length)} unrelated result${unrelated.length === 1 ? "" : "s"} still listed`;
 
   return compare(
     context,
@@ -1662,9 +1835,6 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
 
   const removed = beforeItems.filter((line) => !afterItems.includes(line));
   const added = afterItems.filter((line) => !beforeItems.includes(line));
-  const onlySubject = subject !== null && (/\bonly\b/iu.test(context.text) || /\bonly\b/iu.test(context.requirement.expected));
-  const strays = subject === null ? [] : afterItems.filter((line) => !mentions(line, subject));
-  const wholeListMatches = subject !== null && afterItems.length > 0 && strays.length === 0;
 
   if (afterItems.length === 0) {
     return compare(
@@ -1676,42 +1846,69 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
     );
   }
 
-  if (onlySubject) {
-    // Every item has to declare what it is, or this cannot be judged from the
-    // page: an unchecked answer is the honest one.
-    const declared = afterItems.filter((line) => mentions(line, subject));
-    if (declared.length === 0) {
-      markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
-      return {
-        kind: "interaction_failed",
-        reason:
-          `The page does not say which category each item belongs to, so whether “${chosen.option}” ` +
-          `left only its own items could not be judged from what is shown.`,
-      };
-    }
+  // Without a category to check against there is nothing to verify membership
+  // with, so the most that can be said is that the list changed.
+  if (subject === null) {
+    const moved = removed.length > 0 && added.length === 0;
     return compare(
       context,
-      `choosing “${chosen.option}” leaves only the items that belong to it`,
-      strays.length === 0
-        ? `every item left mentions “${subject}”`
-        : `${String(strays.length)} item${strays.length === 1 ? "" : "s"} that ${strays.length === 1 ? "does" : "do"} not belong stayed on the page`,
-      strays.length === 0,
+      `choosing “${chosen.option}” changes which items the list holds`,
+      removed.length === 0 && added.length === 0
+        ? "the same items were listed before and after the choice"
+        : moved
+          ? `${String(removed.length)} item${removed.length === 1 ? "" : "s"} were taken out of the list`
+          : "the list changed but not in a way that answers the filter",
+      moved,
       after,
     );
   }
 
-  const narrowed = removed.length > 0 && added.length === 0;
+  if (stillArriving(after) && removed.length === 0 && added.length === 0) {
+    markFailure(context, "PAGE_LOAD_TIMEOUT", { stage: "observation" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `The page was still reporting itself busy after “${chosen.option}” was chosen, and its list had ` +
+        `not changed, so what it was showing is not evidence about the filter either way.`,
+    };
+  }
+
+  // A filter is judged on what the remaining items say they are. A list that
+  // merely got shorter proves nothing: the wrong items may have gone.
+  const declared = afterItems.filter((line) => mentions(line, subject));
+  const strays = afterItems.filter((line) => !mentions(line, subject));
+  const takenOut = removed.filter((line) => mentions(line, subject));
+
+  if (declared.length === 0) {
+    markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        `The page does not say which category each item belongs to, so whether “${chosen.option}” ` +
+        `left the right items could not be judged from what is shown.` +
+        (removed.length > 0
+          ? ` ${String(removed.length)} item${removed.length === 1 ? "" : "s"} did leave the list, but a shorter list is not evidence that the right ones went.`
+          : ""),
+    };
+  }
+
+  if (takenOut.length > 0) {
+    return compare(
+      context,
+      `choosing “${chosen.option}” keeps the items that belong to it`,
+      `${String(takenOut.length)} item${takenOut.length === 1 ? "" : "s"} that ${takenOut.length === 1 ? "belongs" : "belong"} to “${subject}” left the list`,
+      false,
+      after,
+    );
+  }
+
   return compare(
     context,
-    `choosing “${chosen.option}” changes which items the list holds`,
-    removed.length === 0 && added.length === 0
-      ? "the same items were listed before and after the choice"
-      : narrowed
-        ? `${String(removed.length)} item${removed.length === 1 ? "" : "s"} were taken out of the list`
-        : wholeListMatches
-          ? `the list was replaced and every item left mentions “${subject ?? chosen.option}”`
-          : `the list changed but not in a way that answers the filter`,
-    narrowed || wholeListMatches,
+    `choosing “${chosen.option}” leaves the items that belong to it and no others`,
+    strays.length === 0
+      ? `every one of the ${String(afterItems.length)} item${afterItems.length === 1 ? "" : "s"} left says it is “${subject}”`
+      : `${String(strays.length)} item${strays.length === 1 ? "" : "s"} that ${strays.length === 1 ? "does" : "do"} not belong stayed on the page`,
+    strays.length === 0,
     after,
   );
 }
@@ -1988,9 +2185,12 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
   // Whether this cart can be built at all is settled before anything is
   // pressed, against the products the page is really offering. A page that had
   // not finished arriving cannot support a proof that a figure is out of reach.
+  const completeness = assessCompleteness(start, reading, { settled: !stillArriving(start) });
+  context.probe.catalogueCompleteness = completeness.state;
   const feasibility = assessCartTarget(reading.products, wanted, DEFAULT_FEASIBILITY_LIMITS, {
-    complete: !stillArriving(start),
-    ...(stillArriving(start) ? { reason: "the page was still loading when it was read" } : {}),
+    state: completeness.state,
+    complete: completeness.state === "complete",
+    ...(completeness.reason === "" ? {} : { reason: completeness.reason }),
   });
   context.probe.feasibility = feasibility.status;
   if (feasibility.status !== "feasible") {
@@ -2530,11 +2730,26 @@ async function addProduct(
   // Which copy of the control belongs to which product comes from the order of
   // the page itself, so a sold-out card cannot shift every position after it.
   const positions = controlPositions(catalogue, chosen.target.name);
+  const items = catalogueItems(catalogue, undefined, context.money.currency);
   const item =
     named === undefined
-      ? catalogueItems(catalogue, undefined, context.money.currency).find((entry) => wanted(entry.price) && positions.has(entry.name))
-      : catalogueItems(catalogue, undefined, context.money.currency).find((entry) => entry.name === named);
-  const nth = (item === undefined ? undefined : positions.get(item.name)) ?? 0;
+      ? items.find((entry) => wanted(entry.price) && (positions.size === 0 || positions.has(entry.name)))
+      : items.find((entry) => entry.name === named);
+  // Where the page does not name each card next to its own control — a product
+  // whose name is a heading rather than a label, say — the card's place in the
+  // catalogue is used instead, but only where every product really does offer
+  // this control. Guessing the first copy would add the wrong product.
+  const copies = catalogue.roles.filter((entry) => entry.name === chosen.target.name).length;
+  const byOrder = item === undefined || copies !== items.length ? undefined : items.indexOf(item);
+  const nth = (item === undefined ? undefined : positions.get(item.name)) ?? byOrder ?? 0;
+  if (item !== undefined && positions.size > 0 && !positions.has(item.name) && byOrder === undefined) {
+    return {
+      kind: "interaction_failed",
+      reason:
+        `The page offers ${String(copies)} “${chosen.target.name}” controls for ` +
+        `${String(items.length)} products, so which one belongs to “${item.name}” could not be told.`,
+    };
+  }
 
   const result = await context.adapter.click({ ...chosen.target, nth });
   const failure = resultToFailure(context, result);

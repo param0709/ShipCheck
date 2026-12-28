@@ -350,6 +350,51 @@ describe("a model may suggest a capability, and never a verdict", () => {
     ).toBe(false);
   });
 
+  it("refuses a control of the wrong kind for the capability", () => {
+    // "Find a title" is a real, enabled, safe search box, and the subject is
+    // exactly the one the requirement names. It is still not a filter: a page
+    // may well filter with a button or a chip, but never with a search box.
+    const wrongKind = validateProposal(
+      { intent: "filter_content", controls: ["Find a title"], subject: "bridges" },
+      context,
+    );
+    expect(wrongKind.accepted).toBe(false);
+    expect("reason" in wrongKind ? wrongKind.reason : "").toMatch(/needs combobox/i);
+
+    // A capability that presses nothing has no business naming a control.
+    const pressesNothing = validateProposal(
+      { intent: "locate_content", controls: ["Find a title"], subject: "bridges" },
+      context,
+    );
+    expect(pressesNothing.accepted).toBe(false);
+    expect("reason" in pressesNothing ? pressesNothing.reason : "").toMatch(/presses nothing/i);
+  });
+
+  it("refuses a short subject the requirement never mentions, and allows one it does", () => {
+    // A subject with no word long enough to weigh used to be waved through as
+    // relevant to anything at all.
+    const unrelated = validateProposal(
+      { intent: "search_content", controls: ["Find a title"], subject: "XL" },
+      context,
+    );
+    expect(unrelated.accepted).toBe(false);
+    expect("reason" in unrelated ? unrelated.reason : "").toMatch(/does not mention/i);
+
+    const sized = {
+      ...context,
+      objective: "A visitor can look for a title in size XL. Searching for XL shows the XL titles.",
+    };
+    expect(
+      validateProposal({ intent: "search_content", controls: ["Find a title"], subject: "XL" }, sized)
+        .accepted,
+    ).toBe(true);
+    // A subject that is a fragment of a word in the requirement is not that word.
+    expect(
+      validateProposal({ intent: "search_content", controls: ["Find a title"], subject: "cat" }, context)
+        .accepted,
+    ).toBe(false);
+  });
+
   it("refuses any proposal once the budget is gone", () => {
     const spent = { ...context, actionsLeft: 0 };
     expect(validateProposal({ intent: "search_content" }, spent).accepted).toBe(false);

@@ -139,7 +139,7 @@ export function AssistantDrawer(): JSX.Element | null {
 
       <p className="mt-2 text-xs text-muted">
         {session.aiConsent
-          ? "Answers are written by Google Gemini, or by Groq when Gemini is busy, from this project's requirements, plan and results. Every figure in them is checked against those records first."
+          ? "Answers are written by Google Gemini, or by Groq when Gemini is busy, from this project's requirements, plan and results. Every figure in them is checked against those records first. The same approval lets ShipCheck ask a model which capability an unreadable requirement calls for, sending only that requirement's wording and the page's control names and headings."
           : "Answers are composed from this project's document, plan and results. Nothing is sent anywhere."}
       </p>
 
@@ -149,9 +149,13 @@ export function AssistantDrawer(): JSX.Element | null {
           <p className="mt-1 text-muted">
             This sends the requirements, the test plan and the results of this project, through
             ShipCheck&apos;s own server, to Google&apos;s Gemini API, and to Groq&apos;s API when Gemini is
-            busy, for this session only. Your PRD file, your credentials and your site&apos;s pages
-            are never sent. Nothing is stored by ShipCheck, and you can carry on without it: the
-            assistant already answers from the records.
+            busy, for this session only. The same approval also lets ShipCheck ask a model which
+            capability a requirement calls for when it cannot read one itself: that request carries
+            one requirement&apos;s wording and, from the page, the names of its buttons and links and
+            its headings, and nothing else. Your PRD file, your credentials, the values in any field
+            and the rest of your site&apos;s pages are never sent. Nothing is stored by ShipCheck,
+            and you can carry on without it: the assistant answers from the records, and testing
+            runs exactly as it does offline.
           </p>
           <button
             type="button"

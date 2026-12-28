@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FEASIBILITY_LIMITS,
   assessCartTarget,
+  assessCompleteness,
   readCatalogue,
   type CatalogueProduct,
   type Observation,
@@ -358,5 +359,121 @@ describe("what a feasibility answer is allowed to claim", () => {
       maxCombinations: 200_000,
     });
     expect(answer.status).toBe("feasible");
+  });
+});
+
+/* ----------------------------------------------------------------------- */
+
+/**
+ * Whether the whole catalogue was seen is a question with three answers, and
+ * only one of them lets ShipCheck say what a shop cannot do.
+ */
+describe("how much of the catalogue was seen", () => {
+  const twoProducts = [
+    card({ name: "Harbour Mug", priceText: "US$12.50" }),
+    card({ name: "Linen Apron", priceText: "US$25.00" }),
+  ];
+  const TEXT = "Harbour Mug\nUS$12.50\nLinen Apron\nUS$25.00";
+  const shop = (over: Partial<Observation> = {}): Observation =>
+    observationOf({ visibleText: TEXT, cards: twoProducts, ...over });
+
+  it("calls a settled, fully priced page with nothing more on offer complete", () => {
+    const observation = shop({ visibleText: `${TEXT}\n2 items` });
+    const answer = assessCompleteness(observation, readCatalogue(observation));
+    expect(answer.state).toBe("complete");
+  });
+
+  it("calls a page with a next-page or load-more control partial", () => {
+    for (const name of ["Next page", "Load more", "Show all 40 products", "2", "Next ›"]) {
+      const observation = shop({ roles: [{ role: name === "2" ? "link" : "button", name }] });
+      const answer = assessCompleteness(observation, readCatalogue(observation));
+      expect(answer.state, name).toBe("partial");
+      expect(answer.reason, name).toContain(name);
+    }
+  });
+
+  it("calls a page that reports more products than it lists partial", () => {
+    const observation = shop({ visibleText: `${TEXT}\nShowing 2 of 48 products` });
+    const answer = assessCompleteness(observation, readCatalogue(observation));
+    expect(answer.state).toBe("partial");
+    expect(answer.reason).toContain("48");
+  });
+
+  it("calls a filtered catalogue partial, and an unfiltered one complete", () => {
+    const filtered = shop({
+      controls: [{ role: "combobox", name: "Category", value: "Kitchen", options: ["All", "Kitchen"] }],
+    });
+    expect(assessCompleteness(filtered, readCatalogue(filtered)).state).toBe("partial");
+
+    const unfiltered = shop({
+      controls: [{ role: "combobox", name: "Category", value: "All", options: ["All", "Kitchen"] }],
+    });
+    expect(assessCompleteness(unfiltered, readCatalogue(unfiltered)).state).toBe("complete");
+
+    // A sort order changes the order of a catalogue, not its membership.
+    const sorted = shop({
+      controls: [
+        { role: "combobox", name: "Sort by", value: "Price: low to high", options: ["Relevance", "Price: low to high"] },
+      ],
+    });
+    expect(assessCompleteness(sorted, readCatalogue(sorted)).state).toBe("complete");
+  });
+
+  it("knows nothing about a page that was still arriving or had nothing to read", () => {
+    const arriving = shop();
+    expect(assessCompleteness(arriving, readCatalogue(arriving), { settled: false }).state).toBe(
+      "unknown",
+    );
+    const bare = observationOf({});
+    expect(assessCompleteness(bare, readCatalogue(bare)).state).toBe("unknown");
+  });
+
+  it("calls a catalogue with unpriced products partial", () => {
+    const observation = shop({
+      visibleText: `${TEXT}\nCopper Kettle`,
+      cards: [...twoProducts, card({ name: "Copper Kettle" })],
+    });
+    const answer = assessCompleteness(observation, readCatalogue(observation));
+    expect(answer.state).toBe("partial");
+    expect(answer.reason).toMatch(/showed no price/);
+  });
+});
+
+describe("what a partial catalogue can and cannot prove", () => {
+  const products: readonly CatalogueProduct[] = [
+    { name: "Harbour Mug", price: { amount: 1250, currency: "USD" }, provenance: "container", confidence: 0.9, priceAmbiguous: false },
+    { name: "Linen Apron", price: { amount: 2500, currency: "USD" }, provenance: "container", confidence: 0.9, priceAmbiguous: false },
+  ];
+
+  it("proves a figure impossible only where the catalogue was read whole", () => {
+    const whole = assessCartTarget(products, { amount: 8000, currency: "USD" }, DEFAULT_FEASIBILITY_LIMITS, {
+      state: "complete",
+    });
+    expect(whole.status).toBe("infeasible");
+    expect(whole.explanation).toContain("No combination of the products on sale");
+  });
+
+  it("says a figure is not known where the page itself offers more", () => {
+    for (const state of ["partial", "unknown"] as const) {
+      const answer = assessCartTarget(products, { amount: 8000, currency: "USD" }, DEFAULT_FEASIBILITY_LIMITS, {
+        state,
+        reason: "the page offers “Next page”, so it is showing only part of the catalogue",
+      });
+      expect(answer.status, state).toBe("insufficient_information");
+      expect(answer.explanation, state).toContain("not read in full");
+      // No claim about the nearest cart the shop can make, only the nearest
+      // among the products that were actually read.
+      expect(answer.explanation, state).toContain("says nothing about the rest");
+      expect(answer.explanation, state).not.toContain("the nearest any cart can make");
+    }
+  });
+
+  it("still builds a cart that the part it read can reach", () => {
+    const answer = assessCartTarget(products, { amount: 3750, currency: "USD" }, DEFAULT_FEASIBILITY_LIMITS, {
+      state: "partial",
+      reason: "the page offers “Next page”, so it is showing only part of the catalogue",
+    });
+    expect(answer.status).toBe("feasible");
+    expect(answer.lines).toHaveLength(2);
   });
 });

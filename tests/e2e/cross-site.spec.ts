@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createRanker } from "@shipcheck/intelligence";
 import {
+  Coordinator,
   GENERIC_INTENTS,
   assessCartTarget,
   createCaseRunner,
   deriveIntentFrom,
+  freshPageRunner,
   parseMoney,
   planTests,
   proposalRequestFor,
@@ -653,4 +655,122 @@ test("G: the rupee shop still behaves exactly as the benchmark expects", async (
   expect(outcome.title).toContain("₹2,500");
   expect(outcome.kind, outcome.detail).toBe("match");
   expect(outcome.detail).toContain("₹2,500");
+});
+
+// ---------------------------------------------------------------------------
+// J — what part of a catalogue can prove, driven through the production path
+
+test("J1: a figure only the next page can reach is not called impossible", async ({ page }) => {
+  // The shop shows two of its four products and offers "Next page". US$62.00
+  // is reachable only with a product on the second page.
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd&pages=1&free=6200`,
+    deliveryRule("R210", "US$62.00"),
+    6200,
+  );
+  expect(outcome.kind, outcome.detail).toBe("interaction_failed");
+  expect(outcome.detail).toContain("not read in full");
+  expect(outcome.detail).toContain("Next page");
+  // No claim about what the shop can or cannot do.
+  expect(outcome.detail).not.toContain("No combination of the products on sale");
+  expect(outcome.detail).not.toContain("the nearest any cart can make");
+});
+
+test("J2: a complete catalogue still proves a figure impossible", async ({ page }) => {
+  // The whole catalogue is on the page, nothing offers more, and US$7.00 is
+  // below the cheapest product.
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd&free=700`,
+    deliveryRule("R211", "US$7.00"),
+    700,
+  );
+  expect(outcome.kind, outcome.detail).toBe("blocked");
+  expect(outcome.detail).toContain("No combination of the products on sale");
+  expect(outcome.detail).toContain("the nearest any cart can make");
+});
+
+test("J3: a cart the visible part can reach is still built and judged", async ({ page }) => {
+  // Part of a catalogue is enough to answer a figure that part can reach.
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=usd&pages=1&free=3750`,
+    deliveryRule("R212", "US$37.50"),
+    3750,
+  );
+  expect(outcome.kind, outcome.detail).toBe("match");
+  expect(outcome.detail).toContain("$37.50");
+});
+
+// ---------------------------------------------------------------------------
+// K — a real recovery, run by the coordinator, that succeeds by doing
+//     something different
+
+test("K: the coordinator's own recovery finds another way, and the case passes", async ({
+  page,
+}) => {
+  const ranker = await createRanker({ modelPath: "models" });
+  const find = requirement({
+    id: "R96",
+    text: "The catalogue shows the “Ridge Pack”",
+    expected: "The “Ridge Pack” is listed in the catalogue.",
+    category: "functional",
+    feature: "Catalogue",
+  });
+  const adapter = adapterFor(page, JS);
+  const agent = createCaseRunner({
+    adapter,
+    rank: ranker.rank.bind(ranker),
+    policy: { approvedOrigin: JS, allowedActions: ACTIONS },
+    requirements: [find],
+    origin: JS,
+    evidenceTrust: "trusted",
+  });
+  // The production decorator, exactly as both runners build it: every attempt
+  // starts from a freshly opened page and every signal is handed on.
+  const runner = freshPageRunner({ inner: agent, adapter, origin: `${JS}?delay=12000` });
+
+  const testCase = caseFor("R96", "Find the Ridge Pack", { category: "functional" });
+  const snapshot = await new Coordinator({
+    runId: "run-recovery",
+    envelope: {
+      projectId: "proj-recovery",
+      revision: 1,
+      approvedOrigin: JS,
+      caseIds: [testCase.id],
+      viewports: ["desktop"],
+      allowedActions: ACTIONS,
+      maxInitialCases: 20,
+      maxAdaptiveCases: 5,
+      maxTotalCases: 25,
+      caseTimeLimitMs: 60_000,
+      runTimeLimitMs: 900_000,
+    },
+    cases: [testCase],
+    runner,
+  }).run();
+
+  const outcome = snapshot.outcomes[0];
+  expect(outcome?.status, outcome?.explanation).toBe("passed");
+
+  // The first pass genuinely failed on a page that had not arrived, and the
+  // recovery that followed did something else.
+  const attempts = outcome?.diagnostics?.attempts ?? outcome?.attempts ?? [];
+  expect(attempts.length).toBeGreaterThanOrEqual(2);
+  expect(attempts[0]?.outcome).toBe("interaction_failed");
+  expect(attempts[0]?.code).toBe("PAGE_LOAD_TIMEOUT");
+  expect(attempts[attempts.length - 1]?.outcome).toBe("match");
+  // Both approaches are named in what the report publishes, and they differ.
+  const strategies = attempts.map((entry) => entry.strategy);
+  expect(new Set(strategies).size).toBeGreaterThanOrEqual(2);
+  expect(strategies[0]).toMatch(/First pass/);
+  expect(strategies[strategies.length - 1]).toMatch(/wait|load/i);
+
+  // One case, one budget: every pass fitted inside the single case limit.
+  const spent = attempts.reduce((sum, entry) => sum + entry.durationMs, 0);
+  expect(spent).toBeLessThanOrEqual(60_000);
+  expect(outcome?.durationMs ?? 0).toBeLessThanOrEqual(60_000);
+
+  await ranker.dispose();
 });

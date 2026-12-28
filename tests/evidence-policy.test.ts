@@ -5,6 +5,7 @@ import {
   captureActivity,
   Coordinator,
   createCaseRunner,
+  freshPageRunner,
   type ActionResult,
   type ApprovedRunEnvelope,
   type AttemptResult,
@@ -600,5 +601,48 @@ describe("the demo adapter honours the bound it is given", () => {
     expect("ref" in shot).toBe(false);
     if ("ref" in shot) throw new Error("a 10 ms bound produced a screenshot");
     expect(shot.unavailableReason).toContain("not enough time");
+  });
+});
+
+/**
+ * The same two guarantees, reached the way production reaches them: through
+ * the decorator both runners wrap their case runner in. A signal that stops at
+ * the wrapper protects nothing.
+ */
+describe("the signals arrive through the production wrapper", () => {
+  it("withholds a capture when cancellation comes through the wrapper", async () => {
+    const shop = new Shop();
+    const wrapped = freshPageRunner({
+      inner: runnerFor(shop),
+      adapter: shop,
+      origin: "http://shop.test/",
+    });
+    let cancelled = false;
+    shop.mode = "late";
+    shop.onCapture = (): void => {
+      cancelled = true;
+    };
+    const result = await wrapped.attempt(makeCase(), 0, Date.now() + 5_000, {
+      cancelled: () => cancelled,
+    });
+    expect(evidenceOf(result).ref).toBeUndefined();
+    expect(evidenceOf(result).reason).toContain("cancelled");
+    // The late answer settles into nothing, and the slot frees itself.
+    await new Promise((resolve) => setTimeout(resolve, 6_500));
+    expect(captureActivity(shop).abandoned).toBeGreaterThanOrEqual(1);
+    expect(captureActivity(shop).active).toBe(0);
+  }, 20_000);
+
+  it("keeps a recovery's reserve when it comes through the wrapper", async () => {
+    const shop = new Shop();
+    const clock = new TestClock();
+    const wrapped = freshPageRunner({
+      inner: runnerFor(shop, { now: () => clock.now() }),
+      adapter: shop,
+      origin: "http://shop.test/",
+    });
+    const held = await wrapped.attempt(makeCase(), 0, clock.now() + 3_000, { recoveriesLeft: 2 });
+    expect(evidenceOf(held).reason).toContain("kept for another attempt");
+    expect(shop.captures).toBe(0);
   });
 });

@@ -13,5 +13,6 @@ export * from "./actions.js";
 export * from "./events.js";
 export * from "./case-runner.js";
 export * from "./coordinator.js";
+export * from "./fresh-page.js";
 export * from "./report.js";
 export * from "./assistant.js";

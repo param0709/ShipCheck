@@ -1,12 +1,12 @@
 import {
   Coordinator,
+  freshPageRunner,
   EventBuffer,
   approvedRunEnvelopeSchema,
   createCaseRunner,
   requirementSchema,
   testCaseSchema,
   type ApprovedRunEnvelope,
-  type AttemptResult,
   type CaseRunner,
   type Progress,
   type RankFn,
@@ -32,6 +32,14 @@ export const startRunSchema = z.object({
   envelope: approvedRunEnvelopeSchema,
   cases: z.array(testCaseSchema).min(1),
   requirements: z.array(requirementSchema).min(1),
+  /**
+   * Whether the person approved asking a model to plan an intent for a
+   * requirement ShipCheck cannot read deterministically. It travels with the
+   * run itself rather than being inferred from whether this machine happens to
+   * hold a key, and it defaults to denied: a request that says nothing about
+   * consent is a request without it.
+   */
+  allowModelPlanning: z.boolean().default(false),
 });
 
 export type StartRunRequest = z.infer<typeof startRunSchema>;
@@ -119,13 +127,19 @@ export class RunService {
       groqKey: process.env["GROQ_API_KEY"] ?? "",
       groqModel: process.env["GROQ_MODEL"] ?? "",
     };
-    const proposer = hasProviderKeys(providerConfig)
-      ? createIntentProposer({
-          transport: this.#transport ?? createProviderProposalTransport(providerConfig),
-        })
-      : this.#transport === undefined
-        ? undefined
-        : createIntentProposer({ transport: this.#transport });
+    // Two things are needed, and consent is the first of them: a machine with
+    // a key but no consent asks nothing, and the engine runs exactly as it
+    // does offline. The transport itself refuses as well, so consent is
+    // enforced where the request would leave the machine and not only here.
+    const consented = request.allowModelPlanning;
+    const configured = hasProviderKeys(providerConfig) || this.#transport !== undefined;
+    const proposer =
+      consented && configured
+        ? createIntentProposer({
+            transport:
+              this.#transport ?? createProviderProposalTransport(providerConfig, { consent: true }),
+          })
+        : undefined;
 
     const agent = createCaseRunner({
       adapter,
@@ -140,16 +154,9 @@ export class RunService {
       ...(proposer === undefined ? {} : { proposer }),
     });
 
-    const runner: CaseRunner = {
-      async attempt(testCase: TestCase, attempt: number, deadline: number): Promise<AttemptResult> {
-        await adapter.open(request.origin, testCase.viewport);
-        return agent.attempt(testCase, attempt, deadline);
-      },
-      async reset(): Promise<void> {
-        await adapter.reset();
-      },
-      ...(agent.propose === undefined ? {} : { propose: agent.propose.bind(agent) }),
-    };
+    // One decorator, shared with the hosted runner, so every signal the
+    // coordinator sends travels on untouched.
+    const runner: CaseRunner = freshPageRunner({ inner: agent, adapter, origin: request.origin });
 
     const coordinator = new Coordinator({
       runId: this.#runId,
