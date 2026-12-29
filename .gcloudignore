@@ -34,8 +34,12 @@ dist/
 credentials.json
 service-account*.json
 
-# Private documents, reports and evidence
+# Private documents, reports and evidence. The two sample documents the page
+# itself serves are kept: the "Use sample PRD" button fetches
+# /samples/VoltCart_Sample_PRD.pdf, so excluding them would build an image
+# whose own sample download answers 404.
 *.pdf
+!apps/web/public/samples/*.pdf
 docs/reports/
 reports/
 screenshots/
