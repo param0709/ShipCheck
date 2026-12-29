@@ -173,3 +173,52 @@ describe("the planner", () => {
     expect(gaps[0]?.reason).toContain("cannot generate load");
   });
 });
+
+describe("the screen a test runs at", () => {
+  it("runs every test at the only size chosen", () => {
+    const requirements = extractRequirements([
+      {
+        page: 1,
+        text: [
+          "1. The search box returns roles matching the typed title.",
+          "2. Filtering by city narrows the list to that city only.",
+        ].join("\n"),
+      },
+    ]).requirements;
+    const planned = planTests({
+      requirements,
+      categories: ["functional"],
+      viewports: ["mobile"],
+    });
+    expect(planned.cases.length).toBeGreaterThan(0);
+    expect(planned.cases.every((testCase) => testCase.viewport === "mobile")).toBe(true);
+    // And they are still the functional checks they were asked for, not
+    // measurements of the layout.
+    expect(planned.cases.every((testCase) => testCase.category === "functional")).toBe(true);
+  });
+
+  it("checks a layout requirement at both sizes and other requirements once", () => {
+    const requirements = extractRequirements([
+      {
+        page: 1,
+        text: [
+          "1. The search box returns roles matching the typed title.",
+          "2. The results page does not scroll sideways at any screen width.",
+        ].join("\n"),
+      },
+    ]).requirements;
+    expect(requirements[1]?.category).toBe("responsive");
+
+    const planned = planTests({
+      requirements,
+      categories: ["functional", "responsive"],
+      viewports: ["desktop", "mobile"],
+    });
+    const layout = planned.cases.filter((testCase) => testCase.requirementIds.includes("R02"));
+    const search = planned.cases.filter((testCase) => testCase.requirementIds.includes("R01"));
+    expect(new Set(layout.map((testCase) => testCase.viewport))).toEqual(
+      new Set(["desktop", "mobile"]),
+    );
+    expect(new Set(search.map((testCase) => testCase.viewport))).toEqual(new Set(["desktop"]));
+  });
+});

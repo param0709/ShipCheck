@@ -77,6 +77,16 @@ const TILES: readonly {
   { id: "regression", label: "Regression", note: "Compare against the run before this one." },
 ];
 
+const VIEWPORT_LABEL = {
+  desktop: "Desktop · 1440 × 900",
+  mobile: "Phone · 390 × 844",
+} as const;
+
+const VIEWPORT_NOTE = {
+  desktop: "A full-width window, which is how most people use a site at a desk.",
+  mobile: "A phone-width window, where menus collapse and content stacks.",
+} as const;
+
 export function Step4Preferences(): JSX.Element {
   const session = useSession();
   const canRegress = session.hasCompletedRun;
@@ -134,6 +144,56 @@ export function Step4Preferences(): JSX.Element {
             );
           })}
         </div>
+      </fieldset>
+
+      <fieldset className="mt-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <legend className="text-sm font-medium">Screen sizes</legend>
+          <span className="text-sm text-muted">
+            {session.viewports.map((viewport) => VIEWPORT_LABEL[viewport]).join(" · ")}
+          </span>
+        </div>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          {(["desktop", "mobile"] as const).map((viewport) => {
+            const checked = session.viewports.includes(viewport);
+            const last = checked && session.viewports.length === 1;
+            return (
+              <div
+                key={viewport}
+                className={`rounded-card border p-5 ${
+                  checked ? "border-action bg-[#F5F8FF]" : "border-hairline"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-lg font-bold">{VIEWPORT_LABEL[viewport]}</span>
+                  <input
+                    id={`viewport-${viewport}`}
+                    type="checkbox"
+                    checked={checked}
+                    disabled={last}
+                    onChange={() => {
+                      session.toggleViewport(viewport);
+                    }}
+                    className="h-5 w-5 accent-[#0055FF]"
+                  />
+                </div>
+                <label htmlFor={`viewport-${viewport}`} className="mt-3 block text-sm text-muted">
+                  {VIEWPORT_NOTE[viewport]}
+                  {last ? (
+                    <span className="mt-2 block text-xs text-[#B54708]">
+                      Every test runs at some size, so the last one cannot be turned off.
+                    </span>
+                  ) : null}
+                </label>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-4 text-sm text-muted">
+          {session.viewports.length === 2
+            ? `A layout requirement is checked at both sizes. Every other requirement is checked at ${VIEWPORT_LABEL[session.viewports[0] ?? "desktop"]}, because checking the same behaviour twice spends the plan's budget without telling you anything new. The plan names the size of every test before you approve it.`
+            : `Every test runs at ${VIEWPORT_LABEL[session.viewports[0] ?? "desktop"]}. The plan names the size of every test before you approve it.`}
+        </p>
       </fieldset>
 
       {session.categories.length === 0 ? (

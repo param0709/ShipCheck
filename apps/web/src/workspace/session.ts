@@ -102,6 +102,8 @@ export interface SessionState {
   deleteRequirement: (id: string) => void;
   mergeRequirements: (intoId: string, fromId: string) => void;
   toggleCategory: (category: Requirement["category"]) => void;
+  /** Adds or removes a screen size. The last one cannot be removed. */
+  toggleViewport: (viewport: Viewport) => void;
   generatePlan: () => void;
   toggleCase: (id: string) => void;
   removeCase: (id: string) => void;
@@ -328,6 +330,22 @@ export const useSession = create<SessionState>((set, get) => ({
         ? state.categories.filter((item) => item !== category)
         : [...state.categories, category],
     }));
+  },
+
+  toggleViewport: (viewport) => {
+    set((state) => {
+      const chosen = state.viewports.includes(viewport)
+        ? state.viewports.filter((entry) => entry !== viewport)
+        : [...state.viewports, viewport];
+      // Something has to be measured somewhere. Desktop first, so the order
+      // decides which size a functional case runs at and the plan can say so.
+      if (chosen.length === 0) return state;
+      const ordered: Viewport[] = (["desktop", "mobile"] as const).filter((entry) =>
+        chosen.includes(entry),
+      );
+      // The plan was built for the old sizes.
+      return { ...state, viewports: ordered, cases: [], gaps: [] };
+    });
   },
 
   generatePlan: () => {
