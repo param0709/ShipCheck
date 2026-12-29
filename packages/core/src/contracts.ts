@@ -30,6 +30,17 @@ export const caseTypeSchema = z.enum([
   "state_consistency",
 ]);
 
+/**
+ * What the document appears to be about. It labels the review screen and
+ * chooses which sample wording to show; it never decides what the engine is
+ * allowed to do. `.catch` keeps a record written when the only value was
+ * "ecommerce" readable, and keeps an unknown value from failing a whole run.
+ */
+export const domainSchema = z
+  .enum(["ecommerce", "jobs", "support", "content", "booking", "general"])
+  .catch("general")
+  .default("general");
+
 export const projectSchema = z.object({
   id: idSchema,
   name: z.string().min(1).max(120),
@@ -37,7 +48,7 @@ export const projectSchema = z.object({
   mode: modeSchema,
   approvedOrigin: z.string().url(),
   authorisationConfirmed: z.boolean(),
-  domain: z.literal("ecommerce"),
+  domain: domainSchema,
   revision: z.number().int().nonnegative(),
 });
 
@@ -49,6 +60,16 @@ export const sourceSpanSchema = z.object({
 
 export const requirementSchema = z.object({
   id: idSchema,
+  /**
+   * The marker the document itself used ("R01", "3", "2.1", ""), kept so a
+   * reviewer can find the item in the original. Defaulted, so a plan written
+   * before ShipCheck recorded it still parses.
+   */
+  originalNumber: z.string().max(32).default(""),
+  /** The heading this sat under, where the document used one. */
+  section: z.string().max(120).default(""),
+  /** How sure the reading is, 0 to 1. Shown to the reviewer, never acted on. */
+  confidence: z.number().min(0).max(1).default(1),
   sourceSpans: z.array(sourceSpanSchema),
   text: z.string().min(1),
   feature: z.string(),
