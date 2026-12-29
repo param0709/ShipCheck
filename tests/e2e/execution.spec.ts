@@ -69,7 +69,7 @@ test("the live view shows real counts, the current case and elapsed time", async
 /** A18. Cancelling stops the run and never claims it finished. */
 test("cancelling stops the run and says so", async ({ page }) => {
   await approvePlan(page, /Business rules/);
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Stop this run" }).click();
 
   await expect(page.getByText("Cancelled. Only the tests that finished are in the report.")).toBeVisible({
     timeout: 60_000,
@@ -77,6 +77,7 @@ test("cancelling stops the run and says so", async ({ page }) => {
   const bar = page.getByRole("progressbar", { name: "Tests complete" });
   const percent = Number(await bar.getAttribute("aria-valuenow"));
   expect(percent).toBeLessThan(100);
-  await expect(page.getByRole("button", { name: "Pause" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  // Once the run has stopped there is nothing left to stop: the control is
+  // gone rather than left enabled over a finished run.
+  await expect(page.getByRole("button", { name: "Stop this run" })).toBeDisabled();
 });

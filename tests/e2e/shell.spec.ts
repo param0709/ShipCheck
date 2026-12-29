@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("the public shell serves its routes and observes a real DOM change", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("validation agent");
-  await expect(page.getByText("For authorised e-commerce sites")).toBeVisible();
+  await expect(page.getByText("For sites you are authorised to test only", { exact: false })).toBeVisible();
 
   // A deep link must resolve on refresh, not 404.
   await page.goto("/install");

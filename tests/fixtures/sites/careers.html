@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Northwind Careers</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #15202b; }
+      body { margin: 0; }
+      header { border-bottom: 1px solid #dde3ea; padding: 16px 24px; display: flex; gap: 24px; align-items: center; }
+      nav a { color: #15202b; margin-right: 16px; text-decoration: none; }
+      main { padding: 24px; max-width: 900px; }
+      .controls { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0 24px; }
+      input, select, button { font: inherit; padding: 8px 10px; border: 1px solid #c4ccd6; border-radius: 6px; }
+      button { background: #15202b; color: #fff; border-color: #15202b; cursor: pointer; }
+      .role { border: 1px solid #dde3ea; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+      .role h3 { margin: 0 0 4px; font-size: 1.05rem; }
+      .meta { color: #5a6b7d; font-size: 0.9rem; }
+      .detail { border: 2px solid #15202b; border-radius: 8px; padding: 16px; margin-top: 24px; }
+      [hidden] { display: none !important; }
+      @media (max-width: 520px) { .controls { flex-direction: column; } header { flex-direction: column; align-items: flex-start; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Northwind Careers</strong>
+      <nav aria-label="Main">
+        <a href="#openings">Open roles</a>
+        <a href="#life">Life here</a>
+        <a href="#process">How we hire</a>
+      </nav>
+    </header>
+
+    <main>
+      <h1 id="openings">Open roles</h1>
+      <p>New roles are approved by the hiring committee and appear here within 24 hours.</p>
+
+      <div class="controls">
+        <label for="q">Search roles</label>
+        <input id="q" type="search" name="q" placeholder="Job title" />
+        <button type="button" id="go">Search</button>
+
+        <label for="city">City</label>
+        <select id="city" name="city">
+          <option value="all">All cities</option>
+          <option value="Pune">Pune</option>
+          <option value="Mumbai">Mumbai</option>
+          <option value="Remote">Remote</option>
+        </select>
+      </div>
+
+      <p id="count">6 roles</p>
+
+      <div id="results">
+        <article class="role"><h3>Senior Backend Engineer</h3><p class="meta">Pune · Engineering · ₹28,00,000 to ₹36,00,000</p><button type="button" class="open" data-id="r1">View role</button></article>
+        <article class="role"><h3>Frontend Engineer</h3><p class="meta">Mumbai · Engineering · ₹18,00,000 to ₹24,00,000</p><button type="button" class="open" data-id="r2">View role</button></article>
+        <article class="role"><h3>Product Designer</h3><p class="meta">Remote · Design · ₹20,00,000 to ₹26,00,000</p><button type="button" class="open" data-id="r3">View role</button></article>
+        <article class="role"><h3>Data Analyst</h3><p class="meta">Pune · Data · ₹12,00,000 to ₹16,00,000</p><button type="button" class="open" data-id="r4">View role</button></article>
+        <article class="role"><h3>engineering manager</h3><p class="meta">Mumbai · Engineering · ₹40,00,000 to ₹52,00,000</p><button type="button" class="open" data-id="r5">View role</button></article>
+        <article class="role"><h3>Office Coordinator</h3><p class="meta">Pune · Operations · ₹6,00,000 to ₹8,00,000</p><button type="button" class="open" data-id="r6">View role</button></article>
+      </div>
+
+      <section class="detail" id="detail" hidden>
+        <h2 id="detail-title"></h2>
+        <p id="detail-meta" class="meta"></p>
+        <p id="detail-salary"></p>
+        <p id="detail-body"></p>
+      </section>
+    </main>
+
+    <script>
+      const ROLES = [
+        { id: "r1", title: "Senior Backend Engineer", city: "Pune", team: "Engineering", salary: "₹28,00,000 to ₹36,00,000" },
+        { id: "r2", title: "Frontend Engineer", city: "Mumbai", team: "Engineering", salary: "₹18,00,000 to ₹24,00,000" },
+        { id: "r3", title: "Product Designer", city: "Remote", team: "Design", salary: "₹20,00,000 to ₹26,00,000" },
+        { id: "r4", title: "Data Analyst", city: "Pune", team: "Data", salary: "₹12,00,000 to ₹16,00,000" },
+        { id: "r5", title: "engineering manager", city: "Mumbai", team: "Engineering", salary: "₹40,00,000 to ₹52,00,000" },
+        { id: "r6", title: "Office Coordinator", city: "Pune", team: "Operations", salary: "₹6,00,000 to ₹8,00,000" },
+      ];
+
+      const results = document.getElementById("results");
+      const count = document.getElementById("count");
+
+      function render(list) {
+        results.innerHTML = "";
+        for (const role of list) {
+          const card = document.createElement("article");
+          card.className = "role";
+          card.innerHTML =
+            "<h3>" + role.title + "</h3>" +
+            '<p class="meta">' + role.city + " · " + role.team + " · " + role.salary + "</p>" +
+            '<button type="button" class="open" data-id="' + role.id + '">View role</button>';
+          results.append(card);
+        }
+        count.textContent = list.length === 0 ? "No roles match your search." : list.length + " roles";
+      }
+
+      function current() {
+        const term = document.getElementById("q").value.trim();
+        const city = document.getElementById("city").value;
+        let list = ROLES;
+        // SEEDED DEFECT: the title match is case-sensitive, so "engineer"
+        // misses "Senior Backend Engineer".
+        if (term !== "") list = list.filter((role) => role.title.includes(term));
+        // SEEDED DEFECT: "Pune" also keeps anything in Engineering, so a
+        // Mumbai role leaks into a Pune-only list.
+        if (city !== "all") {
+          list = list.filter((role) => role.city === city || (city === "Pune" && role.team === "Engineering"));
+        }
+        return list;
+      }
+
+      function update() { render(current()); }
+
+      document.getElementById("go").addEventListener("click", update);
+      document.getElementById("q").addEventListener("change", update);
+      document.getElementById("q").addEventListener("keyup", (event) => { if (event.key === "Enter") update(); });
+      document.getElementById("city").addEventListener("change", update);
+
+      results.addEventListener("click", (event) => {
+        const button = event.target.closest("button.open");
+        if (button === null) return;
+        const role = ROLES.find((entry) => entry.id === button.dataset.id);
+        if (role === undefined) return;
+        document.getElementById("detail-title").textContent = role.title;
+        document.getElementById("detail-meta").textContent = role.city + " · " + role.team;
+        document.getElementById("detail-salary").textContent = "Salary range: " + role.salary;
+        document.getElementById("detail-body").textContent =
+          "You will work with the " + role.team + " team in " + role.city + ".";
+        document.getElementById("detail").hidden = false;
+      });
+    </script>
+  </body>
+</html>

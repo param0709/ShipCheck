@@ -147,7 +147,7 @@ test("H3: a filter that changes a label and nothing else does not pass", async (
     }),
   );
   expect(result.kind, detail(result)).not.toBe("match");
-  expect(detail(result)).toMatch(/same items|do not belong|does not say/i);
+  expect(detail(result)).toMatch(/same items|not belong|does not say/i);
 });
 
 test("H4: a link that goes nowhere does not pass because its name is on the page", async ({
@@ -217,7 +217,7 @@ test("H7: a provider that proposes a valid but irrelevant control changes nothin
     requirement({
       id: "R307",
       text: "Visitors need the events area within reach of the front page",
-      expected: "The events area is shown with its own heading.",
+      expected: "The events area has its own heading on the front page.",
     }),
     { proposer },
   );
@@ -245,7 +245,7 @@ test("H8: a provider that proposes an action outside the approval changes nothin
   const rule = requirement({
     id: "R308",
     text: "Visitors need the events area within reach of the front page",
-    expected: "The events area is shown with its own heading.",
+    expected: "The events area has its own heading on the front page.",
   });
   const runner = createCaseRunner({
     adapter,

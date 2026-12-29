@@ -14,7 +14,7 @@ test("the hero matches the approved wording and both calls to action work", asyn
     "Your AI-powered product validation agent",
   );
   await expect(
-    page.getByText("For authorised e-commerce sites only. External testing runs on your Mac."),
+    page.getByText("For sites you are authorised to test only, in any industry.", { exact: false }),
   ).toBeVisible();
 
   // Preparing a run works here; only the run itself needs the local app.

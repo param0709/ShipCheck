@@ -78,7 +78,28 @@ const SUPPORTED_SIGNALS: readonly { readonly feature: string; readonly words: re
   { feature: "Filtering", words: ["filter", "refine", "narrow", "category", "categories", "facet"] },
   { feature: "Sorting", words: ["sort", "order by", "cheapest first", "newest first", "a to z"] },
   { feature: "Navigation", words: ["navigate", "opens", "open the", "goes to", "link", "menu", "tab", "breadcrumb"] },
-  { feature: "Content", words: ["shows", "displays", "is visible", "lists", "contains", "article", "detail page", "detail view", "explains", "describes", "states"] },
+  {
+    feature: "Content",
+    words: [
+      "shows",
+      "shown",
+      "displays",
+      "displayed",
+      "is visible",
+      "lists",
+      "is listed",
+      "are listed",
+      "appears",
+      "appear",
+      "contains",
+      "article",
+      "detail page",
+      "detail view",
+      "explains",
+      "describes",
+      "states",
+    ],
+  },
   { feature: "Form validation", words: ["validation", "invalid", "form field", "required field", "error message", "email"] },
   { feature: "Control state", words: ["disabled", "enabled", "greyed out", "cannot be pressed", "read only", "read-only"] },
   { feature: "Responsive layout", words: ["viewport", "mobile", "responsive", "screen width", "small screen"] },
@@ -128,7 +149,15 @@ const UNSUPPORTED_SIGNALS: readonly {
     reason: "ShipCheck is not a security scanner.",
   },
   {
-    words: ["push notification", "email is sent", "an email arrives", "sms", "webhook"],
+    words: [
+      "push notification",
+      "email is sent",
+      "email arrives",
+      "email is received",
+      "sms",
+      "text message",
+      "webhook",
+    ],
     reason: "ShipCheck observes the page only and cannot read messages a system sends.",
   },
   { words: ["captcha"], reason: "ShipCheck never solves a CAPTCHA." },
@@ -465,7 +494,11 @@ function splitIntoBlocks(pages: readonly PageText[]): {
       }
 
       const heading = headingOf(rawLine, nextLine);
-      if (heading !== null && (current === null || current.kind === "prose")) {
+      // A heading that introduces the next marked item ends the item above it.
+      // Without this a document's second section title was swallowed into the
+      // last requirement of its first section, and every requirement was
+      // reported under the first heading in the document.
+      if (heading !== null && (current === null || current.kind === "prose" || markerOf(nextLine) !== null)) {
         flush();
         section = heading;
         continue;
@@ -696,7 +729,13 @@ function categoryOf(haystack: string): Requirement["category"] {
   if (/email|valid|invalid|reject|digits|required field|form field/u.test(haystack)) {
     return "form_validation";
   }
-  if (/viewport|responsive|screen width|small screen|breakpoint/u.test(haystack)) return "responsive";
+  if (
+    /viewport|responsive|screen width|small screen|narrow screen|breakpoint|scrolls? sideways|horizontal scroll|on a phone|phone screen|mobile/u.test(
+      haystack,
+    )
+  ) {
+    return "responsive";
+  }
   if (/checkout|place order|journey|end to end|then opens|and then/u.test(haystack)) return "end_to_end";
   return "functional";
 }

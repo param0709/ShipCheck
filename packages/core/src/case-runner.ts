@@ -25,6 +25,7 @@ import {
 import { findThresholds } from "./extract.js";
 import {
   deriveIntentFrom,
+  revealedBy,
   subjectOf,
   INTENT_CAPABILITY,
   type Intent,
@@ -1314,6 +1315,42 @@ function subjectFor(context: Context): string | null {
  * the destination — the address, the document's own title, a heading that was
  * not there before, or content that is new to this page.
  */
+/** Words that name a kind of result rather than one result in particular. */
+const GENERIC_RESULT =
+  /^(?:a |an |the )?(?:course|role|job|item|result|product|article|listing|entry|record|option|post|row|card)s?$/u;
+
+/**
+ * The control that opens the first result on the page: a catalogue lists its
+ * items each with its own button or link, so opening "a course" means opening
+ * the first one, by the control named after it. Returns that control's name,
+ * or null where the list is not made of named controls.
+ */
+function firstResultControl(observation: Observation, subject: string): string | null {
+  const list = resultList(observation);
+  if (list === null || list.length === 0) return null;
+  const first = list[0];
+  if (first === undefined) return null;
+  const lines = first.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  const pressable = new Set(
+    observation.roles.filter((entry) => entry.role === "link" || entry.role === "button").map((entry) => entry.name),
+  );
+  // A control whose name is one of the item's own lines opens that item. The
+  // item's leading line is its name, so it is tried first.
+  for (const line of lines) {
+    for (const name of pressable) {
+      if (name.trim() !== "" && (mentions(name, line) || mentions(line, name)) && !GENERIC_RESULT.test(name.trim().toLowerCase())) {
+        return name;
+      }
+    }
+  }
+  // Otherwise a control that repeats on every item — "View ${subject}" — is
+  // the opener, and the first such control is pressed.
+  const opener = [...pressable].find(
+    (name) => mentions(name, subject) || /\b(view|open|details?|more|read)\b/iu.test(name),
+  );
+  return opener ?? null;
+}
+
 async function runNavigate(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
@@ -1324,14 +1361,19 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   const beforeHeadings = new Set((before.headings ?? []).map((heading) => heading.toLowerCase()));
   const beforeItems = contentLines(before);
 
-  const pressed = (await clickByMeaning(context, "link", subject)) ?? null;
-  if (pressed !== null) {
-    // Some sites use a button for navigation, so one alternative control is
-    // tried before this is called a missing control.
-    const asButton = await clickByMeaning(context, "button", subject);
-    if (asButton !== null) return asButton;
-  }
-  note(context, `Open “${subject}”.`);
+  // "Opening a course" names a kind of result, not one in particular. The
+  // thing to open is then the first item the list offers, by its own control,
+  // and the detail it opens is judged against that item. This is the short
+  // "open a result, then read its detail" sequence a catalogue needs.
+  const opened = GENERIC_RESULT.test(subject.trim().toLowerCase())
+    ? firstResultControl(before, subject)
+    : null;
+  const target = opened ?? subject;
+  // Links and buttons compete on merit. Trying links first meant a menu link
+  // was pressed in preference to the control beside the thing being opened.
+  const pressed = await clickBestOf(context, ["link", "button"], target);
+  if (pressed !== null) return pressed;
+  note(context, `Open “${target}”.`);
 
   const acted = (await settled(context)) ?? (await observeWithProbe(context));
   // A page part-way through a navigation can show the intended heading on its
@@ -1341,7 +1383,17 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
     [seen.origin, seen.pageState, ...(seen.headings ?? [])].join("\n"),
   );
   if (after === null) return notSettled(context, `where it was going after “${subject}” was pressed`);
-  const matches = (text: string): boolean => mentions(text, subject);
+  // What the requirement says should be on screen once the action has been
+  // taken. "Opening a role shows the salary range" names two things, and a
+  // panel that opens in place shows the second without the address moving at
+  // all, so arrival is judged on either.
+  const reveals = revealedBy(context.text) ?? revealedBy(context.requirement.expected);
+  // Where a specific result was opened, "arrived" is judged against that
+  // item's own name — the generic word "course" is on every row — and the
+  // thing the requirement says the detail should show.
+  const opensSubject = opened ?? subject;
+  const matches = (text: string): boolean =>
+    mentions(text, opensSubject) || (reveals !== null && mentions(text, reveals));
   const movedAddress = after.origin !== before.origin;
   // An address that moved is not an arrival: the destination has to be the one
   // the requirement names. A query parameter the site added to the same page,
@@ -1357,6 +1409,10 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   // so a title, a heading or content about the destination counts as much as
   // an address does.
   const arrived = addressAbout || movedTitle || newHeading || contentAbout;
+  // A moved address that did not arrive is a non-arrival, fragment or not: the
+  // engine now presses the control that best matches the subject, so pressing
+  // the wrong thing is no longer the likely cause. Where the fragment did
+  // reveal the destination, "arrived" is already true above.
   const wentElsewhere = movedAddress && !arrived;
   // The destination was already on screen before anything was pressed, so
   // nothing here can show that pressing it did something.
@@ -1373,19 +1429,22 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
     };
   }
 
+  const reveal = reveals !== null ? `, showing ${reveals}` : "";
   return compare(
     context,
-    `opening “${subject}” arrives at that page`,
+    opened !== null
+      ? `opening “${opensSubject}” shows its detail${reveal === "" ? "" : `${reveal}`}`
+      : `opening “${opensSubject}” arrives at that page`,
     wentElsewhere
-      ? `the address moved to ${sanitiseUrl(after.origin)}, which is not “${subject}”`
+      ? `the address moved to ${sanitiseUrl(after.origin)}, which is not “${opensSubject}”`
       : addressAbout
         ? `the address moved to ${sanitiseUrl(after.origin)}`
         : movedTitle
           ? `the page is now titled “${after.pageState}”`
           : newHeading
-            ? `a heading for “${subject}” appeared`
+            ? `a detail for “${opensSubject}” appeared`
             : arrived
-              ? `content about “${subject}” appeared`
+              ? `content about “${opensSubject}”${reveal} appeared`
               : `the page did not change`,
     arrived,
     after,
@@ -1447,7 +1506,8 @@ async function runLocateContent(context: Context): Promise<AttemptResult> {
 const SUCCESS_WORDS = /\b(thank you|thanks|success|successful|saved|sent|received|confirmed|welcome|on its way|we'll be in touch)\b/iu;
 
 /** Words a page uses to say nothing matched, which is a real answer. */
-const NOTHING_FOUND = /\b(no results?|nothing (?:found|matches|matched)|0 results?|no matches|not found|no items?)\b/iu;
+const NOTHING_FOUND =
+  /\b(no results?|nothing (?:found|matches|matched)|0 results?|no matches|not found|no items?|no \w+ match(?:es|ed)?)\b/iu;
 
 /**
  * The lines of a page that are its content rather than its furniture: not a
@@ -1485,20 +1545,33 @@ function contentLines(observation: Observation, exclude: readonly string[] = [])
  * a search on the page's whole text would pass a search that did nothing, since
  * the text holds the query itself.
  */
+/** Every character a group holds, used only to compare one group with another. */
+function text(items: readonly string[]): string {
+  return items.join("");
+}
+
 function resultList(observation: Observation, term?: string): readonly string[] | null {
   // A page's whole sections repeat too. They are not a result list, and one of
   // them will usually contain the search term somewhere in its text, so a
   // group whose entries are blocks of a page rather than single items is not
   // eligible: an item reads as one line.
   const groups = (observation.repeatedGroups ?? []).filter((items) =>
-    items.every((item) => !item.includes("\n") && item.trim().length <= 200),
+    items.every(
+      (item) =>
+        item.trim().length <= 200 && item.split("\n").filter((line) => line.trim() !== "").length <= 4,
+    ),
   );
   if (groups.length === 0) return null;
   if (term !== undefined) {
     const naming = groups.find((items) => items.some((item) => mentions(item, term)));
     if (naming !== undefined) return naming;
   }
-  const longest = [...groups].sort((a, b) => b.length - a.length)[0];
+  // The longest list, and between lists of the same length the fuller one: a
+  // card and the line of detail inside it repeat the same number of times, and
+  // the card is the item a reader would call a result.
+  const longest = [...groups].sort(
+    (a, b) => b.length - a.length || text(b).length - text(a).length,
+  )[0];
   return longest ?? null;
 }
 
@@ -1535,6 +1608,7 @@ function itemsAfter(
  * parameter to the page you are already on has not taken you anywhere, and
  * neither has a fragment that belongs to something else.
  */
+
 function addressIsAbout(before: string, after: string, subject: string): boolean {
   const place = (url: string): string => {
     try {
@@ -1616,24 +1690,129 @@ function optionalControlMissing(result: AttemptResult | null): boolean {
  * survived, and whether anything moved at all. Where the page offers nothing a
  * reader could call a result, the answer is unchecked rather than a pass.
  */
+/**
+ * A phrase is usable as a search term only if it reads like one. A document
+ * sentence can be picked up whole by the subject patterns ("a job title lists
+ * the roles whose title c…"), and typing that into a search box tests nothing.
+ */
+function termLike(phrase: string | null): string | null {
+  if (phrase === null) return null;
+  const trimmed = phrase.trim().replace(/^(?:a|an|the)\s+/iu, "");
+  if (trimmed.length < 2 || trimmed.length > 28) return null;
+  if (trimmed.split(/\s+/u).length > 3) return null;
+  if (/\b(?:lists?|shows?|displays?|contains?|includes?|whose|which|that)\b/iu.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * When a document names the KIND of thing to search for rather than a value
+ * ("searching for a job title…"), a value is taken from the page's own data
+ * and recorded, so the reader can see what was actually typed. The longest word
+ * of the first result is used: it is the most distinctive thing on offer, and
+ * its letter case is the page's own, which is what a case-insensitivity rule
+ * needs.
+ */
+function termFromPage(observation: Observation): string | null {
+  const items = resultList(observation) ?? contentLines(observation, []);
+  for (const line of items) {
+    // The first substantial word of an item, not the longest: an item's text
+    // runs its name together with whatever the page prints beside it, and the
+    // name comes first. The longest word is as likely to be a category.
+    const word = /[A-Za-z][A-Za-z'’-]{3,}/u.exec(line)?.[0];
+    if (word !== undefined) return word;
+  }
+  return null;
+}
+
+/**
+ * True where the requirement is about what happens when nothing matches: "a
+ * word no article uses", "a term that matches nothing". Such a rule can only
+ * be tested with a term the page really does not hold.
+ */
+function wantsNothingFound(text: string): boolean {
+  return /\bno\s+\w+\s+(?:uses?|holds?|contains?|matches?|mentions?)\b|\b(?:nothing|no results?|no matches)\b/iu.test(
+    text,
+  );
+}
+
+/**
+ * A term the page does not hold, so that "nothing matched" can be tested. It
+ * is deliberately nonsense, and it is recorded, because a reader should see
+ * that the search was given something unfindable on purpose.
+ */
+function termFoundNowhere(observation: Observation): string {
+  const held = observation.visibleText.toLowerCase();
+  for (let length = 8; length <= 12; length += 1) {
+    const candidate = "zq".repeat(length).slice(0, length);
+    if (!held.includes(candidate)) return candidate;
+  }
+  return "zqzqzqzqzqzq";
+}
+
+/** True where the requirement says letter case must make no difference. */
+function casingMatters(text: string): boolean {
+  return /\b(?:capitalisation|capitalization|letter case|case[- ]insensitiv|upper ?case|lower ?case|whatever the case)\b/iu.test(
+    text,
+  );
+}
+
+/** The same word written the other way round, for testing that case is ignored. */
+function otherCasing(term: string): string {
+  const lower = term.toLowerCase();
+  return lower === term ? term.toUpperCase() : lower;
+}
+
 async function runSearchContent(context: Context): Promise<AttemptResult> {
-  const term = searchTerm(context.text) ?? subjectFor(context);
+  const wording = `${context.text} ${context.requirement.expected}`;
+  const stated = searchTerm(context.text) ?? termLike(subjectFor(context));
+  const start = await observeWithProbe(context);
+  // A rule about an empty result is tested with a term the page cannot match,
+  // whatever the document happened to name.
+  const unfindable = wantsNothingFound(wording) ? termFoundNowhere(start) : null;
+  const term = unfindable ?? stated ?? termFromPage(start);
   if (term === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
-    return { kind: "blocked", reason: "The document names no term to search for." };
+    return {
+      kind: "blocked",
+      reason: "The document names no term to search for, and the page offers nothing to search for either.",
+    };
   }
-  const before = await observeWithProbe(context);
+  if (unfindable !== null) {
+    note(
+      context,
+      `The rule is about a search that matches nothing, so “${term}”, which the page does not hold, was searched for.`,
+    );
+  } else if (stated === null) {
+    note(
+      context,
+      `The document names no term to search for, so “${term}” was taken from what the page already lists.`,
+    );
+  }
+  const before = start;
+  // A rule about capitalisation is only tested by typing the other
+  // capitalisation. Everything below still judges by meaning, so an item that
+  // answers the term must survive the search whichever way it was typed.
+  const typedTerm =
+    unfindable === null && casingMatters(wording) && /[A-Za-z]/u.test(term)
+      ? otherCasing(term)
+      : term;
+  if (typedTerm !== term) {
+    note(context, `“${term}” was typed as “${typedTerm}”, because the rule says letter case must not matter.`);
+  }
   const beforeGroup = resultList(before, term);
   const beforeItems = beforeGroup ?? contentLines(before, [term]);
   const beforeCount = reportedCount(before);
 
-  const typed = await fillByMeaning(context, "search", term);
+  const typed = await fillByMeaning(context, "search", typedTerm);
   if (typed !== null) return typed;
-  // A search box often needs its own button; where there is none, typing is
-  // enough. A button that exists and will not work is a failure, and is not
-  // quietly dropped.
+  // A search box often needs its own button; where there is none, or where
+  // nothing on the page is a search button, typing is enough. A button that is
+  // a search submit and will not work is a failure, and is not quietly dropped.
   const pressed = await clickByMeaning(context, "button", "search");
-  if (pressed !== null && !optionalControlMissing(pressed)) return pressed;
+  const noSearchButton =
+    context.probe.code === "CONTROL_NOT_FOUND" || optionalControlMissing(pressed);
+  if (pressed !== null && !noSearchButton) return pressed;
+  if (noSearchButton) context.probe.code = undefined;
 
   const acted = (await settled(context)) ?? (await observeWithProbe(context));
   // Nothing below is worked out until the results themselves have stopped
@@ -1666,7 +1845,7 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
     (control) =>
       (control.role === "searchbox" || control.role === "textbox" || control.role === "combobox") &&
       control.value !== undefined &&
-      mentions(control.value, term),
+      mentions(control.value, typedTerm),
   );
   // "only the matching results remain" is a stronger requirement than "the
   // matching results are shown", and it is judged more strictly.
@@ -1741,12 +1920,21 @@ async function runSearchContent(context: Context): Promise<AttemptResult> {
     };
   }
 
+  // An item that answers the term and was listed before must still be listed.
+  // A search that drops one has not answered the term, whatever else it shows,
+  // and this is how a search that only matches one capitalisation is caught.
+  const droppedMatches = couldMatch.filter((line) => !afterItems.includes(line));
   const worked =
     matching.length > 0 &&
     arrivedUnrelated.length === 0 &&
+    droppedMatches.length === 0 &&
     (!onlyMatching || unrelated.length === 0);
   const observed =
-    matching.length === 0
+    droppedMatches.length > 0
+      ? `${String(droppedMatches.length)} result${droppedMatches.length === 1 ? "" : "s"} that ` +
+        `answer${droppedMatches.length === 1 ? "s" : ""} “${term}” ${droppedMatches.length === 1 ? "was" : "were"} ` +
+        `no longer listed after the search`
+      : matching.length === 0
       ? removed.length === 0
         ? "the list did not change and nothing matching was shown"
         : "the matching items were removed instead of shown"
@@ -1804,41 +1992,207 @@ function withoutControlText(
   return lines.filter((line) => !furniture.has(line.trim().toLowerCase()));
 }
 
-async function runFilterContent(context: Context): Promise<AttemptResult> {
-  const subject = subjectFor(context);
+/**
+ * Reorders a list and judges the order. The requirement names the ordering it
+ * wants ("newest first", "A to Z"); the control is found by the option that
+ * matches those words, the option is chosen, and the items are read once the
+ * page has settled. The order is checked against a key read from the items
+ * themselves — a date where the ordering is about time, otherwise the item's
+ * own leading text — so a site that sorts dates as if they were words is
+ * caught rather than trusted.
+ */
+async function runSortContent(context: Context): Promise<AttemptResult> {
+  const wording = `${context.text} ${context.requirement.expected}`;
+  const want = sortIntent(wording);
+  const facet = await findChoice(context, want.option, want.pattern);
+  if ("refusal" in facet) return facet.refusal;
+  const option = facet.options[0];
+  if (option === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `No option matched “${want.option}”.` };
+  }
   const before = await observeWithProbe(context);
-  const beforeGroup = resultList(before, subject ?? undefined);
-  const beforeItems = withoutControlText(beforeGroup ?? contentLines(before), before, null);
-  const pattern = subject === null ? /./u : new RegExp(escapeForPattern(subject), "iu");
-  const chosen = await chooseOption(context, subject ?? "filter", pattern);
-  if ("refusal" in chosen) return chosen.refusal;
-  note(context, `Choose “${chosen.option}”.`);
+  const beforeGroup = resultList(before) ?? contentLines(before);
+  const picked = await pickValue(context, facet.control, option);
+  if (picked !== null) return picked;
+  note(context, `Choose “${option}”.`);
 
+  const acted = (await settled(context)) ?? (await observeWithProbe(context));
+  const after = await finalObservation(context, acted, (seen) =>
+    (resultList(seen) ?? contentLines(seen)).join("\n"),
+  );
+  if (after === null) return notSettled(context, `its order after “${option}” was chosen`);
+  const items = resultList(after) ?? contentLines(after);
+  if (items.length < 2) {
+    markFailure(context, "EMPTY_CATALOGUE", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason: `Fewer than two items were listed after choosing “${option}”, so there is no order to judge.`,
+    };
+  }
+  const keys = items.map((item) => (want.kind === "date" ? dateKey(item) : textKey(item)));
+  const readable = keys.filter((key): key is number | string => key !== null);
+  if (readable.length < 2) {
+    markFailure(context, "AMBIGUOUS_CONTROL", { stage: "comparison" });
+    return {
+      kind: "interaction_failed",
+      reason:
+        want.kind === "date"
+          ? `The items do not show a date, so whether “${option}” ordered them by date could not be judged.`
+          : `The items show nothing to order by, so whether “${option}” ordered them could not be judged.`,
+    };
+  }
+  const sorted = orderedBy(readable, want.direction);
+  const sameOrder = beforeGroup.join("\n") === items.join("\n");
+  const shownKeys = readable.slice(0, 4).map((key) => String(key)).join(", ");
+  return compare(
+    context,
+    `choosing “${option}” lists the items ${want.phrase}`,
+    sorted
+      ? `the items read ${shownKeys}, in the right order`
+      : sameOrder
+        ? `the order did not change, and reads ${shownKeys}`
+        : `the items read ${shownKeys}, which is not ${want.phrase}`,
+    sorted,
+    after,
+  );
+}
+
+/** What a sort requirement asks for: the option to choose and how to check it. */
+function sortIntent(wording: string): {
+  readonly option: string;
+  readonly pattern: RegExp;
+  readonly kind: "date" | "text";
+  readonly direction: "asc" | "desc";
+  readonly phrase: string;
+} {
+  const lower = wording.toLowerCase();
+  if (/\b(newest|most recent|latest|recently (?:published|added|posted))\b/u.test(lower)) {
+    return { option: "newest first", pattern: /new|recent|latest/iu, kind: "date", direction: "desc", phrase: "newest first" };
+  }
+  if (/\b(oldest|earliest)\b/u.test(lower)) {
+    return { option: "oldest first", pattern: /old|earliest/iu, kind: "date", direction: "asc", phrase: "oldest first" };
+  }
+  if (/\bz to a\b|descending|reverse alphabetical/u.test(lower)) {
+    return { option: "Z to A", pattern: /z to a|descending|reverse/iu, kind: "text", direction: "desc", phrase: "from Z to A" };
+  }
+  // Alphabetical by default: "sort by title", "A to Z".
+  return { option: "A to Z", pattern: /a to z|alphabetical|title|name|ascending/iu, kind: "text", direction: "asc", phrase: "from A to Z" };
+}
+
+/** A date read from an item's text, as a sortable number, or null. */
+function dateKey(item: string): number | null {
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/u.exec(item);
+  if (iso !== null) return Number(`${iso[1]}${iso[2]}${iso[3]}`);
+  const parsed = Date.parse(item);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** The leading words of an item, lowercased, for an alphabetical order. */
+function textKey(item: string): string | null {
+  const first = item.split("\n").map((line) => line.trim()).find((line) => line !== "");
+  if (first === undefined) return null;
+  return first.toLowerCase();
+}
+
+/** True where the keys, in the order given, run the way the direction asks. */
+function orderedBy(keys: readonly (number | string)[], direction: "asc" | "desc"): boolean {
+  for (let index = 1; index < keys.length; index += 1) {
+    const previous = keys[index - 1];
+    const current = keys[index];
+    if (previous === undefined || current === undefined) continue;
+    const rising = current >= previous;
+    if (direction === "asc" ? !rising : current > previous) return false;
+  }
+  return true;
+}
+
+async function runFilterContent(context: Context): Promise<AttemptResult> {
+  const named = subjectFor(context);
+  const pattern = named === null ? /./u : new RegExp(escapeForPattern(named), "iu");
+  const facet = await findChoice(context, named ?? "filter", pattern);
+  if ("refusal" in facet) return facet.refusal;
+
+  // Every value the filter offers is checked, not one of them: a filter that
+  // works for the first value and not the second is a filter that does not
+  // work, and which value was tried would otherwise be luck. The number is
+  // bounded so a long list of values cannot exhaust the run's budget.
+  const values = facet.options.slice(0, FILTER_VALUES);
+  const passed: string[] = [];
+  for (const value of values) {
+    const before = await observeWithProbe(context);
+    const beforeGroup = resultList(before, named ?? undefined);
+    const beforeItems = withoutControlText(beforeGroup ?? contentLines(before), before, null);
+    const picked = await pickValue(context, facet.control, value);
+    if (picked !== null) return picked;
+    note(context, `Choose “${value}”.`);
+    const judged = await judgeFilter(context, {
+      control: facet.control,
+      option: value,
+      // The items say what they are by the value chosen, not by the name of
+      // the thing being chosen: a role declares "Mumbai", never "city".
+      subject: named !== null && mentions(value, named) ? named : value,
+      beforeGroup,
+      beforeItems,
+      last: value === values[values.length - 1],
+    });
+    if (judged !== null) return judged;
+    passed.push(value);
+  }
+
+  return compare(
+    context,
+    passed.length === 1
+      ? `choosing “${passed[0] ?? ""}” leaves the items that belong to it and no others`
+      : `every value the filter offers leaves the items that belong to it and no others`,
+    passed.length === 1
+      ? `every item left says it is “${passed[0] ?? ""}”`
+      : `all ${String(passed.length)} values (${passed.map((value) => `“${value}”`).join(", ")}) left only the items that belong to them`,
+    true,
+  );
+}
+
+/** How many of a filter's values one case will try. */
+const FILTER_VALUES = 4;
+
+/**
+ * Judges one value of a filter. Returns the verdict where the page answered
+ * that value wrongly or could not be judged, and null where it answered it
+ * correctly, so the caller can try the next value.
+ */
+async function judgeFilter(
+  context: Context,
+  chosen: {
+    readonly control: Control;
+    readonly option: string;
+    readonly subject: string | null;
+    readonly beforeGroup: readonly string[] | null;
+    readonly beforeItems: readonly string[];
+    readonly last: boolean;
+  },
+): Promise<AttemptResult | null> {
+  const { option, subject, beforeGroup, beforeItems } = chosen;
   const acted = (await settled(context)) ?? (await observeWithProbe(context));
   // A filter that briefly shows the right subset while the page is still
   // drawing is not a filter that worked: the list is judged once it has
   // stopped moving.
   const after = await finalObservation(context, acted, (seen) =>
-    withoutControlText(
-      itemsAfter(beforeGroup, beforeItems, seen, subject ?? undefined),
-      seen,
-      chosen.option,
-    ).join("\n"),
+    withoutControlText(itemsAfter(beforeGroup, beforeItems, seen, subject ?? undefined), seen, option).join("\n"),
   );
-  if (after === null) return notSettled(context, `its list after “${chosen.option}” was chosen`);
+  if (after === null) return notSettled(context, `its list after “${option}” was chosen`);
   const afterItems = withoutControlText(
     itemsAfter(beforeGroup, beforeItems, after, subject ?? undefined),
     after,
-    chosen.option,
+    option,
   );
   const control = after.controls.find((entry) => entry.name === chosen.control.name);
   const took = control === undefined || control.value === "" ? null : control.value;
   // The page has to have taken the choice at all before anything it shows can
   // be evidence about that choice.
-  if (took !== null && took !== chosen.option && !mentions(chosen.option, took) && !mentions(took, chosen.option)) {
+  if (took !== null && took !== option && !mentions(option, took) && !mentions(took, option)) {
     return compare(
       context,
-      `choosing “${chosen.option}” applies that filter`,
+      `choosing “${option}” applies that filter`,
       `the control still reads “${took}” after the choice`,
       false,
       after,
@@ -1849,10 +2203,16 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
   const added = afterItems.filter((line) => !beforeItems.includes(line));
 
   if (afterItems.length === 0) {
+    // A value that genuinely matches nothing is allowed an empty list, so long
+    // as the page says so rather than leaving a reader staring at nothing.
+    const nothingMatched = beforeItems.every((line) => subject === null || !mentions(line, subject));
+    if (nothingMatched && NOTHING_FOUND.test(after.visibleText)) return null;
     return compare(
       context,
-      `choosing “${chosen.option}” leaves the items that belong to it`,
-      "the list was left empty",
+      `choosing “${option}” leaves the items that belong to it`,
+      nothingMatched
+        ? "nothing matched and the page did not say so"
+        : "the list was left empty",
       false,
       after,
     );
@@ -1862,15 +2222,14 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
   // with, so the most that can be said is that the list changed.
   if (subject === null) {
     const moved = removed.length > 0 && added.length === 0;
+    if (moved) return null;
     return compare(
       context,
-      `choosing “${chosen.option}” changes which items the list holds`,
+      `choosing “${option}” changes which items the list holds`,
       removed.length === 0 && added.length === 0
         ? "the same items were listed before and after the choice"
-        : moved
-          ? `${String(removed.length)} item${removed.length === 1 ? "" : "s"} were taken out of the list`
-          : "the list changed but not in a way that answers the filter",
-      moved,
+        : "the list changed but not in a way that answers the filter",
+      false,
       after,
     );
   }
@@ -1886,7 +2245,7 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
     return {
       kind: "interaction_failed",
       reason:
-        `The page does not say which category each item belongs to, so whether “${chosen.option}” ` +
+        `The page does not say which category each item belongs to, so whether “${option}” ` +
         `left the right items could not be judged from what is shown.` +
         (removed.length > 0
           ? ` ${String(removed.length)} item${removed.length === 1 ? "" : "s"} did leave the list, but a shorter list is not evidence that the right ones went.`
@@ -1897,34 +2256,25 @@ async function runFilterContent(context: Context): Promise<AttemptResult> {
   if (takenOut.length > 0) {
     return compare(
       context,
-      `choosing “${chosen.option}” keeps the items that belong to it`,
+      `choosing “${option}” keeps the items that belong to it`,
       `${String(takenOut.length)} item${takenOut.length === 1 ? "" : "s"} that ${takenOut.length === 1 ? "belongs" : "belong"} to “${subject}” left the list`,
       false,
       after,
     );
   }
 
-  return compare(
-    context,
-    `choosing “${chosen.option}” leaves the items that belong to it and no others`,
-    strays.length === 0
-      ? `every one of the ${String(afterItems.length)} item${afterItems.length === 1 ? "" : "s"} left says it is “${subject}”`
-      : `${String(strays.length)} item${strays.length === 1 ? "" : "s"} that ${strays.length === 1 ? "does" : "do"} not belong stayed on the page`,
-    strays.length === 0,
-    after,
-  );
+  if (strays.length > 0) {
+    return compare(
+      context,
+      `choosing “${option}” leaves the items that belong to it and no others`,
+      `${String(strays.length)} item${strays.length === 1 ? "" : "s"} that ${strays.length === 1 ? "does" : "do"} not belong stayed on the page after “${option}” was chosen`,
+      false,
+      after,
+    );
+  }
+  return null;
 }
 
-/**
- * Validation, judged on the message the intended field produced.
- *
- * The first textbox on the page is not necessarily the field the requirement is
- * about, a value that is merely wrong for some other field proves nothing, and
- * a thank-you notice is not a validation message. The field is chosen from the
- * requirement's own words, the value is one of the approved synthetic ones for
- * that kind of field, and the message has to be new, has to not be a success
- * notice, and has to be about the field or the condition.
- */
 async function runValidationMessage(context: Context): Promise<AttemptResult> {
   const before = await observeWithProbe(context);
   const fields = before.controls.filter(
@@ -2021,10 +2371,53 @@ async function runControlState(context: Context): Promise<AttemptResult> {
     };
   }
 
+  const wording = `${context.text} ${context.requirement.expected}`;
   const wantsDisabled = /disabled|greyed|cannot be pressed|not clickable|stays? (?:disabled|unavailable)/iu.test(
-    `${context.text} ${context.requirement.expected}`,
+    wording,
   );
   const matched = wantsDisabled ? isDisabled : !isDisabled;
+  if (!matched) {
+    return compare(
+      context,
+      `“${subject}” is ${wantsDisabled ? "not available to press" : "available to press"}`,
+      isDisabled ? `“${subject}” is shown as unavailable` : `“${subject}” is available`,
+      false,
+      observation,
+    );
+  }
+
+  // "Stays disabled UNTIL a topic is chosen" is two rules in one sentence, and
+  // the second is the one a person cares about: the control has to become
+  // usable once the condition is met. Where the condition names something the
+  // page offers a choice of, it is met and the state read again.
+  const until = /\b(?:until|unless|before)\b\s+(?:a|an|the)?\s*([A-Za-z][\w' -]{2,40}?)(?:\s+(?:is|are|has|have)\b|[,.]|$)/iu
+    .exec(wording)?.[1]
+    ?.trim();
+  if (wantsDisabled && until !== undefined) {
+    const facet = await findChoice(context, until, new RegExp(escapeForPattern(until), "iu"));
+    if (!("refusal" in facet)) {
+      const value = facet.options[0];
+      if (value !== undefined) {
+        const picked = await pickValue(context, facet.control, value);
+        if (picked === null) {
+          note(context, `Choose “${value}” so that ${until} is chosen.`);
+          const met = (await settled(context)) ?? (await observeWithProbe(context));
+          const stillDisabled = (met.disabledControls ?? []).some((name) => mentions(name, subject));
+          return compare(
+            context,
+            `“${subject}” cannot be pressed until ${until} is chosen, and can be pressed afterwards`,
+            stillDisabled
+              ? `“${subject}” was still unavailable after “${value}” was chosen`
+              : `“${subject}” was unavailable, and became available once “${value}” was chosen`,
+            !stillDisabled,
+            met,
+          );
+        }
+      }
+    }
+    note(context, `The page offers no way to make ${until} true, so only the starting state was read.`);
+  }
+
   return compare(
     context,
     `“${subject}” is ${wantsDisabled ? "not available to press" : "available to press"}`,
@@ -2060,6 +2453,7 @@ const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
   locate_content: runLocateContent,
   search_content: runSearchContent,
   filter_content: runFilterContent,
+  sort_content: runSortContent,
   verify_validation_message: runValidationMessage,
   verify_control_state: runControlState,
 };
@@ -2815,20 +3209,109 @@ function describeValue(query: string, value: string): string {
 }
 
 async function clickByMeaning(context: Context, role: string, query: string): Promise<AttemptResult | null> {
+  return clickBestOf(context, [role], query);
+}
+
+/**
+ * Presses the control that best answers the query, considering every role
+ * given. A person opening a thing does not care whether the site built it as a
+ * link or a button, and trying links first meant a menu link called "Open
+ * roles" was pressed in preference to the "View role" button beside each role,
+ * which answered the requirement. The control that was pressed is recorded, so
+ * a recovery pass reaches past it instead of pressing the same wrong thing
+ * three times.
+ */
+async function clickBestOf(
+  context: Context,
+  roles: readonly string[],
+  query: string,
+): Promise<AttemptResult | null> {
   const spent = outOfActions(context);
   if (spent !== null) return spent;
   beginStep(context, `press ${query}`);
   const observation = await observeWithProbe(context);
-  const candidates = distinct(observation.roles.filter((entry) => entry.role === role));
+  const candidates = distinct(observation.roles.filter((entry) => roles.includes(entry.role)));
   if (candidates.length === 0) {
     markFailure(context, "CONTROL_NOT_FOUND");
-    return { kind: "interaction_failed", reason: `No ${role} to press for “${query}”.` };
+    return {
+      kind: "interaction_failed",
+      reason: `No ${roles.join(" or ")} to press for “${query}”.`,
+    };
   }
   const ranked = reachPast(context, await context.rank(query, candidates, (entry) => entry.name), (entry) => entry.name);
   const chosen = chooseTarget(ranked, 0.3);
   if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "CONTROL_NOT_FOUND");
+  // Remembered whatever happens next: if this attempt ends without a verdict,
+  // the control that was pressed is the one to reach past.
+  context.probe.candidates = [
+    { role: chosen.target.role ?? roles[0] ?? "button", name: chosen.target.name ?? query },
+  ];
   return resultToFailure(context, await context.adapter.click({ ...chosen.target, nth: 0 }));
 }
+
+/**
+ * Finds the control that answers the query and the values worth trying on it,
+ * without choosing any of them yet. A filter is checked value by value, so the
+ * control is found once and used repeatedly.
+ */
+async function findChoice(
+  context: Context,
+  query: string,
+  optionPattern: RegExp,
+): Promise<{ control: Control; options: readonly string[] } | { refusal: AttemptResult }> {
+  const observation = await observeWithProbe(context);
+  const selects = observation.controls.filter((control) => control.options.length > 1);
+  const facet = pickFacet(selects, query, optionPattern);
+  if (facet === null) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { refusal: { kind: "interaction_failed", reason: `No control offers “${query}”.` } };
+  }
+  if (facet.options.length === 0) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { refusal: { kind: "interaction_failed", reason: `No option matched “${query}”.` } };
+  }
+  const ranked = await context.rank(query, facet.options, (option) => option);
+  return { control: facet.control, options: ranked.map((entry) => entry.item) };
+}
+
+/** Chooses one value on a control that findChoice has already located. */
+async function pickValue(
+  context: Context,
+  control: Control,
+  value: string,
+): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
+  beginStep(context, `choose ${value}`);
+  const result = await context.adapter.selectOption({ role: control.role, name: control.name }, value);
+  return resultToFailure(context, result);
+}
+
+/**
+ * The control a choice should act on, and the values worth trying on it. A
+ * facet word can appear in a placeholder option — "All levels" holds "level" —
+ * so a control is read as named by its value only when a real, non-placeholder
+ * option matches; otherwise, where the control's own name matches, every real
+ * option it offers is a value to try.
+ */
+function pickFacet(
+  selects: readonly Control[],
+  query: string,
+  optionPattern: RegExp,
+): { control: Control; options: readonly string[] } | null {
+  const real = (control: Control): readonly string[] =>
+    control.options.filter((option) => !PLACEHOLDER_OPTION.test(option));
+  const byOption = selects.find((select) => real(select).some((option) => optionPattern.test(option)));
+  if (byOption !== undefined) {
+    return { control: byOption, options: real(byOption).filter((option) => optionPattern.test(option)) };
+  }
+  const byName = selects.find((select) => optionPattern.test(select.name) || mentions(select.name, query));
+  if (byName !== undefined) return { control: byName, options: real(byName) };
+  return null;
+}
+
+/** An option that stands for "no choice made", which filters nothing. */
+const PLACEHOLDER_OPTION = /^\s*(?:all\b|any\b|every\b|none\b|-+|choose|select|please)/iu;
 
 async function chooseOption(
   context: Context,
@@ -2840,16 +3323,13 @@ async function chooseOption(
 > {
   const observation = await observeWithProbe(context);
   const selects = observation.controls.filter((control) => control.options.length > 1);
-  const candidate = selects.find((select) => select.options.some((option) => optionPattern.test(option)));
-  if (candidate === undefined) {
+  const facet = pickFacet(selects, query, optionPattern);
+  if (facet === null || facet.options.length === 0) {
     markFailure(context, "CONTROL_NOT_FOUND");
     return { refusal: { kind: "interaction_failed", reason: `No control offers “${query}”.` } };
   }
-  const ranked = await context.rank(
-    query,
-    candidate.options.filter((option) => optionPattern.test(option)),
-    (option) => option,
-  );
+  const candidate = facet.control;
+  const ranked = await context.rank(query, facet.options, (option) => option);
   const option = ranked[0]?.item;
   if (option === undefined) {
     markFailure(context, "CONTROL_NOT_FOUND");
@@ -3150,7 +3630,10 @@ function minorOf(written: string, currency: CurrencyCode): number | null {
 export function searchTerm(text: string): string | null {
   const quoted = /[“"]([^“”"]{2,30})[”"]/.exec(text)?.[1];
   if (quoted !== undefined && !quoted.includes(" ")) return quoted;
-  return /search(?:es|ing)? for ([a-z0-9]{3,20})/i.exec(text)?.[1] ?? null;
+  // "Searching the help centre for refund" names the term as surely as
+  // "searching for refund" does, so what sits between the verb and "for" is
+  // stepped over.
+  return /search(?:es|ing)?\b[^.]{0,40}?\bfor\s+([a-z0-9]{3,20})\b/i.exec(text)?.[1] ?? null;
 }
 
 /**

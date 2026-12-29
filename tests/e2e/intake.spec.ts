@@ -18,7 +18,7 @@ test("the sample PRD goes through the same parser and reaches the review", async
   await page.getByRole("button", { name: "Review requirements" }).click();
   await expect(page.getByRole("heading", { name: /Review requirements/ })).toBeVisible();
   await expect(page.getByRole("cell", { name: "R03", exact: true })).toBeVisible();
-  await expect(page.getByText("E-commerce")).toBeVisible();
+  await expect(page.getByText("Online shop")).toBeVisible();
 });
 
 test("a requirement keeps the page it came from and its threshold reading", async ({ page }) => {

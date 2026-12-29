@@ -722,7 +722,13 @@ export class PlaywrightAdapter implements BrowserAdapter {
         detail: "That field takes a credential. ShipCheck never fills one.",
       };
     }
-    await locator.nth(target.nth ?? 0).fill(value);
+    const field = locator.nth(target.nth ?? 0);
+    await field.fill(value);
+    // A real person who types into a field and then acts elsewhere blurs it,
+    // which fires "change". Playwright's fill fires "input" but not "change",
+    // so a page that re-renders only on change would never see the value. The
+    // DOM adapter dispatches both; this makes the two adapters agree.
+    await field.dispatchEvent("change");
     return { ok: true, observation: await this.observe() };
   }
 

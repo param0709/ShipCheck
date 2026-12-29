@@ -124,7 +124,7 @@ const requirements = [
   requirement(
     "R03",
     "Visitors need the events area within reach of the front page",
-    "The events area is shown with its own heading.",
+    "The events area has its own heading on the front page.",
   ),
   requirement(
     "R04",

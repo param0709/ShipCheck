@@ -8,7 +8,21 @@ const here = dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env["SITES_PORT"] ?? "4326");
 
 /** Only these pages are served, by exact name. */
-const PAGES = new Set(["usd", "eur", "js", "info", "ambiguous", "shop", "broken", "listing"]);
+const PAGES = new Set([
+  "usd",
+  "eur",
+  "js",
+  "info",
+  "ambiguous",
+  "shop",
+  "broken",
+  "listing",
+  // Sites G to I: a jobs directory, a help centre and a course catalogue,
+  // none of which sells anything.
+  "careers",
+  "help",
+  "courses",
+]);
 
 createServer(async (request, response) => {
   const path = new URL(request.url ?? "/", `http://127.0.0.1:${String(port)}`).pathname;

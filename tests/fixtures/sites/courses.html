@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Northwind Learning · Course catalogue</title>
+    <style>
+      body { font-family: "Helvetica Neue", Arial, sans-serif; margin: 0; color: #111; background: #fafafa; }
+      header { background: #fff; border-bottom: 1px solid #e5e5e5; padding: 16px 24px; }
+      main { padding: 24px; max-width: 880px; }
+      .toolbar { display: flex; gap: 16px; flex-wrap: wrap; align-items: end; margin: 16px 0 24px; }
+      label { display: block; font-size: 0.85rem; color: #555; }
+      select, input, button { font: inherit; padding: 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+      button { background: #111; color: #fff; cursor: pointer; }
+      table { width: 100%; border-collapse: collapse; background: #fff; }
+      th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #eee; }
+      .panel { margin-top: 24px; background: #fff; border: 1px solid #ddd; padding: 16px; }
+      .loading { color: #777; font-style: italic; }
+      [hidden] { display: none !important; }
+      @media (max-width: 520px) { .toolbar { flex-direction: column; align-items: stretch; } th:nth-child(3), td:nth-child(3) { display: none; } }
+    </style>
+  </head>
+  <body>
+    <header><strong>Northwind Learning</strong> · Course catalogue</header>
+    <main>
+      <h1>Courses</h1>
+      <p>Browsing is free. Enrolling is handled by your employer and is not available here.</p>
+
+      <div class="toolbar">
+        <div>
+          <label for="q">Search courses</label>
+          <input id="q" type="search" placeholder="Course title" />
+        </div>
+        <div>
+          <label for="level">Level</label>
+          <select id="level">
+            <option value="all">All levels</option>
+            <option value="Beginner">Beginner</option>
+            <option value="Intermediate">Intermediate</option>
+            <option value="Advanced">Advanced</option>
+          </select>
+        </div>
+        <div>
+          <label for="sort">Sort by</label>
+          <select id="sort">
+            <option value="title">Title, A to Z</option>
+            <option value="published">Newest first</option>
+          </select>
+        </div>
+        <button type="button" id="apply">Apply</button>
+      </div>
+
+      <p id="status" class="loading" aria-live="polite">Loading the catalogue…</p>
+      <p id="summary" hidden></p>
+
+      <table id="table" hidden>
+        <thead>
+          <tr><th>Course</th><th>Level</th><th>Published</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+
+      <section class="panel" id="detail" hidden>
+        <h2 id="detail-title"></h2>
+        <p id="detail-level"></p>
+        <p id="detail-published"></p>
+      </section>
+    </main>
+
+    <script>
+      const COURSES = [
+        { title: "Accessible interfaces", level: "Intermediate", published: "2026-09-04" },
+        { title: "Budgeting for managers", level: "Beginner", published: "2026-11-21" },
+        { title: "Customer interviews", level: "Beginner", published: "2026-02-18" },
+        { title: "Data modelling", level: "Advanced", published: "2026-12-02" },
+        { title: "Effective writing", level: "Beginner", published: "2026-07-30" },
+        { title: "Facilitating workshops", level: "Intermediate", published: "2026-10-09" },
+        { title: "Incident response", level: "Advanced", published: "2026-03-11" },
+      ];
+
+      const rows = document.getElementById("rows");
+      const table = document.getElementById("table");
+      const summary = document.getElementById("summary");
+      const status = document.getElementById("status");
+
+      function visible() {
+        const term = document.getElementById("q").value.trim().toLowerCase();
+        const level = document.getElementById("level").value;
+        let list = COURSES.slice();
+        if (term !== "") list = list.filter((course) => course.title.toLowerCase().includes(term));
+        if (level !== "all") list = list.filter((course) => course.level === level);
+        const sort = document.getElementById("sort").value;
+        if (sort === "published") {
+          // SEEDED DEFECT: the dates are compared as text with the day first,
+          // so "04" sorts before "21" whatever the month, and newest first is
+          // not what comes out.
+          list.sort((left, right) => right.published.slice(8).localeCompare(left.published.slice(8)));
+        } else {
+          list.sort((left, right) => left.title.localeCompare(right.title));
+        }
+        return list;
+      }
+
+      function render() {
+        const list = visible();
+        rows.innerHTML = "";
+        for (const course of list) {
+          const row = document.createElement("tr");
+          row.innerHTML =
+            "<td><button type=\"button\" class=\"open\">" + course.title + "</button></td>" +
+            "<td>" + course.level + "</td>" +
+            "<td>" + course.published + "</td>";
+          rows.append(row);
+        }
+        summary.textContent =
+          list.length === 0 ? "No courses match your search." : list.length + " courses";
+        summary.hidden = false;
+        table.hidden = list.length === 0;
+      }
+
+      // The catalogue arrives after the document is ready, as a real
+      // client-rendered page does. Nothing is in the HTML to begin with.
+      setTimeout(() => {
+        status.hidden = true;
+        render();
+      }, 1200);
+
+      document.getElementById("apply").addEventListener("click", render);
+      document.getElementById("level").addEventListener("change", render);
+      document.getElementById("sort").addEventListener("change", render);
+      document.getElementById("q").addEventListener("change", render);
+
+      rows.addEventListener("click", (event) => {
+        const button = event.target.closest("button.open");
+        if (button === null) return;
+        const course = COURSES.find((entry) => entry.title === button.textContent);
+        if (course === undefined) return;
+        document.getElementById("detail-title").textContent = course.title;
+        document.getElementById("detail-level").textContent = "Level: " + course.level;
+        document.getElementById("detail-published").textContent = "Published: " + course.published;
+        document.getElementById("detail").hidden = false;
+      });
+    </script>
+  </body>
+</html>

@@ -179,7 +179,7 @@ describe("a requirement becomes one of the capabilities ShipCheck has", () => {
     const generic: readonly (readonly [string, string])[] = [
       ["Filtering by category lists only that category", "filter_content"],
       ["Searching by title finds the matching entry", "search_content"],
-      ["Sorting by date lists the newest first", "filter_content"],
+      ["Sorting by date lists the newest first", "sort_content"],
     ];
     for (const [text, expected] of generic) {
       const rule = requirement({ id: "R01", text, expected: text });

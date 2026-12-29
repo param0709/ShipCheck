@@ -47,7 +47,7 @@ test("Get Started reaches a plan for an external site, and the agent accepts it"
   await expect(page.getByRole("cell", { name: "R03", exact: true })).toBeVisible();
   // The industry is a fact of the product, not a question, and there is
   // nothing to confirm here.
-  await expect(page.getByText("E-commerce")).toBeVisible();
+  await expect(page.getByText("Online shop")).toBeVisible();
   await expect(page.getByRole("button", { name: "Confirm domain" })).toHaveCount(0);
   await page.getByRole("button", { name: "Continue to testing preferences" }).click();
   await page.getByRole("checkbox", { name: /Business rules/ }).check();
@@ -64,7 +64,7 @@ test("Get Started reaches a plan for an external site, and the agent accepts it"
   await page.getByRole("button", { name: "Approve & start testing" }).click();
   expect((await accepted).status()).toBe(200);
   await expect(page.getByRole("list", { name: "Live activity" }).getByRole("listitem").first()).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Stop this run" }).click();
 });
 
 test("the session survives moving between pages and a reload, and is never stored", async ({ page }) => {
@@ -96,5 +96,5 @@ test("the hosted build prepares an external run and hands the run itself over", 
   await expect(page).toHaveURL(/\/workspace$/);
   await expect(page.getByText("Step 1 of 7")).toBeVisible();
   await expect(page.getByLabel("Address")).toBeVisible();
-  await expect(page.getByText("happens on your own Mac")).toBeVisible();
+  await expect(page.getByText("on your own computer", { exact: false })).toBeVisible();
 });

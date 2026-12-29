@@ -25,6 +25,7 @@ export const INTENTS = [
   "locate_content",
   "search_content",
   "filter_content",
+  "sort_content",
   "verify_validation_message",
   "verify_control_state",
 ] as const;
@@ -37,6 +38,7 @@ export const GENERIC_INTENTS: readonly Intent[] = [
   "locate_content",
   "search_content",
   "filter_content",
+  "sort_content",
   "verify_validation_message",
   "verify_control_state",
   "responsive_layout",
@@ -58,6 +60,7 @@ export const INTENT_CAPABILITY: Readonly<Record<Intent, string>> = {
   locate_content: "content a reader can see on the page",
   search_content: "a search control over a list",
   filter_content: "a control that narrows or reorders a list",
+  sort_content: "a control that reorders a list",
   verify_validation_message: "a field that reports what is wrong",
   verify_control_state: "a control whose enabled state can be read",
 };
@@ -117,7 +120,15 @@ const RULES: readonly Rule[] = [
   { intent: "verify_validation_message", when: /error message|validation message|warns|shows an error|is rejected/u, confidence: 0.8 },
   { intent: "verify_control_state", when: /disabled|enabled|greyed out|cannot be pressed|is not clickable/u, confidence: 0.8 },
   { intent: "search_content", when: /search|look up|find a|query/u, confidence: 0.7 },
-  { intent: "filter_content", when: /filter|narrow|refine|only show|sort|order by/u, confidence: 0.7 },
+  // Narrowing a list is often written without the word "filter": "choosing a
+  // city shows only the roles in that city" is a filter, and reading it as a
+  // content check meant the engine answered it by finding the word "city" on
+  // the page and calling the requirement satisfied, missing a real defect.
+  {
+    intent: "filter_content",
+    when: /(?:choos(?:e|es|ing)|select(?:s|ing)?|pick(?:s|ing)?|filter(?:s|ing)?|set(?:s|ting)?)\b[^.]*\bonly\b/u,
+    confidence: 0.8,
+  },
   // Opening something comes before seeing something: a requirement that says
   // a page opens is about the act, not about what is already on screen.
   {
@@ -125,7 +136,16 @@ const RULES: readonly Rule[] = [
     when: /open(?:s|ing)|navigat|goes to|go to|takes (?:you|the user) to|links? to|menu|tab/u,
     confidence: 0.7,
   },
-  { intent: "locate_content", when: /shows|displays|is visible|appears|lists|contains/u, confidence: 0.6 },
+  // Reordering a list is its own capability: "sort by newest first" is judged
+  // on the order of the items, not on which items are shown. It is read before
+  // the filter rule, which would otherwise claim the word "sort".
+  {
+    intent: "sort_content",
+    when: /\bsort(?:s|ing|ed)?\b|order(?:s|ed|ing)? (?:by|the list)|\b(?:newest|oldest|most recent|alphabetical|a to z|z to a)\b/u,
+    confidence: 0.75,
+  },
+  { intent: "filter_content", when: /filter|narrow|refine|only show|order by/u, confidence: 0.7 },
+  { intent: "locate_content", when: /\b(?:shows|shown|displays|displayed|visible|appears?|lists?|listed|contains?)\b|once (?:the )?\w+ (?:has )?loaded/u, confidence: 0.6 },
 ];
 
 /**
@@ -181,11 +201,69 @@ export function deriveIntentFrom(
 export function subjectOf(text: string): string | null {
   const quoted = /[“"']([^“”"']{2,60})[”"']/u.exec(text);
   if (quoted?.[1] !== undefined) return quoted[1].trim();
+  // What is acted on comes before what is then expected to happen. Without
+  // this, "Opening a role shows the salary range" was read as being about the
+  // salary range, so the engine looked for a link called that, pressed the
+  // nearest thing it could find, and then blamed the page for going somewhere
+  // else. The object of the action is what gets pressed.
+  const acted =
+    /\b(?:open(?:ing|s)?|press(?:ing|es)?|click(?:ing|s)?|select(?:ing|s)?|choos(?:ing|es)?|chose|view(?:ing|s)?|follow(?:ing|s)?)\s+(?:a|an|the)?\s*([A-Za-z][\w' -]{2,40}?)(?=\s+(?:shows?|displays?|lists?|opens?|reveals?|takes?|goes?|arrives?|leaves?|removes?|keeps?|stays?|remain(?:s|ing)?|becomes?|appears?|is|are|must|should|will|from|in|on|with|and|,|\.|$))/iu.exec(
+      text,
+    );
+  if (acted?.[1] !== undefined) {
+    // "Opening the Events page" is about the thing called "Events": the kind
+    // of thing it is ("page", "tab") is not part of the control's name.
+    return acted[1].trim().replace(/\s+(?:page|section|tab|screen|view)$/iu, "").trim();
+  }
+  // A control is often named by what is written on it: "the send button",
+  // "the email field". The word before the kind of control is its name.
+  const control =
+    /\b(?:the|a|an)?\s*([A-Za-z][\w' -]{1,30}?)\s+(?:button|link|field|box|checkbox|toggle|switch|tab|control)\b/iu.exec(
+      text,
+    );
+  if (control?.[1] !== undefined) return control[1].trim();
   const named = /\b(?:the|a)\s+([A-Za-z][\w' -]{2,40}?)\s+(?:page|section|tab|screen|list|menu|results?)\b/iu.exec(text);
   if (named?.[1] !== undefined) return named[1].trim();
   const after = /\b(?:search(?:ing)? for|look up|filter by|sort by|opens?|shows?|displays?)\s+([A-Za-z][\w' -]{2,40})/iu.exec(text);
   if (after?.[1] !== undefined) return after[1].trim();
   return null;
+}
+
+/**
+ * What a requirement says should be on screen once the action has been taken:
+ * the part after "shows", "displays", "lists" or "reveals". A requirement of
+ * the form "opening X shows Y" names two things, and reading only the first
+ * leaves the engine unable to tell whether it arrived anywhere.
+ */
+export function revealedBy(text: string): string | null {
+  // "the filtered list shows that course's level" contains the word "list",
+  // which is also one of these verbs. Taking the first match read "list" as
+  // the verb and "shows that course" as the thing to find, so every match is
+  // considered and one whose object is itself a verb is passed over.
+  const pattern =
+    /\b(shows?|displays?|lists?|reveals?|contains?|includes?)\s+(?:a|an|the|that|its)?\s*([A-Za-z][\w'’ -]{2,60})/giu;
+  let found: string | undefined;
+  for (const match of text.matchAll(pattern)) {
+    let object = match[2]?.trim();
+    if (object === undefined || object === "") continue;
+    // The object itself can begin with the real verb, because one of these
+    // words is also an ordinary noun: "the filtered list shows that course's
+    // level" matches on "list" and captures "shows that course's level".
+    object = object
+      .replace(/^(?:shows?|displays?|lists?|reveals?|contains?|includes?)\s+/iu, "")
+      .replace(/^(?:a|an|the|that|its)\s+/iu, "")
+      .trim();
+    if (object === "") continue;
+    found = object;
+    break;
+  }
+  if (found === undefined || found === "") return null;
+  // Strip a trailing clause that points back at the subject rather than
+  // naming something on the page: "the salary range for that role".
+  return found
+    .replace(/\s+(?:for|of|on|in|about) (?:that|this|the) [\w'’ -]+$/iu, "")
+    .replace(/[’'][a-z]+$/iu, "")
+    .trim();
 }
 
 /* ----------------------------------------------------------------------- */
@@ -276,6 +354,7 @@ export const INTENT_ROLES: Readonly<Record<Intent, readonly string[]>> = {
   locate_content: [],
   search_content: ["searchbox", "textbox", "button"],
   filter_content: ["combobox", "listbox", "checkbox", "radio", "button"],
+  sort_content: ["combobox", "listbox", "button", "radio"],
   verify_validation_message: ["textbox", "searchbox", "combobox", "button"],
   verify_control_state: ["button", "link", "checkbox", "combobox", "textbox", "searchbox", "spinbutton", "radio"],
 };
@@ -295,6 +374,7 @@ export const INTENT_ACTIONS: Readonly<Record<Intent, readonly ActionName[]>> = {
   locate_content: ["observe"],
   search_content: ["observe", "search_catalogue"],
   filter_content: ["observe", "filter_category"],
+  sort_content: ["observe", "sort_results"],
   verify_validation_message: ["observe", "fill_field"],
   verify_control_state: ["observe"],
 };
