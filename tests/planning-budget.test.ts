@@ -13,7 +13,11 @@ import {
   Orchestrator,
   RecordingDispatcher,
   PlanningBudgets,
+  InMemorySharedPlanningBudget,
+  FirestoreSharedPlanningBudget,
+  type SharedPlanningBudget,
 } from "@shipcheck/agent";
+import { FirestoreDouble } from "./support/firestore-double.js";
 
 /**
  * §2A / §12A — a run's external-planning allowance cannot be reset by issuing
@@ -37,7 +41,7 @@ const GEMINI_TEXT = (text: string): Response =>
     headers: { "content-type": "application/json" },
   });
 
-function service(planningBudgets: PlanningBudgets) {
+function service(opts: { planningBudgets?: PlanningBudgets; sharedPlanning?: SharedPlanningBudget } = {}) {
   const calls: { url: string; body: unknown }[] = [];
   const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const body: unknown = init?.body === undefined ? null : JSON.parse(String(init.body));
@@ -68,7 +72,8 @@ function service(planningBudgets: PlanningBudgets) {
       log: quiet,
       providers: { geminiKey: "test-key", fetchImpl: fetchImpl as unknown as typeof fetch },
       describe: () => ({}),
-      planningBudgets,
+      ...(opts.planningBudgets === undefined ? {} : { planningBudgets: opts.planningBudgets }),
+      ...(opts.sharedPlanning === undefined ? {} : { sharedPlanning: opts.sharedPlanning }),
     },
     health: () => ({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" }),
   });
@@ -143,47 +148,91 @@ describe("the per-owner planning budget registry", () => {
   });
 });
 
-describe("the planning route enforces the shared allowance (§12A)", () => {
-  it("cannot be reset by issuing fresh requests", async () => {
-    // A tiny allowance: two provider attempts for this owner, whatever the
-    // request count. A long window so nothing resets mid-test.
-    const budgets = new PlanningBudgets({
-      limits: { maxExternalCalls: 2, maxExternalTokens: 1_000_000 },
-      windowMs: 60_000,
+describe("the authoritative shared planning budget (§2A / 7C.3A gap 3)", () => {
+  for (const make of [
+    { name: "in-memory", build: (limits: { maxCallsPerWindow: number; windowMs: number }, now: () => number) =>
+        new InMemorySharedPlanningBudget({ limits, now }) },
+    { name: "firestore-backed", build: (limits: { maxCallsPerWindow: number; windowMs: number }, now: () => number) =>
+        new FirestoreSharedPlanningBudget(new FirestoreDouble(), { limits, now }) },
+  ]) {
+    it(`${make.name}: counts an owner's calls and refuses past the window allowance`, async () => {
+      const gate = make.build({ maxCallsPerWindow: 2, windowMs: 60_000 }, () => 1_000);
+      expect(await gate.reserveCall("owner-1")).toBe(true);
+      expect(await gate.reserveCall("owner-1")).toBe(true);
+      expect(await gate.reserveCall("owner-1")).toBe(false);
+      // A second owner is independent.
+      expect(await gate.reserveCall("owner-2")).toBe(true);
     });
-    const built = service(budgets);
-    const owner = await signIn(built, CODE_A);
 
-    const results = [];
-    for (let i = 0; i < 5; i += 1) results.push(await plan(built, owner));
+    it(`${make.name}: starts a fresh allowance only after a full window`, async () => {
+      let clock = 1_000;
+      const gate = make.build({ maxCallsPerWindow: 1, windowMs: 1_000 }, () => clock);
+      expect(await gate.reserveCall("owner")).toBe(true);
+      clock += 500;
+      expect(await gate.reserveCall("owner")).toBe(false); // still inside the window
+      clock += 1_000;
+      expect(await gate.reserveCall("owner")).toBe(true); // the window has rolled over
+    });
+  }
+});
 
-    // The provider was asked at most the allowance, never once per request.
-    expect(built.calls.length).toBe(2);
-    // The first two requests reached a provider; the rest were served
-    // deterministically because the shared budget was already spent.
+describe("the planning routes enforce the shared allowance across instances (§12A)", () => {
+  it("cannot be reset by issuing fresh requests, even on a different instance", async () => {
+    // ONE shared store, TWO separate service instances — as a multi-instance
+    // deployment is. A long window so nothing resets mid-test; a tiny limit so
+    // the ceiling is easy to read.
+    const shared = new InMemorySharedPlanningBudget({
+      limits: { maxCallsPerWindow: 2, windowMs: 60_000 },
+    });
+    const instanceA = service({ sharedPlanning: shared });
+    const instanceB = service({ sharedPlanning: shared });
+    // The same owner (same credential → same owner id), signed in on each
+    // instance. A stateless session cookie from one is honoured by the other.
+    const onA = await signIn(instanceA, CODE_A);
+    const onB = await signIn(instanceB, CODE_A);
+
+    const results = [
+      await plan(instanceA, onA),
+      await plan(instanceB, onB), // a different instance — must NOT reset the allowance
+      await plan(instanceA, onA),
+      await plan(instanceB, onB),
+      await plan(instanceA, onA),
+    ];
+
+    // Across BOTH instances the provider was asked at most the shared allowance.
+    expect(instanceA.calls.length + instanceB.calls.length).toBe(2);
     expect(results.filter((r) => r.kind === "answer").length).toBe(2);
     expect(results.filter((r) => r.kind === "unavailable").length).toBe(3);
-    // Every request was accepted (200) — the cap is a planning fallback, not an
-    // error the person sees.
     expect(results.every((r) => r.status === 200)).toBe(true);
-    await built.app.close();
+    await instanceA.app.close();
+    await instanceB.app.close();
   });
 
   it("keeps each owner's allowance independent", async () => {
-    const budgets = new PlanningBudgets({
-      limits: { maxExternalCalls: 1, maxExternalTokens: 1_000_000 },
-      windowMs: 60_000,
+    const shared = new InMemorySharedPlanningBudget({
+      limits: { maxCallsPerWindow: 1, windowMs: 60_000 },
     });
-    const built = service(budgets);
+    const built = service({ sharedPlanning: shared });
     const ownerA = await signIn(built, CODE_A);
     const ownerB = await signIn(built, CODE_B);
 
-    // Owner A spends their single call.
     expect((await plan(built, ownerA)).kind).toBe("answer");
     expect((await plan(built, ownerA)).kind).toBe("unavailable");
     // Owner B still has their own, untouched allowance.
     expect((await plan(built, ownerB)).kind).toBe("answer");
     expect(built.calls.length).toBe(2);
+    await built.app.close();
+  });
+
+  it("disables external planning entirely when no shared store backs it", async () => {
+    // No sharedPlanning: enforcement cannot be guaranteed across instances, so
+    // the route must not call a provider at all.
+    const built = service({});
+    const owner = await signIn(built, CODE_A);
+    const result = await plan(built, owner);
+    expect(result.status).toBe(200);
+    expect(result.kind).toBe("unavailable");
+    expect(built.calls.length).toBe(0);
     await built.app.close();
   });
 });

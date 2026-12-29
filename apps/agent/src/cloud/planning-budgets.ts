@@ -26,14 +26,17 @@ import { ModelBudget, MODEL_BUDGET_DEFAULTS, type ModelBudgetLimits } from "@shi
  * The key is the authenticated owner id, established server-side from the
  * session cookie — never anything the client sends in a body or header.
  *
- * Note on scope. This registry governs the stateful planning service. A
- * stateless serverless planning function (the hosted browser-demo
- * `api/intent.ts` / `api/assistant.ts`) cannot share a per-owner allowance
- * across its own invocations without an external shared store, which would be
- * disproportionate infrastructure for a demonstration path; those functions are
- * bounded per request and are not the path a real cloud validation run plans
- * through. The authoritative per-run allowance for real runs is enforced inside
- * the execution engine (`run-service`, the cloud worker), where a single
+ * Note on scope (updated for 7C.3A gap 3). This registry bounds one owner's
+ * TOKENS per request within a single instance; it is held in process memory, so
+ * on its own it is not authoritative across a multi-instance deployment. The
+ * authoritative ceiling on the NUMBER of external planning calls per owner now
+ * lives in `SharedPlanningBudget` (`shared-planning-budget.ts`), a Firestore-
+ * backed gate the routes consult before every external call, so an owner's
+ * allowance holds across every instance. Where no shared store backs a path
+ * (the stateless serverless demo, or a service started without Firestore),
+ * external planning is disabled rather than enforced by an in-memory counter.
+ * The authoritative per-run allowance for real validation runs is enforced
+ * inside the execution engine (`run-service`, the cloud worker), where a single
  * `ModelBudget` is made per run and never reset.
  */
 export class PlanningBudgets {

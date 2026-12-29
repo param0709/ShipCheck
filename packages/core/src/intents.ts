@@ -197,7 +197,18 @@ const RULES: readonly Rule[] = [
     confidence: 0.8,
   },
   { intent: "filter_category", when: /categor/u, requires: COMMERCE_CONTEXT, confidence: 0.75 },
-  { intent: "field_validation", when: /email|pincode|postcode|valid|rejected|required/u, confidence: 0.7 },
+  // Field validation is about a field that checks what is TYPED into it. A
+  // validation cue (valid/invalid/rejected/required/accepts) names it directly;
+  // a field-name cue (email, pincode, postcode, zip) counts only in an entry or
+  // validation context, so a post-action notification — "confirmed by email",
+  // "emails a receipt", "sign up by email" — is NOT read as field validation.
+  // It stays uninterpreted here and is judged honestly (unsupported / the
+  // semantic layer), rather than mislabelled a form-field check.
+  {
+    intent: "field_validation",
+    when: /\b(?:valid|invalid|validation|rejected|required|accepts?)\b|\b(?:enter(?:ed)?|type[ds]?|input|provided?|field|blank|empty)\b[^.]{0,40}\b(?:e-?mail|pin ?code|post ?code|zip)\b|\b(?:e-?mail|pin ?code|post ?code|zip)\b[^.]{0,40}\b(?:field|format|address|blank|empty)\b/u,
+    confidence: 0.7,
+  },
   // Generic capabilities.
   { intent: "verify_validation_message", when: /error message|validation message|warns|shows an error|is rejected/u, confidence: 0.8 },
   { intent: "verify_control_state", when: /disabled|enabled|greyed out|cannot be pressed|is not clickable/u, confidence: 0.8 },

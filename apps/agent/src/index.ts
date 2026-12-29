@@ -105,5 +105,12 @@ export {
 export { runCloudJob, INLINE_SNAPSHOT_LIMIT, type CloudWorkerDeps } from "./cloud/cloud-worker.js";
 export { registerCloudRoutes, publicRun, type CloudRouteOptions } from "./cloud/routes.js";
 export { PlanningBudgets } from "./cloud/planning-budgets.js";
+export {
+  FirestoreSharedPlanningBudget,
+  InMemorySharedPlanningBudget,
+  SHARED_PLANNING_DEFAULTS,
+  type SharedPlanningBudget,
+  type SharedPlanningLimits,
+} from "./cloud/shared-planning-budget.js";
 export { buildCloudServices, buildWorkerServices, UnconfiguredDispatcher, type CloudServices } from "./cloud/wiring.js";
 export { cloudEnvSchema, type CloudEnv } from "./container-config.js";

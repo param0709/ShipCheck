@@ -11,6 +11,7 @@ import {
   InMemorySessionRevocations,
   createLogger,
   inviteCodeVerifier,
+  InMemorySharedPlanningBudget,
   newSession,
   noIdentityVerifier,
   signSession,
@@ -109,6 +110,7 @@ function service(options: { readonly signIn?: "invite" | "none" } = {}) {
       cookieSecure: true,
       log: quiet,
       providers: {},
+      sharedPlanning: new InMemorySharedPlanningBudget(),
       // The reconciliation route authenticates itself, so the service's own
       // credential has to be given to it rather than assumed from the hook.
       serviceToken: TOKEN,

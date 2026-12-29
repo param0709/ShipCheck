@@ -16,18 +16,24 @@
  * nothing third. The same keys, the same timeouts and the same failure
  * sentences, so an operator has one thing to configure and one thing to read.
  *
- * Model-governance scope (§2A). This is a STATELESS serverless function for the
- * hosted browser demonstration. It is bounded per request — the chain makes at
- * most one attempt per configured provider (Gemini then Groq) and returns — so
- * no single request is unbounded. It cannot, however, share one allowance
- * across its own separate invocations without an external shared store keyed by
- * the run, which would be disproportionate infrastructure for a demonstration
- * path. The authoritative per-run allowance is therefore enforced where a real
- * validation run actually plans: inside the execution engine (`run-service` and
- * the cloud worker), where a single `ModelBudget` is made per run and never
- * reset, and on the stateful planning service (`/api/intent`, `/api/assistant`
- * in the agent routes), where one budget is held per owner across requests.
- * This function is not the path a real cloud run plans through.
+ * Model-governance scope (§2A / 7C.3A gap 3). This is a STATELESS serverless
+ * function for the hosted browser demonstration. Being stateless and
+ * multi-instance, it cannot share one allowance across its own invocations
+ * without an external shared store — so it CANNOT authoritatively bound an
+ * owner's external spend. The requirement is explicit: a path that cannot
+ * guarantee enforcement must not plan externally. External planning here is
+ * therefore DISABLED by default: the function returns `unavailable` and the
+ * engine interprets the requirement locally (its own rules and local model),
+ * exactly as it does when a budget is spent. An operator who accepts the
+ * exposure on a single-instance demo can opt in with
+ * SHIPCHECK_DEMO_EXTERNAL_PLANNING=true, and even then each request is bounded
+ * to at most one attempt per provider. The authoritative per-owner allowance
+ * for the hosted product is enforced on the stateful planning service
+ * (`/api/intent`, `/api/assistant` in the agent routes), where every external
+ * call is reserved against a Firestore-backed store shared by all instances,
+ * and the authoritative per-run allowance for a real validation run is enforced
+ * inside the execution engine (`run-service` and the cloud worker). This
+ * function is not the path a real cloud run plans through.
  */
 
 import { askProviders, type AssistantResult } from "./assistant.js";
@@ -149,6 +155,19 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = parseIntentRequest(body);
   if (parsed === null) {
     return reply({ reason: "The request needs a requirement and the capabilities to choose from." }, 400);
+  }
+
+  // Authoritative-or-off: a stateless function cannot bound an owner's external
+  // spend across its own invocations, so external planning here is disabled
+  // unless an operator explicitly opts a single-instance demo in. Disabled, it
+  // returns `unavailable` and the engine stays local-first.
+  if (process.env["SHIPCHECK_DEMO_EXTERNAL_PLANNING"]?.trim() !== "true") {
+    return reply({
+      kind: "unavailable",
+      reason:
+        "External planning is not enabled on this demonstration path because a shared allowance cannot be " +
+        "enforced across its instances, so interpretation stays local.",
+    });
   }
 
   const forced = new URL(request.url).searchParams.get("provider");

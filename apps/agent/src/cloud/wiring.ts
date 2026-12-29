@@ -10,6 +10,11 @@ import {
   InMemorySessionRevocations,
   type SessionRevocations,
 } from "./session-store.js";
+import {
+  FirestoreSharedPlanningBudget,
+  InMemorySharedPlanningBudget,
+  type SharedPlanningBudget,
+} from "./shared-planning-budget.js";
 
 /**
  * Which implementations this process will use.
@@ -31,6 +36,13 @@ export interface CloudServices {
    * survives a restart.
    */
   readonly sessions: SessionRevocations;
+  /**
+   * Authoritative, shared enforcement of the external-planning allowance for the
+   * HTTP planning routes. In cloud mode it is Firestore-backed, so one owner's
+   * allowance is honoured across every instance; in local mode it is a single
+   * in-process gate, authoritative for the one instance that exists.
+   */
+  readonly sharedPlanning: SharedPlanningBudget;
   readonly describe: () => Record<string, unknown>;
 }
 
@@ -98,6 +110,7 @@ export async function buildCloudServices(
     const evidence = new InMemoryEvidenceStore();
     const dispatcher = new UnconfiguredDispatcher();
     const sessions = new InMemorySessionRevocations();
+    const sharedPlanning = new InMemorySharedPlanningBudget();
     log.warn("no Google Cloud project is configured, so runs are kept in memory and none can be dispatched");
     return {
       mode: "local",
@@ -105,11 +118,13 @@ export async function buildCloudServices(
       evidence,
       dispatcher,
       sessions,
+      sharedPlanning,
       describe: () => ({
         runStore: "memory",
         evidenceStore: "memory",
         dispatcher: dispatcher.describe(),
         sessionRevocations: sessions.describe(),
+        planningEnforcement: sharedPlanning.describe(),
       }),
     };
   }
@@ -123,6 +138,7 @@ export async function buildCloudServices(
   const firestore = await openFirestore(project, env.SHIPCHECK_FIRESTORE_DATABASE);
   const runs = new FirestoreRunStore(firestore);
   const sessions = new FirestoreSessionRevocations(firestore);
+  const sharedPlanning = new FirestoreSharedPlanningBudget(firestore);
   const evidence = new CloudStorageEvidenceStore(
     await openBucket(bucket),
     bucket,
@@ -140,12 +156,14 @@ export async function buildCloudServices(
     evidence,
     dispatcher,
     sessions,
+    sharedPlanning,
     describe: () => ({
       sessionRevocations: sessions.describe(),
       runStore: `firestore ${env.SHIPCHECK_FIRESTORE_DATABASE} in project ${project}`,
       evidenceStore: `gs://${bucket}`,
       dispatcher: dispatcher.describe(),
       retentionDays: env.SHIPCHECK_EVIDENCE_RETENTION_DAYS,
+      planningEnforcement: sharedPlanning.describe(),
     }),
   };
 }

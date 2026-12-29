@@ -22,6 +22,14 @@ const PAGES = new Set([
   "careers",
   "help",
   "courses",
+  // 7C.3A: an unfamiliar portal whose jobs and role detail are reached only by
+  // following discovered navigation, and a page where no recovery can succeed.
+  "journey-home",
+  "journey-jobs",
+  "journey-role",
+  "journey-about",
+  "journey-help",
+  "stuck",
 ]);
 
 createServer(async (request, response) => {

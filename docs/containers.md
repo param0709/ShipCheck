@@ -190,17 +190,22 @@ external model may also assist a deliberate replanning step, justified by what a
 previous observation showed. A rejected or unsafe model proposal is recorded but
 never acted on — it is never permission to take an otherwise prohibited action.
 
-**Budget cannot be reset through the HTTP planning paths.** The stateful planning
-service (`/api/intent`, `/api/assistant` in the agent routes) holds one budget
-per authenticated owner and reuses it across requests within a window, so issuing
-more requests draws the allowance down rather than resetting it; the limit is
-enforced on the server, never from a client counter. The hosted browser-demo
-functions in `api/` are stateless serverless handlers: each is bounded per
-request (at most one attempt per configured provider), but it cannot share one
-allowance across its separate invocations without an external shared store keyed
-by the run — disproportionate infrastructure for a demonstration path, and not
-the path a real validation run plans through. Real runs plan inside the execution
-engine, under the per-run budget above.
+**Budget cannot be reset through the HTTP planning paths — authoritative or off.**
+External planning on the stateful service (`/api/intent`, `/api/assistant` in the
+agent routes) runs only when a shared store can enforce the owner's allowance
+across every instance. In a cloud deployment that store is Firestore: before each
+external planning call the route reserves one call in a per-owner document, inside
+a transaction, so a request landing on a second instance draws on the same
+allowance rather than a fresh one, and when the window allowance is spent the route
+degrades to local interpretation. A deployment started without that shared store
+disables external planning on these routes entirely and stays local-first, because
+a per-instance in-memory counter cannot bound spend across instances. The hosted
+browser-demo functions in `api/` are stateless serverless handlers that cannot
+enforce a shared allowance at all, so their external planning is disabled by
+default (`SHIPCHECK_DEMO_EXTERNAL_PLANNING` is unset): they return `unavailable`
+and the engine interprets locally. Real runs plan inside the execution engine,
+under the per-run budget above, which is single-process and authoritative by
+construction.
 
 ## Logging and observability
 

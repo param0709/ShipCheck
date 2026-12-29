@@ -33,6 +33,7 @@ import {
 } from "./identity.js";
 import type { SessionRevocations } from "./session-store.js";
 import { PlanningBudgets } from "./planning-budgets.js";
+import type { SharedPlanningBudget } from "./shared-planning-budget.js";
 import { describeState, isTerminal } from "./lifecycle.js";
 import { idleProgress, type Orchestrator } from "./orchestrator.js";
 import type { RunRecord } from "./run-store.js";
@@ -83,6 +84,15 @@ export interface CloudRouteOptions {
    * with a short window or a tiny limit to prove requests cannot reset it.
    */
   readonly planningBudgets?: PlanningBudgets;
+  /**
+   * Authoritative, shared enforcement of the external-planning allowance across
+   * instances. When set, external planning on `/api/intent` and `/api/assistant`
+   * is enabled and every call is reserved against this shared store first; when
+   * unset, external planning on those routes is DISABLED and interpretation
+   * stays local-first, because a per-instance counter cannot authoritatively
+   * bound spend across a multi-instance deployment.
+   */
+  readonly sharedPlanning?: SharedPlanningBudget;
 }
 
 /** What a page is told about a run. No internal detail, no owner, no reference. */
@@ -113,6 +123,26 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   // every /api/intent and /api/assistant call by one owner draws on the same
   // budget within the window. Provided for the route to override in tests.
   const planningBudgets = options.planningBudgets ?? new PlanningBudgets();
+  // External planning on the HTTP paths is authoritative-or-off: it runs only
+  // when a shared store (Firestore in production) can enforce the owner's
+  // allowance across every instance. Reserves one call against that store and
+  // reports whether the route may make an external call now.
+  const mayPlanExternally = async (ownerId: string): Promise<boolean> => {
+    if (options.sharedPlanning === undefined) return false;
+    return options.sharedPlanning.reserveCall(ownerId);
+  };
+  const planningDisabled: ModelAnswer = {
+    kind: "unavailable",
+    reason:
+      "External planning is not enabled on this path because a shared allowance cannot be enforced here, " +
+      "so interpretation stays local. ShipCheck interprets the requirement from its own rules and local model.",
+  };
+  const planningSpent: ModelAnswer = {
+    kind: "unavailable",
+    reason:
+      "This owner's external-planning allowance for the current window is spent, so interpretation stays local. " +
+      "Issuing more requests does not restore it.",
+  };
 
   /** The session on this request, or null. Never trusts a header alone. */
   const sessionOf = (cookieHeaderValue: string | undefined) => {
@@ -470,10 +500,20 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    // The owner's shared planning allowance, enforced here on the server. A
-    // second request does not get a fresh budget: it draws on the same one, so
-    // repeated requests cannot reset or circumvent the run's allowance. When it
-    // is spent the chain returns `unavailable` and planning stays deterministic.
+    // Authoritative, shared allowance first: reserve one external call against a
+    // store every instance shares. When no such store backs this deployment the
+    // call is refused and interpretation stays local; when the owner's window
+    // allowance is spent it is refused too — and issuing more requests, from any
+    // instance, cannot reset it.
+    if (options.sharedPlanning === undefined) {
+      await reply.send(planningDisabled);
+      return;
+    }
+    if (!(await mayPlanExternally(ownerId))) {
+      await reply.send(planningSpent);
+      return;
+    }
+    // The owner's per-request token ceiling is still applied to the call itself.
     const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
     const answer = await chain.ask({
       instruction: PROPOSAL_INSTRUCTION,
@@ -506,8 +546,18 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       return;
     }
     // Same owner, same shared allowance as /api/intent: the assistant and the
-    // planner draw on one budget, so neither route can be used to top the other
-    // back up. Server-enforced; a spent budget falls back to the records alone.
+    // planner draw on one authoritative store, so neither route can be used to
+    // top the other back up, and neither runs externally where the allowance
+    // cannot be enforced across instances. A refused call falls back to the
+    // records alone.
+    if (options.sharedPlanning === undefined) {
+      await reply.send(planningDisabled);
+      return;
+    }
+    if (!(await mayPlanExternally(ownerId))) {
+      await reply.send(planningSpent);
+      return;
+    }
     const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
     const answer = await chain.ask({
       instruction: ASSISTANT_INSTRUCTION,

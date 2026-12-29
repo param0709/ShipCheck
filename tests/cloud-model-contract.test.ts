@@ -17,6 +17,7 @@ import {
   inviteCodeVerifier,
   InMemoryEvidenceStore,
   InMemoryRunStore,
+  InMemorySharedPlanningBudget,
   Orchestrator,
   RecordingDispatcher,
 } from "@shipcheck/agent";
@@ -59,6 +60,7 @@ function service(provider: (body: unknown) => Response) {
       cookieSecure: false,
       log: quiet,
       providers: { geminiKey: "test-key", fetchImpl: fetchImpl as unknown as typeof fetch },
+      sharedPlanning: new InMemorySharedPlanningBudget(),
       describe: () => ({}),
     },
     health: () => ({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" }),

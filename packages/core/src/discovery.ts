@@ -327,15 +327,65 @@ export function structuredItemsOf(observation: Observation): DiscoveredItem[] {
   return items;
 }
 
-/** A fingerprint of a page state — the same shape `observationSignature` uses. */
+/** The path part of a URL, lower-cased and without a trailing slash. */
+function normalizedPath(url: string | undefined): string {
+  if (url === undefined || url.trim() === "") return "";
+  try {
+    const parsed = new URL(url);
+    const path = `${parsed.pathname}${parsed.search}`.toLowerCase();
+    return path.length > 1 ? path.replace(/\/+$/u, "") : path;
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
+/** A coarse, rerender-stable fingerprint of a page's body text: the handful of
+ * most frequent distinctive words. A changed timestamp or counter does not
+ * disturb the top words, but two genuinely different pages that share no
+ * headings or controls still differ here. */
+function contentFingerprint(text: string): string {
+  const counts = new Map<string, number>();
+  for (const raw of text.toLowerCase().split(/[^a-z0-9]+/u)) {
+    const word = raw.trim();
+    if (word.length >= 4 && !STOP_WORDS.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : 1))
+    .slice(0, 8)
+    .map(([word]) => word)
+    .sort()
+    .join(",");
+}
+
+function sortedLower(values: readonly string[]): string {
+  return [...new Set(values.map((v) => v.trim().toLowerCase()).filter((v) => v !== ""))].sort().join(",");
+}
+
+/**
+ * A fingerprint of a page STATE that is meaningful, not merely a count. Two
+ * pages that happen to have the same number of roles, controls and the same text
+ * length (a real collision the counts-only signature produced — a Jobs page and
+ * a Help page merging into one) are now kept apart by their URL path, their
+ * headings, their control names, the titles of the items they list and a coarse
+ * body-text fingerprint. An equivalent re-render of the same page still produces
+ * the same signature, so it still merges: the inputs are all order-independent
+ * (sorted) and rerender-stable (top words, not raw length).
+ */
 function signatureOf(observation: Observation): string {
+  const controlNames = (observation.controls ?? []).map((c) => c.name);
+  const linkNames = (observation.roles ?? []).filter((r) => r.role === "link").map((r) => r.name);
+  const itemTitles = [
+    ...(observation.cards ?? []).map((c) => c.name),
+    ...(observation.repeatedGroups ?? []).map((g) => g[0] ?? ""),
+  ];
   return [
     observation.pageState,
-    String((observation.roles ?? []).length),
-    String((observation.controls ?? []).length),
-    String((observation.cards ?? []).length),
-    String(observation.visibleText.length),
-  ].join("|");
+    normalizedPath(observation.origin),
+    sortedLower(observation.headings ?? []),
+    sortedLower([...controlNames, ...linkNames]),
+    sortedLower(itemTitles),
+    contentFingerprint(observation.visibleText),
+  ].join("||");
 }
 
 /** The run-scoped site map. One per run; never shared between runs. */

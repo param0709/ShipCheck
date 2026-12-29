@@ -497,6 +497,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         intent,
         documentText,
         trail: [],
+        nav: { depth: 0, lastKey: null },
         probe,
         gate,
         strategy,
@@ -599,6 +600,11 @@ interface Context extends CaseRunnerOptions {
   readonly intent: Intent;
   /** What has been done on the page so far, in order, safe to publish. */
   readonly trail: string[];
+  /** Real navigation depth from the entry page: how many page transitions this
+   * attempt has made, NOT how many actions it has taken. Mutated as pages are
+   * observed, so same-page actions (filling, sorting, filtering) do not inflate
+   * the depth that bounds discovery. */
+  readonly nav: { depth: number; lastKey: string | null };
   /** Diagnostic state for this attempt. Never read on a successful path. */
   readonly probe: Probe;
   /** The one gate every screenshot of this attempt passes through. */
@@ -1029,6 +1035,20 @@ async function withTimeout<T>(work: Promise<T>, budgetMs: number): Promise<T> {
   }
 }
 
+/** A page's navigation identity — its path and primary heading — used to count
+ * genuine page transitions. Query strings are ignored so paginating or filtering
+ * the same list is not counted as going a level deeper. */
+function navIdentity(observation: Observation): string {
+  let path = "";
+  try {
+    path = new URL(observation.origin).pathname.toLowerCase().replace(/\/+$/u, "");
+  } catch {
+    path = observation.origin.trim().toLowerCase();
+  }
+  const heading = (observation.headings ?? [])[0]?.trim().toLowerCase() ?? "";
+  return `${path}|${heading}`;
+}
+
 async function observeWithProbe(context: Context): Promise<Observation> {
   const observation = await context.adapter.observe();
   takeOwnership(context.probe, context.policy, observation);
@@ -1037,8 +1057,16 @@ async function observeWithProbe(context: Context): Promise<Observation> {
   // page is never recorded, so discovery cannot be contaminated by a page the
   // run does not stand on. Recording never changes this attempt's verdict.
   if (context.discovery !== undefined && context.probe.ownership === "owned") {
+    // Real navigation depth: a transition is a change of page identity (its path
+    // and primary heading), not an action on the same page. Filling a field,
+    // sorting or filtering keeps the depth; opening a new page increases it.
+    const navKey = navIdentity(observation);
+    if (context.nav.lastKey !== null && navKey !== context.nav.lastKey) {
+      context.nav.depth += 1;
+    }
+    context.nav.lastKey = navKey;
     context.discovery.observe(observation, {
-      depth: context.trail.length,
+      depth: context.nav.depth,
       url: observation.origin,
     });
   }
@@ -1581,12 +1609,93 @@ function firstResultControl(observation: Observation, subject: string): string |
   return opener ?? null;
 }
 
+/** Whether this page already lets the attempt act on its subject: a pressable
+ * control names it, a listed result can be opened, or its text is on the page.
+ * When true, there is nothing to navigate toward — the runner acts here. */
+function canActHere(observation: Observation, subject: string): boolean {
+  const pressable = observation.roles.filter((r) => r.role === "link" || r.role === "button");
+  if (pressable.some((r) => mentions(r.name, subject) || mentions(subject, r.name))) return true;
+  if (GENERIC_RESULT.test(subject.trim().toLowerCase()) && firstResultControl(observation, subject) !== null) {
+    return true;
+  }
+  return mentions(observation.visibleText, subject) || (observation.headings ?? []).some((h) => mentions(h, subject));
+}
+
+/**
+ * Active, discovery-driven navigation (§3 gap 1). When the subject cannot be
+ * acted on where the attempt stands, consult the run's discovery map for a
+ * navigation capability relevant to the requirement, and follow it toward the
+ * right page — an unfamiliar homepage to the relevant listing, and on toward a
+ * detail. Bounded by a small hop count, the attempt's own action budget, and
+ * discovery's limits/deadline; it never teleports (it follows only a link or
+ * button present on the page it is on), never repeats a section, and falls back
+ * to today's behaviour when no discovery map is attached. It records each hop in
+ * the trail with the capability's provenance, so the journey is real activity,
+ * not a label.
+ */
+async function reachRelevantPage(context: Context, subject: string): Promise<void> {
+  const discovery = context.discovery;
+  if (discovery === undefined) return;
+  const pressedSections = new Set<string>();
+  const maxHops = 3;
+  for (let hop = 0; hop < maxHops; hop += 1) {
+    // Leave at least one action for the real step this positioning serves.
+    if (actionsLeft(context.probe) <= 1 || discovery.exhausted()) return;
+    const here = await observeWithProbe(context);
+    if (canActHere(here, subject)) return;
+    const pressableNames = here.roles
+      .filter((r) => r.role === "link" || r.role === "button")
+      .map((r) => r.name);
+    const relevant = discovery.relevantTo(`${subject} ${context.text}`, { kind: "navigation" });
+    const next = relevant.find(
+      (cap) =>
+        !pressedSections.has(cap.label.toLowerCase()) &&
+        pressableNames.some((name) => mentions(name, cap.label) || mentions(cap.label, name)),
+    );
+    if (next === undefined) return;
+    pressedSections.add(next.label.toLowerCase());
+    note(
+      context,
+      `Follow the “${next.label}” ${next.kind.replace("_", " ")} ShipCheck observed on the site, toward “${subject}”.`,
+    );
+    const failed = await clickBestOf(context, ["link", "button"], next.label);
+    if (failed !== null) return; // could not follow it — let the main runner diagnose from here.
+    await settled(context);
+  }
+}
+
+/** A concrete result to open, taken from a structured item ShipCheck actually
+ * observed (R5 data → execution): the item's own detail link, or its title, if a
+ * control by that name is pressable on the current page. Returns null when the
+ * discovery map offers nothing openable here, so the live heuristic stays in
+ * charge and nothing is invented. */
+function discoveredResultControl(context: Context, observation: Observation): string | null {
+  const discovery = context.discovery;
+  if (discovery === undefined) return null;
+  const pressable = observation.roles
+    .filter((r) => r.role === "link" || r.role === "button")
+    .map((r) => r.name);
+  for (const item of discovery.items()) {
+    const candidate = item.detailLink ?? item.title;
+    if (candidate.trim() === "") continue;
+    const match = pressable.find((name) => mentions(name, candidate) || mentions(candidate, name));
+    if (match !== undefined) {
+      note(context, `Open “${match}”, an item ShipCheck observed on the listing (${item.provenance}).`);
+      return match;
+    }
+  }
+  return null;
+}
+
 async function runNavigate(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The requirement names nothing to open, so nothing was pressed." };
   }
+  // Active discovery: if the subject is not reachable where we stand, follow a
+  // relevant observed section toward it before judging arrival.
+  await reachRelevantPage(context, subject);
   const before = await observeWithProbe(context);
   const beforeHeadings = new Set((before.headings ?? []).map((heading) => heading.toLowerCase()));
   const beforeItems = contentLines(before);
@@ -1596,7 +1705,7 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   // and the detail it opens is judged against that item. This is the short
   // "open a result, then read its detail" sequence a catalogue needs.
   const opened = GENERIC_RESULT.test(subject.trim().toLowerCase())
-    ? firstResultControl(before, subject)
+    ? firstResultControl(before, subject) ?? discoveredResultControl(context, before)
     : null;
   const target = opened ?? subject;
   // Links and buttons compete on merit. Trying links first meant a menu link

@@ -113,6 +113,7 @@ async function main(): Promise<void> {
               allowed: env.SHIPCHECK_RECONCILER_ACCOUNTS.split(","),
             }),
       serviceToken: env.SHIPCHECK_SERVICE_TOKEN,
+      sharedPlanning: services.sharedPlanning,
       providers: {
         geminiKey: process.env["GEMINI_API_KEY"] ?? "",
         ...(process.env["GEMINI_MODEL"] === undefined ? {} : { geminiModel: process.env["GEMINI_MODEL"] }),
