@@ -350,6 +350,7 @@ describe("what the browser accepts back", () => {
     const result = await writeAnswer({
       question: "Summarise the report to me",
       records: RECORDS,
+      consent: true,
       allowedIds: ["R01", "TC01", "DEF-01"],
       fetchImpl,
     });
@@ -366,6 +367,7 @@ describe("what the browser accepts back", () => {
     const result = await writeAnswer({
       question: "Summarise the report to me",
       records: RECORDS,
+      consent: true,
       allowedIds: ["R01", "TC01", "DEF-01"],
       fetchImpl,
     });
@@ -378,6 +380,7 @@ describe("what the browser accepts back", () => {
     const result = await writeAnswer({
       question: "What failed?",
       records: RECORDS,
+      consent: true,
       allowedIds: ["R01", "TC01", "DEF-01"],
       fetchImpl,
     });
@@ -394,7 +397,7 @@ describe("what the browser accepts back", () => {
         reason: "Gemini is busy right now. Groq is busy right now.",
       })) as unknown as typeof fetch;
     expect(
-      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: plain }),
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], consent: true, fetchImpl: plain }),
     ).toEqual({ kind: "unavailable", reason: "Gemini is busy right now. Groq is busy right now." });
 
     const raw = (async () =>
@@ -403,12 +406,12 @@ describe("what the browser accepts back", () => {
         reason: 'Gemini answered 503: {"error":{"code":503,"status":"UNAVAILABLE"}}',
       })) as unknown as typeof fetch;
     expect(
-      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: raw }),
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], consent: true, fetchImpl: raw }),
     ).toEqual({ kind: "unavailable", reason: "The assistant service did not answer." });
 
     const html = (async () => new Response("<!doctype html><h1>502</h1>", { status: 502 })) as unknown as typeof fetch;
     expect(
-      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], fetchImpl: html }),
+      await writeAnswer({ question: "What failed?", records: RECORDS, allowedIds: [], consent: true, fetchImpl: html }),
     ).toEqual({ kind: "unavailable", reason: "The assistant service is unavailable." });
   });
 });

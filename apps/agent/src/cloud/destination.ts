@@ -144,3 +144,53 @@ async function defaultResolve(hostname: string): Promise<readonly string[]> {
   const answers = await lookup(hostname, { all: true, verbatim: true });
   return answers.map((answer) => answer.address);
 }
+
+/**
+ * The deployment's own gate on who may be tested.
+ *
+ * Until the infrastructure's egress restrictions have been verified on the
+ * running deployment, arbitrary customer addresses stay disabled and only the
+ * origins this deployment explicitly authorises may be targeted. That is what
+ * makes a deployment verifiable — a fixture of one's own can be tested — without
+ * making it a general-purpose fetcher for anybody with a session.
+ *
+ * Both the service and the worker call this, so a run that somehow reached a
+ * worker without passing the gate is refused there too.
+ */
+export interface ExecutionPolicy {
+  readonly externalExecutionEnabled: boolean;
+  readonly authorisedOrigins: readonly string[];
+}
+
+export function parseAuthorisedOrigins(value: string): readonly string[] {
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "")
+    .map((entry) => {
+      try {
+        return new URL(entry).origin;
+      } catch {
+        return "";
+      }
+    })
+    .filter((entry) => entry !== "");
+}
+
+export function checkExecutionPolicy(url: string, policy: ExecutionPolicy): DestinationRefusal | null {
+  let origin: string;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return { reason: "scheme", detail: "That is not an address ShipCheck can open." };
+  }
+  if (policy.authorisedOrigins.includes(origin)) return null;
+  if (policy.externalExecutionEnabled) return null;
+  return {
+    reason: "not_authorised",
+    detail:
+      "This deployment is not yet cleared to test addresses of its own choosing. " +
+      "Until its network isolation has been verified it can only test the sites it is " +
+      "explicitly authorised for, so this run was not started.",
+  };
+}

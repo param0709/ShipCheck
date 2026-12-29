@@ -11,6 +11,7 @@ import {
 import { localHref, useRuntime } from "../local/runtime.js";
 import { CLONE_COMMANDS, REPO_URL } from "../site/config.js";
 import { startRun, watchCloudRun, type RunSession } from "../run/run-session.js";
+import { approvalKey, executionAttempt } from "../run/attempt.js";
 import { useSession } from "./session.js";
 
 const IDLE: Progress = {
@@ -183,6 +184,9 @@ export function Step6Run(): JSX.Element {
             envelope,
             cases: session.cases,
             requirements: session.requirements,
+            // Held against this approval, so a refresh or a second tab joins
+            // the same execution instead of starting another.
+            attempt: executionAttempt(approvalKey(envelope)),
           })
         : Promise.resolve(watchCloudRun(session.cloudRunId));
 

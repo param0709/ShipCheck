@@ -11,7 +11,7 @@ Project `project-da95f5f4-5b98-49da-afe` (number 791867869117), region
 export PROJECT=project-da95f5f4-5b98-49da-afe
 export PROJECT_NUMBER=791867869117
 export REGION=asia-south1
-export REVISION=9719974            # the commit the images are built from
+export REVISION=<the commit the archive was made from>  # e.g. the HEAD in SHA256SUMS
 export BUCKET=shipcheck-evidence-$PROJECT
 gcloud config set project "$PROJECT"
 ```
@@ -39,10 +39,57 @@ cross-region round trip:
 gcloud firestore databases create --location="$REGION" --type=firestore-native
 ```
 
-The code uses collections `runs`, `runs/{runId}/events` and `idempotency`. No
-index needs creating by hand: the queries are by `ownerId` with `createdAt`
-descending and by `state`, and Firestore will print a ready-made index command
-the first time one is missing. Create it when it does, then re-run.
+**The indexes are not optional and are not created by a first failed query.**
+`active` and `stale` are the reconciliation sweep's own queries: without their
+indexes reconciliation fails every five minutes and a stuck run is never
+recovered, in a service nobody is watching. Create all three before the first
+run. `firestore.indexes.json` in this repository is the deployable definition,
+and `docs/firestore.md` explains each one.
+
+```bash
+gcloud firestore indexes composite create --database='(default)' \
+  --collection-group=runs \
+  --field-config=field-path=ownerId,order=ascending \
+  --field-config=field-path=createdAt,order=descending
+
+gcloud firestore indexes composite create --database='(default)' \
+  --collection-group=runs \
+  --field-config=field-path=terminalAt,order=ascending \
+  --field-config=field-path=createdAt,order=ascending
+
+gcloud firestore indexes composite create --database='(default)' \
+  --collection-group=runs \
+  --field-config=field-path=terminalAt,order=ascending \
+  --field-config=field-path=deadlineAt,order=ascending
+
+# Wait for all three to read READY before the first run:
+gcloud firestore indexes composite list --database='(default)' \
+  --format='table(name.basename(), state)'
+```
+
+With the Firebase CLI and this repository checked out, the same three plus the
+TTL field overrides go in one command:
+
+```bash
+firebase deploy --only firestore:indexes --project "$PROJECT"
+```
+
+Then the retention policies, which are what stop the database growing for ever:
+
+```bash
+gcloud firestore fields ttls update expiresAt \
+  --collection-group=idempotency --enable-ttl --database='(default)'
+gcloud firestore fields ttls update purgeAt \
+  --collection-group=runs --enable-ttl --database='(default)'
+```
+
+TTL deletes only the document its field sits on, so a run's events and its
+objects are removed by `scripts/firestore-retention.mjs`, which is safe to run
+repeatedly and deletes nothing that has not ended:
+
+```bash
+node scripts/firestore-retention.mjs --project "$PROJECT" --bucket "$BUCKET" --dry-run
+```
 
 Leave Firestore rules closed. Nothing but the service and the worker ever talks
 to it, both with service-account credentials, so no client rule is involved.
@@ -84,27 +131,65 @@ deterministically and says so.
 
 ## 5. Identities and the least access each needs
 
+Three identities, each able to do one thing:
+
 ```bash
 SERVICE_SA=shipcheck-service@$PROJECT.iam.gserviceaccount.com
 WORKER_SA=shipcheck-worker@$PROJECT.iam.gserviceaccount.com
+SCHEDULER_SA=shipcheck-reconciler@$PROJECT.iam.gserviceaccount.com
+
+for NAME in shipcheck-service shipcheck-worker shipcheck-reconciler; do
+  gcloud iam service-accounts create "$NAME" --display-name="ShipCheck $NAME" || true
+done
 ```
 
-**Service account `shipcheck-service`** — orchestrates, never executes:
+**`shipcheck-service`** — orchestrates, never executes:
 
 | Access | On | Why |
 | --- | --- | --- |
 | `roles/datastore.user` | project | read and write run records |
 | `roles/storage.objectAdmin` | `gs://$BUCKET` only | write requests, read reports and evidence |
-| `roles/run.developer` on the job | job `shipcheck-worker` | start one execution per run |
+| custom `shipcheck.jobRunner` | job `shipcheck-worker` | start **and cancel** one execution per run |
 | `roles/iam.serviceAccountUser` | `$WORKER_SA` | run the job as the worker identity |
 | `roles/secretmanager.secretAccessor` | the two secrets | read the token and session key |
 
-**Service account `shipcheck-worker`** — executes, never serves:
+**`shipcheck-worker`** — executes, never serves:
 
 | Access | On | Why |
 | --- | --- | --- |
 | `roles/datastore.user` | project | claim a run, publish progress and the result |
 | `roles/storage.objectAdmin` | `gs://$BUCKET` only | read its request, write snapshot and evidence |
+
+**`shipcheck-reconciler`** — calls one endpoint, every five minutes, and can do
+nothing else:
+
+| Access | On | Why |
+| --- | --- | --- |
+| `roles/run.invoker` | service `shipcheck-service` | get past Cloud Run's own door |
+
+It is **not** the service's own identity. A scheduler that held the service
+account could read the database and start jobs directly; this one can only ring
+the doorbell.
+
+`roles/run.invoker` contains `run.jobs.run` but **not** `run.executions.cancel`,
+so a service holding only the invoker role could start a run and never stop one.
+Hence a small custom role rather than `roles/run.developer`, which carries
+dozens of unrelated permissions:
+
+```bash
+cat > /tmp/job-runner.yaml <<'YAML'
+title: ShipCheck job runner
+description: Start, watch and cancel one worker execution.
+stage: GA
+includedPermissions:
+  - run.jobs.run
+  - run.jobs.get
+  - run.executions.get
+  - run.executions.cancel
+  - run.operations.get
+YAML
+gcloud iam roles create shipcheck.jobRunner --project="$PROJECT" --file=/tmp/job-runner.yaml
+```
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT" \
@@ -126,20 +211,46 @@ for SECRET in shipcheck-service-token shipcheck-session-secret; do
 done
 ```
 
-Grant the job binding after the job exists (step 7).
+The job and service bindings come after those resources exist, in steps 7 and 9.
+Nobody is granted `roles/owner`, `roles/editor` or a project-wide Cloud Run
+role, and no service-account key is ever created: every identity here is used
+through the metadata server, so there is no key file to leak.
 
 ## 6. Build the images
 
+The source for the build is the archive this cycle produced, which contains the
+repository at one commit plus the local model. It unpacks into a directory
+named `ShipCheck`, and `gcloud builds submit` must be run **from inside that
+directory**, because `cloudbuild.yaml` and `.gcloudignore` sit at its root:
+
 ```bash
-gcloud builds submit --config cloudbuild.yaml --substitutions=_REVISION=$REVISION
+tar -xzf ShipCheck-gcp-build-$REVISION.tar.gz     # creates ./ShipCheck
+cd ShipCheck
+sha256sum -c ../ShipCheck-$REVISION-SHA256SUMS.txt   # before building anything
+
+gcloud builds submit --region="$REGION" \
+  --config=cloudbuild.yaml \
+  --substitutions=_REVISION=$REVISION
 ```
 
-The build needs `roles/cloudbuild.builds.editor` and
-`roles/iam.serviceAccountUser` for the person submitting, and
-`roles/artifactregistry.writer` plus `roles/logging.logWriter` for the build
-service account, because the config logs to Cloud Logging only. It builds both
-targets, verifies each image from inside, and publishes
-`service:$REVISION` and `worker:$REVISION`. It deploys nothing.
+`--region` matters: without it the build runs in `global`, which is a different
+worker pool and a different quota from everything else here, and its logs are
+elsewhere. `_REVISION` must be the commit the archive was made from — the build
+refuses an empty value, and the image tag is that revision, so a wrong value
+would publish an image whose tag names code it does not contain.
+
+The person submitting needs `roles/cloudbuild.builds.editor` and
+`roles/iam.serviceAccountUser`; the build service account needs
+`roles/artifactregistry.writer` and `roles/logging.logWriter`, because the
+config logs to Cloud Logging only. The build publishes `service:$REVISION` and
+`worker:$REVISION`, and deploys nothing.
+
+Two of the build's own checks run **inside the build**, where a container runs
+under Cloud Build's own sandbox: that the model files are complete, and that
+Chromium launches as `pwuser`. They are not a statement about Cloud Run. The
+runtime checks — that Chromium launches on Cloud Run itself, with its own
+sandbox, and that the service can reach Firestore and the bucket — are in step
+11 and can only be made there.
 
 ## 7. The production worker job
 
@@ -151,19 +262,76 @@ gcloud run jobs create shipcheck-worker \
   --cpu=2 --memory=4Gi \
   --task-timeout=20m \
   --max-retries=0 \
-  --parallelism=1 \
-  --set-env-vars="SHIPCHECK_GCP_PROJECT=$PROJECT,SHIPCHECK_GCP_LOCATION=$REGION,SHIPCHECK_STORAGE_BUCKET=$BUCKET,SHIPCHECK_MODEL_PATH=/app/models,SHIPCHECK_EVIDENCE_TRUST=unknown"
-
-# The service may start it, as the worker identity.
-gcloud run jobs add-iam-policy-binding shipcheck-worker --region="$REGION" \
-  --member="serviceAccount:$SERVICE_SA" --role=roles/run.developer
+  --parallelism=1 --tasks=1 \
+  --env-vars-file=worker.env.yaml
 ```
+
+```yaml
+# worker.env.yaml — every value the worker needs, in one file, because
+# --set-env-vars splits on commas and SHIPCHECK_AUTHORISED_ORIGINS holds a
+# comma-separated list.
+SHIPCHECK_GCP_PROJECT: "project-da95f5f4-5b98-49da-afe"
+SHIPCHECK_GCP_LOCATION: "asia-south1"
+SHIPCHECK_STORAGE_BUCKET: "shipcheck-evidence-project-da95f5f4-5b98-49da-afe"
+SHIPCHECK_MODEL_PATH: "/app/models"
+SHIPCHECK_EVIDENCE_TRUST: "unknown"
+SHIPCHECK_EXTERNAL_EXECUTION_ENABLED: "false"
+SHIPCHECK_AUTHORISED_ORIGINS: "https://a-site-you-control.example"
+```
+
+Then let the service start and stop it:
+
+```bash
+gcloud run jobs add-iam-policy-binding shipcheck-worker --region="$REGION" \
+  --member="serviceAccount:$SERVICE_SA" \
+  --role="projects/$PROJECT/roles/shipcheck.jobRunner"
+```
+
+The service starts an execution through the Jobs API with one override — the
+run id — which is the API form of:
+
+```bash
+gcloud run jobs execute shipcheck-worker --region="$REGION" \
+  --update-env-vars="SHIPCHECK_RUN_ID=run_<id>"
+```
+
+Nothing else is overridden: the destination, the plan and the policy are read
+from the database and the job's own configuration, so an execution cannot be
+pointed at a site the service never admitted. `--update-env-vars` is the only
+override flag that carries environment values — `--set-env-vars` is not
+accepted here, and the job's own file is not replaced by an execution.
 
 `--max-retries=0` is deliberate: a retried execution would claim nothing (the
 run is already held) and exit 0, so a retry buys nothing and costs money.
-`--task-timeout` should match `SHIPCHECK_RUN_DEADLINE_MINUTES`.
+`--task-timeout` must be at least `SHIPCHECK_RUN_DEADLINE_MINUTES`; if it is
+shorter, Cloud Run kills the task while the service still believes the run is
+alive, and reconciliation has to time it out instead.
 
 ## 8. Update the service
+
+One file, one flag. The earlier form of this step used `--set-env-vars` and
+`--update-env-vars` in the same command: `--set-env-vars` **removes every
+existing variable first**, so combining them leaves which values survive up to
+flag ordering, and the invite digests are comma-separated, which
+`--set-env-vars` would split into separate variables.
+
+```yaml
+# service.env.yaml
+SHIPCHECK_GCP_PROJECT: "project-da95f5f4-5b98-49da-afe"
+SHIPCHECK_GCP_LOCATION: "asia-south1"
+SHIPCHECK_STORAGE_BUCKET: "shipcheck-evidence-project-da95f5f4-5b98-49da-afe"
+SHIPCHECK_WORKER_JOB: "shipcheck-worker"
+SHIPCHECK_SIGNIN_MODE: "invite"
+SHIPCHECK_INVITE_DIGESTS: "<sha256 hash>,<sha256 hash>"
+SHIPCHECK_MAX_ACTIVE_RUNS: "1"
+SHIPCHECK_MAX_ACTIVE_RUNS_PER_USER: "1"
+SHIPCHECK_RUN_DEADLINE_MINUTES: "20"
+SHIPCHECK_COOKIE_SECURE: "true"
+SHIPCHECK_EXTERNAL_EXECUTION_ENABLED: "false"
+SHIPCHECK_AUTHORISED_ORIGINS: "https://a-site-you-control.example"
+SHIPCHECK_RECONCILER_ACCOUNTS: "shipcheck-reconciler@project-da95f5f4-5b98-49da-afe.iam.gserviceaccount.com"
+SHIPCHECK_RECONCILE_AUDIENCE: "https://shipcheck-service-791867869117.asia-south1.run.app"
+```
 
 ```bash
 gcloud run services update shipcheck-service \
@@ -172,13 +340,22 @@ gcloud run services update shipcheck-service \
   --service-account="$SERVICE_SA" \
   --no-allow-unauthenticated \
   --cpu=1 --memory=2Gi --max-instances=2 --concurrency=40 \
-  --set-env-vars="SHIPCHECK_GCP_PROJECT=$PROJECT,SHIPCHECK_GCP_LOCATION=$REGION,SHIPCHECK_STORAGE_BUCKET=$BUCKET,SHIPCHECK_WORKER_JOB=shipcheck-worker,SHIPCHECK_SIGNIN_MODE=invite,SHIPCHECK_MAX_ACTIVE_RUNS=1,SHIPCHECK_MAX_ACTIVE_RUNS_PER_USER=1,SHIPCHECK_RUN_DEADLINE_MINUTES=20,SHIPCHECK_COOKIE_SECURE=true" \
-  --set-secrets="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHECK_SESSION_SECRET=shipcheck-session-secret:latest" \
-  --update-env-vars="SHIPCHECK_INVITE_DIGESTS=<sha256 hashes, comma separated>"
+  --env-vars-file=service.env.yaml \
+  --set-secrets="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHECK_SESSION_SECRET=shipcheck-session-secret:latest"
 ```
+
+Secrets stay in `--set-secrets`: a secret is mounted from Secret Manager by
+reference, and no secret value appears in the environment file, in this
+document, in the repository or in a shell history.
 
 `--no-allow-unauthenticated` stays. Opening the service to the public is a
 separate decision, taken deliberately, after the checks below pass.
+
+**`SHIPCHECK_EXTERNAL_EXECUTION_ENABLED` stays `false`** until step 10 is
+actually in place and verified. While it is false the deployment tests only the
+origins in `SHIPCHECK_AUTHORISED_ORIGINS`, which is how deployment is verified
+against a site you control; a run against anything else is refused at submission
+and again by the worker after it claims the run.
 
 ## 9. Reconciliation
 
@@ -186,56 +363,129 @@ Dispatch does not depend on a request staying open, and Cloud Run gives no CPU
 after a response, so something outside must call the reconciler:
 
 ```bash
+gcloud run services add-iam-policy-binding shipcheck-service --region="$REGION" \
+  --member="serviceAccount:$SCHEDULER_SA" --role=roles/run.invoker
+
+URL=https://shipcheck-service-$PROJECT_NUMBER.$REGION.run.app
 gcloud scheduler jobs create http shipcheck-reconcile \
   --location="$REGION" \
   --schedule="*/5 * * * *" \
-  --uri="https://shipcheck-service-$PROJECT_NUMBER.$REGION.run.app/api/internal/reconcile" \
+  --uri="$URL/api/internal/reconcile" \
   --http-method=POST \
-  --oidc-service-account-email="$SERVICE_SA" \
-  --oidc-token-audience="https://shipcheck-service-$PROJECT_NUMBER.$REGION.run.app"
+  --oidc-service-account-email="$SCHEDULER_SA" \
+  --oidc-token-audience="$URL"
+```
+
+**There is no `--headers="Authorization=Bearer ..."` here, and there must not
+be.** Cloud Scheduler puts the OIDC token it mints into the `Authorization`
+header itself; an application token placed in that same header cannot be relied
+on to arrive, and putting a bearer secret into a Scheduler job's configuration
+would store a long-lived credential in a place that is neither Secret Manager
+nor rotated with the rest. An earlier draft of this runbook asked for both, and
+it would not have worked.
+
+Instead the endpoint verifies the caller's machine identity itself. The request
+carries one Google-issued ID token; Cloud Run checks that it is valid for this
+service, and the application then checks, independently:
+
+- that the token is a Google ID token, verified against Google's own keys;
+- that its audience is exactly `SHIPCHECK_RECONCILE_AUDIENCE`, so a token minted
+  for another service cannot be replayed here;
+- that its verified email is one of `SHIPCHECK_RECONCILER_ACCOUNTS`, so only the
+  reconciler's own service account is accepted — a signed-in person, even an
+  administrator, is refused.
+
+Nothing shared is involved: no password, no bearer secret, nothing that can be
+copied out of a configuration page. `SHIPCHECK_SERVICE_TOKEN` still works for a
+human operator calling the endpoint by hand with `gcloud`, which is useful when
+debugging, and is held in Secret Manager.
+
+Verify both the allowed path and the refused one:
+
+```bash
+# The scheduler's own identity: accepted.
+gcloud scheduler jobs run shipcheck-reconcile --location="$REGION"
+gcloud logging read 'resource.type=cloud_run_revision AND jsonPayload.message="reconciliation"' \
+  --limit=5 --format='value(jsonPayload)'
+
+# A signed-in person's identity: past Cloud Run's door, refused by the app.
+curl -s -o /dev/null -w '%{http_code}\n' -X POST \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  "$URL/api/internal/reconcile"     # expect 401 reconciliation_not_authorised
 ```
 
 Every five minutes costs nothing worth counting and bounds how long a stuck run
-can sit. The endpoint also needs the bearer token, so set
-`--headers="Authorization=Bearer <the service token>"` or call it from a small
-authenticated client; the OIDC token alone gets past Cloud Run's own door, not
-past the application's.
+can sit.
 
 ## 10. Network isolation
+
+This is the step that `SHIPCHECK_EXTERNAL_EXECUTION_ENABLED` waits for.
 
 The destination policy in the application refuses loopback, private ranges,
 link-local, the metadata address and internal names, before opening a page,
 when opening it, and on every request the page makes. That is defence in the
-application. Add defence in the infrastructure:
+application, and it is real, but a browser is an untrusted renderer of somebody
+else's code and should not be the only thing standing between a customer's page
+and this project's credentials.
 
 ```bash
-# A VPC with no private routes the worker could use, and egress through Cloud
-# NAT to the internet only.
+# A VPC of its own, with Private Google Access so Firestore and Cloud Storage
+# are reachable without a route to anything else private.
 gcloud compute networks create shipcheck-egress --subnet-mode=custom
-gcloud compute networks subnets create shipcheck-egress-$REGION \
-  --network=shipcheck-egress --region="$REGION" --range=10.8.0.0/28
-gcloud compute routers create shipcheck-router --network=shipcheck-egress --region="$REGION"
+gcloud compute networks subnets create "shipcheck-egress-$REGION" \
+  --network=shipcheck-egress --region="$REGION" --range=10.8.0.0/28 \
+  --enable-private-ip-google-access
+
+gcloud compute routers create shipcheck-router \
+  --network=shipcheck-egress --region="$REGION"
 gcloud compute routers nats create shipcheck-nat \
   --router=shipcheck-router --region="$REGION" \
   --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
 
 gcloud run jobs update shipcheck-worker --region="$REGION" \
-  --network=shipcheck-egress --subnet=shipcheck-egress-$REGION \
+  --network=shipcheck-egress --subnet="shipcheck-egress-$REGION" \
   --vpc-egress=all-traffic
 
-# Deny the metadata server and the private ranges from that subnet.
-gcloud compute firewall-rules create shipcheck-deny-metadata \
-  --network=shipcheck-egress --direction=EGRESS --action=DENY \
-  --destination-ranges=169.254.0.0/16 --priority=100
+# Egress rules on that subnet. These bound where the worker may reach, not
+# where a page may ask it to look: a page's own fetches go through the same
+# network stack, so they are bounded too.
 gcloud compute firewall-rules create shipcheck-deny-private \
   --network=shipcheck-egress --direction=EGRESS --action=DENY \
   --destination-ranges=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 --priority=110
 ```
 
-Firestore and Cloud Storage are reached over Private Google Access, which the
-subnet needs switched on (`--enable-private-ip-google-access`). Until this is in
-place, treat arbitrary customer URLs as not yet permitted and keep the
-deployment to sites you control.
+**What a VPC firewall rule does not do.** `169.254.169.254` is the metadata
+server, and it is *not* reached over the VPC: on Cloud Run it is served by the
+sandbox itself, and a VPC egress rule naming `169.254.0.0/16` does not
+necessarily stand between the container and it. Do not treat such a rule as
+proof of metadata isolation. What actually keeps credentials out of reach of a
+page is: the destination policy refusing that address and every private range
+before a page is opened and on each subresource; the worker running as
+`pwuser`, not root; Chromium's own sandbox being on; and the worker's identity
+holding nothing beyond Firestore and one bucket, so a token taken from it could
+read no secret and start no job.
+
+**What still needs verifying on a live deployment**, and cannot be settled here:
+
+1. that `--vpc-egress=all-traffic` is in fact applied to the job's tasks, read
+   back with `gcloud run jobs describe shipcheck-worker --region="$REGION"`;
+2. that a page served from an authorised fixture cannot reach
+   `http://169.254.169.254/computeMetadata/v1/` — test it with a fixture page
+   that tries, and read the worker's log;
+3. that a page cannot reach `10.0.0.0/8` from inside the VPC — same method;
+4. that DNS answers from inside the subnet do not resolve internal names, and
+   that a public name resolving to a private address is refused by the
+   application (it is, in `cloud-orchestration.test.ts`, but the live resolver
+   is a different resolver);
+5. that a redirect chain from an authorised origin to a private address is
+   refused at the redirect, not after it.
+
+Only when 1 to 5 have been done against a real deployment should
+`SHIPCHECK_EXTERNAL_EXECUTION_ENABLED` be set to `true`, and that is a decision
+to record, not a default to drift into.
+
+Until then the deployment tests only `SHIPCHECK_AUTHORISED_ORIGINS`, which is
+enough to verify the whole path end to end against a site you control.
 
 ## 11. Verify, in this order
 
@@ -243,54 +493,88 @@ deployment to sites you control.
 URL=https://shipcheck-service-$PROJECT_NUMBER.$REGION.run.app
 TOKEN=$(gcloud secrets versions access latest --secret=shipcheck-service-token)
 
-curl -s -o /dev/null -w '%{http_code}\n' "$URL/api/health"                      # 403: private service
-curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/api/health" | jq .
-#   expect service "shipcheck-cloud", runtime "cloud", storage naming Firestore and the bucket
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
-  "$URL/api/internal/runs"                                                       # 401 without the app token
-curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
-  -H "Authorization: Bearer $TOKEN" "$URL/api/internal/runs"                     # 200 with it
+# 1. The service is private.
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/api/health"                 # 403
 
-# Sign in as a person would, then start one run against a site you control.
-# Then watch the job:
+# 2. It is wired to the real database and the real bucket. If it answers
+#    "memory" for either, the configuration is incomplete and the service
+#    refuses to start rather than storing a report in RAM.
+curl -s -H "Authorization: Bearer $(gcloud auth print-identity-token)" "$URL/api/health" | jq .
+#    expect: service "shipcheck-cloud", runtime "cloud", runs "firestore",
+#            evidence "gcs", externalExecution "disabled"
+
+# 3. Reconciliation accepts its own machine and refuses a person (step 9).
+
+# 4. One real run, against an authorised origin, signed in as a person would be.
+#    Then watch the execution it dispatched:
 gcloud run jobs executions list --job=shipcheck-worker --region="$REGION"
 gcloud logging read \
-  'resource.type=cloud_run_job AND labels."run.googleapis.com/execution_name">""' \
-  --limit=50 --format='value(textPayload)'
+  'resource.type=cloud_run_job AND resource.labels.job_name="shipcheck-worker"' \
+  --limit=100 --format='value(textPayload)'
 ```
 
-What to look for in the worker's log, in order: `run claimed`, the engine's own
-case lines, `chromium` launching **without** any mention of an unsandboxed
-fallback, progress being published, and a clean exit. Then read the report in
-the page. If Chromium cannot start its own sandbox on Cloud Run, the remedy is
-an explicit `SHIPCHECK_BROWSER_ARGS=--no-sandbox` on that one job, recorded as a
-decision — not a silent change in the image.
+What to look for in the worker's log, in order: `run claimed`, Chromium
+launching, the engine's own case lines, progress being published, and a clean
+exit. Chromium's own sandbox stays enabled in production: a Cloud Run
+diagnostic has already shown that `chromiumSandbox: true` launches there, so
+there is no reason to weaken it and this runbook recommends no such thing.
+
+Then, in the page: the report, and a second deliberate run of the same plan
+producing a new run rather than the first one's report.
 
 ## 12. Rollback
 
 ```bash
-# The service: back to the previous revision, instantly.
-gcloud run services update-traffic shipcheck-service --region="$REGION" --to-revisions=PREVIOUS=100
+# The service: name the revision you are going back to. "PREVIOUS" is not a
+# revision name, and on a service whose traffic is already split it is not
+# well defined; read the list and name one.
+gcloud run revisions list --service=shipcheck-service --region="$REGION" \
+  --format='table(metadata.name, status.conditions[0].status, metadata.creationTimestamp)'
+gcloud run services update-traffic shipcheck-service --region="$REGION" \
+  --to-revisions="shipcheck-service-00007-abc=100"
 
-# The job: point it at the previous image.
+# The job: point it back at the previous image. An execution already running
+# keeps the image it started with; it is not migrated.
 gcloud run jobs update shipcheck-worker --region="$REGION" \
   --image="$REGION-docker.pkg.dev/$PROJECT/shipcheck/worker:<previous revision>"
 ```
 
-Run records survive a rollback; a run that was going when the service changed is
-picked up by reconciliation and timed out if its worker never finishes.
+A rollback changes code, not data. Run records, events, idempotency pointers and
+objects all survive it, and that is deliberate: a run that was going when the
+service changed is picked up by reconciliation and either finishes or is timed
+out, and a person's history is unaffected. Rolling back **does not** undo an
+index, a TTL policy or an IAM binding, and it should not: those are additive and
+the older code tolerates them.
 
-## 13. Cleanup
+Do not roll back by deleting the service, and do not delete a job while an
+execution is running — cancel the execution first:
 
 ```bash
-gcloud scheduler jobs delete shipcheck-reconcile --location="$REGION"
-gcloud run jobs delete shipcheck-worker --region="$REGION"
-gcloud run services delete shipcheck-service --region="$REGION"
-gcloud storage rm -r "gs://$BUCKET"
-gcloud firestore databases delete --database='(default)'
-gcloud artifacts docker images delete \
-  "$REGION-docker.pkg.dev/$PROJECT/shipcheck/service" --delete-tags
+gcloud run jobs executions cancel <execution-name> --region="$REGION"
 ```
+
+## 13. Decommissioning
+
+There is deliberately no copy-and-paste teardown in this runbook. An earlier
+draft ended with `gcloud firestore databases delete --database='(default)'` and
+`gcloud storage rm -r`, which would destroy the project's only Firestore
+database and every object in the bucket — including runs belonging to other
+people and anything else in that project that uses the default database. Those
+commands have been removed.
+
+If ShipCheck is genuinely to be removed from a project, do it in this order, one
+command at a time, reading the output of each:
+
+1. pause the scheduler job (`gcloud scheduler jobs pause shipcheck-reconcile`),
+   so nothing restarts while you work;
+2. wait for every execution to end, or cancel each one by name;
+3. take a copy of anything to be kept — `scripts/firestore-retention.mjs` shows
+   what belongs to ShipCheck, and the bucket holds only its own objects;
+4. remove the ShipCheck resources themselves: the scheduler job, the Cloud Run
+   job, the service, the custom role, the three service accounts;
+5. decide separately, and deliberately, what to do about the bucket, the
+   database and the images, after confirming that nothing else in the project
+   uses them.
 
 ## 14. What actually costs money
 
@@ -309,3 +593,44 @@ gcloud artifacts docker images delete \
 A budget alert does not stop spending. The limits that do are
 `SHIPCHECK_MAX_ACTIVE_RUNS`, the run deadline, the job's `--task-timeout`,
 `--max-retries=0`, and the bucket's lifecycle rule.
+
+## 15. How the Vercel frontend reaches a private backend
+
+Today the hosted page and the service are the same Cloud Run service: the
+service serves the built page, so a browser talks to one origin and there is no
+cross-origin problem and no credential anywhere in the browser beyond an
+HttpOnly cookie. Keep it that way until there is a reason not to.
+
+When the frontend does move to Vercel, the backend stays private
+(`--no-allow-unauthenticated`), and the path is:
+
+- **The browser never holds a Google credential.** Not an ID token, not a
+  service-account key, not an API key. Anything in a browser is public, and a
+  `VITE_` variable is compiled into the bundle.
+- **A Vercel function in front.** The browser calls the Vercel app's own
+  `/api/*`; a server-side function mints a Google ID token for the Cloud Run
+  service's audience and forwards the request with it. The function also
+  forwards the person's own ShipCheck session cookie, so the backend still
+  decides whose run is whose — the Google token proves which *machine* may
+  knock, the cookie proves which *person* is asking, and the backend needs both.
+- **How the function gets its token, without a key.** Vercel's OIDC token for
+  the deployment is exchanged, through Workload Identity Federation, for a
+  short-lived Google credential. Create a workload identity pool and provider
+  for Vercel's issuer, allow only this project's deployments, and let that
+  identity impersonate a *fourth*, read-nothing service account whose only
+  access is `roles/run.invoker` on the service. No key file is created and
+  nothing long-lived is stored in Vercel.
+- **The fallback, if federation is not set up**, is a service-account key in a
+  Vercel environment variable. It is a long-lived credential in a third party's
+  store; if it is used it must be scoped to invoker-only, rotated, and recorded
+  as a known weakness. Prefer federation.
+- **Cookies across two origins.** The session cookie must be issued for a domain
+  that covers both, or the backend must be reached through a path on the Vercel
+  domain (a rewrite), which is simpler and keeps the cookie first-party. With a
+  rewrite, keep `SameSite=Lax`; with two real origins, `SameSite=None; Secure`
+  is required, and the CSRF double-submit check matters more, not less.
+- **Nothing about this changes the execution gate.** A Vercel frontend does not
+  make `SHIPCHECK_EXTERNAL_EXECUTION_ENABLED=true` any safer.
+
+The full dashboard this frontend will carry is Task 6's work and is deliberately
+not implemented here.

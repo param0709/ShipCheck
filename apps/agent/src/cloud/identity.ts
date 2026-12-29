@@ -157,3 +157,76 @@ export function noIdentityVerifier(): IdentityVerifier {
     verify: async () => null,
   };
 }
+
+/**
+ * A machine caller: Cloud Scheduler, or anything else Google issues an
+ * identity token to.
+ *
+ * Cloud Scheduler sets the `Authorization` header itself when OIDC is
+ * configured, so an application bearer token cannot travel beside it. The
+ * answer is not a second header but a second, independent check: the service
+ * verifies the token with Google, insists on the audience it was issued for,
+ * and accepts only service accounts named in its own configuration. Cloud
+ * Run's own `--no-allow-unauthenticated` check still happens first; this is
+ * the application's, and it holds even if the ingress setting ever changes.
+ *
+ * No secret is placed in the scheduler's configuration, and no ordinary user
+ * can reach it: an end-user session is not a service account.
+ */
+export interface MachineVerifier {
+  /** The caller's service-account address, or null. */
+  verify(credential: string): Promise<string | null>;
+  describe(): string;
+}
+
+export function machineVerifier(options: {
+  readonly audience: string;
+  readonly allowed: readonly string[];
+  readonly verify?: (
+    credential: string,
+    audience: string,
+  ) => Promise<{ readonly email?: string; readonly emailVerified?: boolean } | null>;
+}): MachineVerifier {
+  const allowed = options.allowed.map((entry) => entry.trim().toLowerCase()).filter((entry) => entry !== "");
+  return {
+    describe: () =>
+      allowed.length === 0
+        ? "no machine caller is configured, so only the service token is accepted"
+        : `${String(allowed.length)} service account(s) for audience ${options.audience}`,
+    verify: async (credential) => {
+      if (allowed.length === 0 || credential === "") return null;
+      let payload: { email?: string; emailVerified?: boolean } | null = null;
+      if (options.verify !== undefined) {
+        payload = await options.verify(credential, options.audience);
+      } else {
+        try {
+          const { OAuth2Client } = await import("google-auth-library");
+          const client = new OAuth2Client();
+          const ticket = await client.verifyIdToken({
+            idToken: credential,
+            audience: options.audience,
+          });
+          const claims = ticket.getPayload();
+          payload =
+            claims === undefined
+              ? null
+              : { email: claims.email ?? "", emailVerified: claims.email_verified ?? false };
+        } catch {
+          return null;
+        }
+      }
+      if (payload === null) return null;
+      const email = (payload.email ?? "").trim().toLowerCase();
+      if (email === "" || payload.emailVerified !== true) return null;
+      return allowed.includes(email) ? email : null;
+    },
+  };
+}
+
+/** A deployment with no machine caller configured refuses every one of them. */
+export function noMachineVerifier(): MachineVerifier {
+  return {
+    describe: () => "no machine caller is configured, so only the service token is accepted",
+    verify: async () => null,
+  };
+}

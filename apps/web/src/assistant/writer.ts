@@ -1,5 +1,7 @@
 import { checkAnswer } from "@shipcheck/intelligence";
 
+import { writeHeaders } from "../run/cloud-transport.js";
+
 /**
  * The browser's half of the written answer. It posts this project's records
  * to ShipCheck's own endpoint, which holds the API keys; no key is in this
@@ -50,9 +52,21 @@ export async function writeAnswer(request: {
   readonly question: string;
   readonly records: string;
   readonly allowedIds: readonly string[];
+  /**
+   * The person's own approval for this project's records to be sent. Without
+   * it nothing is sent at all: the hosted service refuses the call, and so
+   * does this function.
+   */
+  readonly consent: boolean;
   readonly endpoint?: string;
   readonly fetchImpl?: typeof fetch;
 }): Promise<WrittenAnswer> {
+  if (!request.consent) {
+    return {
+      kind: "unavailable",
+      reason: "Nothing is sent to a model provider without your approval.",
+    };
+  }
   const call = request.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => {
@@ -63,8 +77,14 @@ export async function writeAnswer(request: {
   try {
     const response = await call(request.endpoint ?? "/api/assistant", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ question: request.question, records: request.records }),
+      // The hosted service checks the CSRF token on every write; the Vercel
+      // function ignores the extra header. One request shape serves both.
+      headers: writeHeaders(),
+      body: JSON.stringify({
+        question: request.question,
+        records: request.records,
+        consent: true,
+      }),
       signal: controller.signal,
     });
     if (!response.ok && response.status >= 500) {

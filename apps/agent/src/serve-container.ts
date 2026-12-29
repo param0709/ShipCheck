@@ -6,11 +6,14 @@ import { createLogger } from "./logging.js";
 import { checkModelAssets } from "./model-assets.js";
 import { buildCloudServices } from "./cloud/wiring.js";
 import { Orchestrator } from "./cloud/orchestrator.js";
+import { parseAuthorisedOrigins } from "./cloud/destination.js";
 import {
   googleIdentityVerifier,
   inviteCodeVerifier,
   noIdentityVerifier,
   type IdentityVerifier,
+  machineVerifier,
+  noMachineVerifier,
 } from "./cloud/identity.js";
 
 /**
@@ -56,7 +59,19 @@ async function main(): Promise<void> {
   // runs in memory and can dispatch nothing, which it says plainly rather
   // than quietly running a browser in this process.
   const services = await buildCloudServices(env, log);
+  // Who this deployment may test. Closed until its own network isolation has
+  // been verified; the authorised origins are how it is verified meanwhile.
+  const policy = {
+    externalExecutionEnabled: env.SHIPCHECK_EXTERNAL_EXECUTION_ENABLED,
+    authorisedOrigins: parseAuthorisedOrigins(env.SHIPCHECK_AUTHORISED_ORIGINS),
+  };
+  if (!policy.externalExecutionEnabled) {
+    log.warn("external execution is disabled on this deployment", {
+      authorisedOrigins: policy.authorisedOrigins.length,
+    });
+  }
   const orchestrator = new Orchestrator({
+    policy,
     runs: services.runs,
     evidence: services.evidence,
     dispatcher: services.dispatcher,
@@ -84,6 +99,16 @@ async function main(): Promise<void> {
       sessionHours: env.SHIPCHECK_SESSION_HOURS,
       cookieSecure: env.SHIPCHECK_COOKIE_SECURE !== "false",
       log,
+      // Reconciliation: a scheduler's own identity token, verified here, or
+      // the service token for an operator who holds it.
+      machine:
+        env.SHIPCHECK_RECONCILER_ACCOUNTS === ""
+          ? noMachineVerifier()
+          : machineVerifier({
+              audience: env.SHIPCHECK_RECONCILE_AUDIENCE ?? env.SHIPCHECK_IDENTITY_AUDIENCE ?? "",
+              allowed: env.SHIPCHECK_RECONCILER_ACCOUNTS.split(","),
+            }),
+      serviceToken: env.SHIPCHECK_SERVICE_TOKEN,
       providers: {
         geminiKey: process.env["GEMINI_API_KEY"] ?? "",
         ...(process.env["GEMINI_MODEL"] === undefined ? {} : { geminiModel: process.env["GEMINI_MODEL"] }),
@@ -117,6 +142,9 @@ async function main(): Promise<void> {
       },
       storage: services.describe(),
       signIn: identity.describe(),
+      externalExecution: policy.externalExecutionEnabled
+        ? "enabled"
+        : `disabled — ${String(policy.authorisedOrigins.length)} authorised origin(s)`,
       limits: [
         `${String(env.SHIPCHECK_MAX_ACTIVE_RUNS)} run at a time across this deployment`,
         "publicly reachable http and https sites only",

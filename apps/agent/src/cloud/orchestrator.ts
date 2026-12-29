@@ -4,9 +4,15 @@ import type { Progress, RunEvent } from "@shipcheck/core";
 
 import type { Logger } from "../logging.js";
 import { startRunSchema } from "../run-service.js";
-import { checkDestination, type DestinationRefusal } from "./destination.js";
+import {
+  checkDestination,
+  checkExecutionPolicy,
+  type DestinationRefusal,
+  type ExecutionPolicy,
+} from "./destination.js";
 import type { JobDispatcher } from "./dispatcher.js";
 import type { EvidenceStore } from "./evidence-store.js";
+import { utf8Bytes } from "./limits.js";
 import { isTerminal, type RunState } from "./lifecycle.js";
 import { newRunId, type ExecutionRequest, type RunRecord, type RunStore } from "./run-store.js";
 
@@ -33,6 +39,24 @@ export interface OrchestratorLimits {
   readonly maxDispatchAttempts: number;
   /** Events kept per run, and the most returned in one read. */
   readonly eventPageSize: number;
+  /**
+   * How long a claimed run may go without a word from its worker before the
+   * worker is presumed gone. The worker publishes progress every poll, so this
+   * is many polls, not one.
+   */
+  readonly workerSilenceMs: number;
+}
+
+/** What one reconciliation sweep did. Every field is a count of real moves. */
+export interface ReconcileReport {
+  readonly queued: number;
+  readonly dispatched: number;
+  readonly requeued: number;
+  readonly timedOut: number;
+  readonly failed: number;
+  readonly cancelled: number;
+  readonly abandonedWorkers: number;
+  readonly capacityReleased: number;
 }
 
 /**
@@ -49,12 +73,19 @@ export const DEFAULT_LIMITS: OrchestratorLimits = {
   dispatchGraceMs: 3 * 60 * 1000,
   maxDispatchAttempts: 2,
   eventPageSize: 200,
+  workerSilenceMs: 3 * 60 * 1000,
 };
 
 export interface SubmitInput {
   readonly ownerId: string;
   /** The caller's key for this submission. A retry carries the same one. */
   readonly idempotencyKey?: string;
+  /**
+   * The page's identifier for this deliberate attempt. Two presses of the
+   * same button carry the same one, so the second is a duplicate; testing the
+   * same site again tomorrow carries a new one, so it is a new run.
+   */
+  readonly attempt?: string;
   readonly request: unknown;
 }
 
@@ -71,6 +102,7 @@ export class Orchestrator {
   readonly #log: Logger;
   readonly #limits: OrchestratorLimits;
   readonly #resolve: ((hostname: string) => Promise<readonly string[]>) | undefined;
+  readonly #policy: ExecutionPolicy;
 
   constructor(options: {
     readonly runs: RunStore;
@@ -79,6 +111,11 @@ export class Orchestrator {
     readonly log: Logger;
     readonly limits?: Partial<OrchestratorLimits>;
     readonly resolve?: (hostname: string) => Promise<readonly string[]>;
+    /**
+     * Whether this deployment may test addresses of its own choosing, and
+     * which origins it is authorised for while it may not. Closed by default.
+     */
+    readonly policy?: ExecutionPolicy;
   }) {
     this.#runs = options.runs;
     this.#dispatcher = options.dispatcher;
@@ -86,10 +123,15 @@ export class Orchestrator {
     this.#log = options.log;
     this.#limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) };
     this.#resolve = options.resolve;
+    this.#policy = options.policy ?? { externalExecutionEnabled: false, authorisedOrigins: [] };
   }
 
   get limits(): OrchestratorLimits {
     return this.#limits;
+  }
+
+  get policy(): ExecutionPolicy {
+    return this.#policy;
   }
 
   /**
@@ -116,33 +158,20 @@ export class Orchestrator {
       return { kind: "invalid", detail: "The address does not match the approved origin." };
     }
 
+    // The deployment's own gate comes first: it is a question about this
+    // deployment, not about the address, and it needs no lookup.
+    const gated = checkExecutionPolicy(request.origin, this.#policy);
+    if (gated !== null) return { kind: "refused_destination", refusal: gated };
+
     const refusal = await (this.#resolve === undefined
       ? checkDestination(request.origin)
       : checkDestination(request.origin, this.#resolve));
     if (refusal !== null) return { kind: "refused_destination", refusal };
 
-    const key = input.idempotencyKey ?? fingerprint(input.ownerId, request);
-    const existing = await this.#runs.listByOwner(input.ownerId, 20);
-    const duplicate = existing.find((record) => record.idempotencyKey === key);
-    if (duplicate !== undefined) return { kind: "accepted", record: duplicate, duplicate: true };
-
-    const mine = existing.filter((record) => !isTerminal(record.state));
-    if (mine.length >= this.#limits.maxActiveRunsPerUser) {
-      return {
-        kind: "busy",
-        detail: "You already have a run going. Wait for it to finish, or stop it first.",
-      };
-    }
-    // One execution at a time across the platform, to start with: a Cloud Run
-    // service instance limit does not limit jobs the service launches, so the
-    // limit has to be kept here.
-    const everyone = await this.#runs.active(this.#limits.maxActiveRuns + 1);
-    if (everyone.length >= this.#limits.maxActiveRuns) {
-      return {
-        kind: "busy",
-        detail: "ShipCheck is already testing a site. Runs are queued one at a time while the trial budget lasts.",
-      };
-    }
+    // The key a retry of this very submission carries. A deliberate new run
+    // carries a new one, which is why the page sends an attempt identifier and
+    // the fingerprint below includes it.
+    const key = input.idempotencyKey ?? fingerprint(input.ownerId, request, input.attempt);
 
     // A plan of many cases can be larger than a database document allows, so
     // anything above the limit goes to the private bucket and the record keeps
@@ -150,7 +179,9 @@ export class Orchestrator {
     const serialised = JSON.stringify(request);
     const runId = newRunId();
     let requestRef: string | null = null;
-    if (serialised.length > REQUEST_INLINE_LIMIT) {
+    // Bytes, as the database counts them: a plan whose titles are in a
+    // non-Latin script is longer in UTF-8 than its character count suggests.
+    if (utf8Bytes(serialised) > REQUEST_INLINE_LIMIT) {
       const stored = await this.#evidence.put({
         runId,
         kind: "request",
@@ -161,18 +192,34 @@ export class Orchestrator {
       requestRef = stored.ref;
     }
 
-    const submitted = await this.#runs.submit({
-      runId,
-      ownerId: input.ownerId,
-      idempotencyKey: key,
-      request,
-      requestRef,
-      deadlineMs: this.#limits.runDeadlineMs,
-    });
-    if (!submitted.created) return { kind: "accepted", record: submitted.record, duplicate: true };
+    // Admission is one atomic step: capacity recovery, both limits, this
+    // owner's idempotency key, the record and its hold on capacity. Two
+    // instances cannot each decide there was room.
+    const admitted = await this.#runs.admit(
+      {
+        runId,
+        ownerId: input.ownerId,
+        idempotencyKey: key,
+        request,
+        requestRef,
+        deadlineMs: this.#limits.runDeadlineMs,
+      },
+      { maxActiveRuns: this.#limits.maxActiveRuns, maxActiveRunsPerUser: this.#limits.maxActiveRunsPerUser },
+    );
+    if (admitted.kind === "busy") {
+      // The request never became a run, so anything written for it is litter.
+      if (requestRef !== null) await this.#evidence.deleteRun(runId).catch(() => 0);
+      return { kind: "busy", detail: admitted.detail };
+    }
+    if (admitted.kind === "duplicate") {
+      if (requestRef !== null && admitted.record.runId !== runId) {
+        await this.#evidence.deleteRun(runId).catch(() => 0);
+      }
+      return { kind: "accepted", record: admitted.record, duplicate: true };
+    }
 
-    const queued = await this.#runs.transition(submitted.record.runId, ["created"], "queued");
-    const record = queued ?? submitted.record;
+    const queued = await this.#runs.transition(admitted.record.runId, ["created"], "queued");
+    const record = queued ?? admitted.record;
     this.#log.info("run accepted", { runId: record.runId, state: record.state });
 
     // Dispatch happens now, but the run does not depend on this request staying
@@ -201,14 +248,29 @@ export class Orchestrator {
         operation: outcome.operationName,
         execution: outcome.executionName,
       });
-      return await this.#runs.transition(runId, ["dispatching"], "dispatching", {
+      // The worker may have claimed the run before this answer arrived, so the
+      // names are recorded on whichever state the run is in now. Without this
+      // the execution name would be lost and cancellation could not reach the
+      // platform.
+      const names = {
         dispatch: {
           attempts,
           operationName: outcome.operationName,
           executionName: outcome.executionName,
           lastError: null,
         },
-      });
+      };
+      // Each move keeps the run in the state it is already in: this writes the
+      // names down, it does not advance the run. Only a worker's claim does
+      // that.
+      const recorded =
+        (await this.#runs.transition(runId, ["dispatching"], "dispatching", names)) ??
+        (await this.#runs.transition(runId, ["running"], "running", names)) ??
+        (await this.#runs.transition(runId, ["cancellation_requested"], "cancellation_requested", names));
+      if (recorded !== null) return recorded;
+      // The run has already ended, or moved somewhere the names cannot be
+      // written. The record is read back so the caller sees the truth.
+      return await this.#runs.get(runId);
     }
 
     if (outcome.ambiguous) {
@@ -288,38 +350,129 @@ export class Orchestrator {
   }
 
   /**
-   * Brings stale runs to an honest end. This is the part that cannot depend on
-   * a request staying open, so it runs from an authenticated endpoint that a
-   * scheduler calls; the runbook says how to set that up.
+   * Brings every kind of stuck run to an honest end, in bounded work.
+   *
+   * This cannot depend on a request staying open — Cloud Run gives no CPU
+   * after a response — so it runs from an authenticated endpoint a scheduler
+   * calls. Each sweep handles one situation, each is bounded by the store's
+   * own page size, and each move is a transition from the state the record is
+   * actually in, so a worker that wakes up at the same moment simply loses.
    */
-  async reconcile(now = new Date()): Promise<{ readonly timedOut: number; readonly requeued: number }> {
-    let timedOut = 0;
-    let requeued = 0;
+  async reconcile(now = new Date()): Promise<ReconcileReport> {
+    const report = {
+      queued: 0,
+      dispatched: 0,
+      requeued: 0,
+      timedOut: 0,
+      failed: 0,
+      cancelled: 0,
+      abandonedWorkers: 0,
+      capacityReleased: 0,
+    };
+
+    // 1. Past the deadline, whatever it was doing. Capacity is released by the
+    //    terminal transition itself.
     for (const record of await this.#runs.stale(now, 50)) {
-      const ended = await this.#runs.transition(
-        record.runId,
-        [record.state as RunState],
-        "timed_out",
-        { failureReason: "The run passed its deadline before it finished." },
-      );
-      if (ended !== null) timedOut += 1;
+      const ended = await this.#runs.transition(record.runId, [record.state as RunState], "timed_out", {
+        failureReason: "The run passed its deadline before it finished.",
+      });
+      if (ended !== null) report.timedOut += 1;
     }
-    // A run that was dispatched but never claimed: the worker never started.
-    const unclaimed = await this.unclaimed(now);
-    for (const record of unclaimed) {
-      if (record.dispatch.attempts >= this.#limits.maxDispatchAttempts) {
-        await this.#runs.transition(record.runId, ["dispatching"], "failed", {
-          failureReason: "No worker ever started for this run.",
-        });
-        continue;
-      }
-      const back = await this.#runs.transition(record.runId, ["dispatching"], "queued");
-      if (back !== null) {
-        requeued += 1;
-        await this.dispatch(record.runId);
+
+    for (const record of await this.#runs.active(100)) {
+      const idleMs = now.getTime() - Date.parse(record.updatedAt);
+      switch (record.state) {
+        case "created": {
+          // Created but never queued: the instance died between the two.
+          const queued = await this.#runs.transition(record.runId, ["created"], "queued");
+          if (queued !== null) {
+            report.queued += 1;
+            const started = await this.dispatch(record.runId);
+            if (started !== null) report.dispatched += 1;
+          }
+          break;
+        }
+        case "queued": {
+          // Queued but never dispatched, or sent back after a refusal.
+          if (idleMs < this.#limits.dispatchGraceMs) break;
+          if (record.dispatch.attempts >= this.#limits.maxDispatchAttempts) {
+            const failed = await this.#runs.transition(record.runId, ["queued"], "failed", {
+              failureReason: `A worker could not be started for this run. ${record.dispatch.lastError ?? ""}`.trim(),
+            });
+            if (failed !== null) report.failed += 1;
+            break;
+          }
+          const started = await this.dispatch(record.runId);
+          if (started !== null) report.dispatched += 1;
+          break;
+        }
+        case "dispatching": {
+          // Either the answer never came back, or it came back and no worker
+          // ever appeared. Both look the same from here, and both are bounded.
+          if (record.claim !== null || idleMs < this.#limits.dispatchGraceMs) break;
+          if (record.dispatch.attempts >= this.#limits.maxDispatchAttempts) {
+            const failed = await this.#runs.transition(record.runId, ["dispatching"], "failed", {
+              failureReason: "No worker ever started for this run.",
+            });
+            if (failed !== null) report.failed += 1;
+            break;
+          }
+          const back = await this.#runs.transition(record.runId, ["dispatching"], "queued");
+          if (back !== null) {
+            report.requeued += 1;
+            const started = await this.dispatch(record.runId);
+            if (started !== null) report.dispatched += 1;
+          }
+          break;
+        }
+        case "running": {
+          // A worker that stopped reporting. Its fencing token is already
+          // retired by this move: a straggler cannot publish a result or
+          // evidence over an ended run.
+          if (idleMs < this.#limits.workerSilenceMs) break;
+          const ended = await this.#runs.transition(record.runId, ["running"], "failed", {
+            failureReason:
+              record.claim === null
+                ? "This run was marked running but no worker ever held it."
+                : "The worker carrying out this run stopped reporting.",
+          });
+          if (ended !== null) {
+            report.abandonedWorkers += 1;
+            report.failed += 1;
+            if (record.dispatch.executionName !== null) {
+              void this.#dispatcher.cancel(record.dispatch.executionName);
+            }
+          }
+          break;
+        }
+        case "cancellation_requested": {
+          // Nobody is left to notice the request, so it is honoured here.
+          const nobodyThere = record.claim === null || idleMs >= this.#limits.workerSilenceMs;
+          if (!nobodyThere) break;
+          const ended = await this.#runs.transition(
+            record.runId,
+            ["cancellation_requested"],
+            "cancelled",
+          );
+          if (ended !== null) report.cancelled += 1;
+          break;
+        }
+        default:
+          break;
       }
     }
-    return { timedOut, requeued };
+
+    // 2. Holds on capacity whose run is gone, finished or past its deadline.
+    //    The ordinary case is released by the terminal write itself; this is
+    //    for the crash between the two.
+    report.capacityReleased = await this.#runs.recoverCapacity(now);
+    if (
+      report.timedOut + report.failed + report.cancelled + report.requeued + report.capacityReleased >
+      0
+    ) {
+      this.#log.info("reconciliation", { ...report });
+    }
+    return report;
   }
 
   /** Dispatched long enough ago that a worker should have claimed it by now. */
@@ -341,8 +494,12 @@ export class Orchestrator {
   ): Promise<{ readonly body: Buffer; readonly contentType: string } | null> {
     const record = await this.owned(runId, ownerId);
     if (record === null) return null;
-    // The reference must belong to this run: a client cannot name another's.
-    if (!ref.includes(`runs/${runId}/`)) return null;
+    // The reference must belong to this run. Compared against the prefix the
+    // store itself spells, and anchored to the start, so a reference that
+    // merely mentions this run somewhere in it cannot reach another's object.
+    const mine = this.#evidence.refFor(runId, "snapshot", "x");
+    const prefix = mine.slice(0, mine.lastIndexOf("/snapshot/") + 1);
+    if (!ref.startsWith(prefix)) return null;
     return this.#evidence.get(ref);
   }
 
@@ -385,15 +542,28 @@ export class Orchestrator {
     return {
       dispatcher: this.#dispatcher.describe(),
       limits: this.#limits,
+      externalExecution: this.#policy.externalExecutionEnabled ? "enabled" : "disabled",
+      authorisedOrigins: this.#policy.authorisedOrigins.length,
     };
   }
 }
 
 /** A stable key for a submission, so a retry of the same run is not a new one. */
-export function fingerprint(ownerId: string, request: ExecutionRequest): string {
+export function fingerprint(ownerId: string, request: ExecutionRequest, attempt?: string): string {
   return createHash("sha256")
     .update(ownerId)
-    .update(JSON.stringify([request.origin, request.envelope, request.cases, request.requirements]))
+    .update(attempt ?? "")
+    .update(
+      JSON.stringify([
+        request.origin,
+        request.envelope,
+        request.cases,
+        request.requirements,
+        // Consent is part of what was asked for: the same plan with consent
+        // given is not the same submission as one without it.
+        request.allowModelPlanning,
+      ]),
+    )
     .digest("hex")
     .slice(0, 32);
 }

@@ -36,8 +36,12 @@ export {
   type RunState,
 } from "./cloud/lifecycle.js";
 export {
+  IDEMPOTENCY_RETENTION_MS,
   InMemoryRunStore,
   newRunId,
+  type Admission,
+  type AdmissionLimits,
+  type Reservation,
   type ClaimedRun,
   type ExecutionRequest,
   type NewRun,

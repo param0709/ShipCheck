@@ -103,6 +103,7 @@ steps:
             --tmpfs /tmp --tmpfs /home/pwuser \
             --volume /workspace/scripts:/verify:ro \
             "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
+            --env SHIPCHECK_IMAGE_ROOT=/app \
             node /verify/image-verify.mjs "$$target"
         done
 
@@ -128,6 +129,30 @@ steps:
               if(!isRestrictedHostname('metadata.google.internal')){console.error('the metadata name is not refused');process.exit(1)}
               console.log('restricted destinations refused: '+bad.join(' '));
             })"
+
+  # Nothing that looks like a credential may be in a published image. The
+  # .dockerignore and .gcloudignore are meant to keep them out; this checks the
+  # result rather than trusting the intent.
+  - id: check-no-credentials
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        for target in service worker; do
+          echo "--- scanning $$target"
+          found=$(docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
+            --entrypoint sh \
+            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
+            -c 'find /app -maxdepth 4 \( -name ".env" -o -name ".env.*" -o -name "*.pem" -o -name "*.key" -o -name "*-key.json" -o -name "service-account*.json" -o -name ".git" -o -name "*.pdf" \) -not -name "*.example" -print 2>/dev/null | head -40')
+          if [ -n "$$found" ]; then
+            echo "credential-shaped files in the $$target image:" >&2
+            echo "$$found" >&2
+            exit 1
+          fi
+          echo "none found in $$target"
+        done
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:${_REVISION}

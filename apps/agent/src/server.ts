@@ -101,6 +101,10 @@ export function buildServer(input: number | ServerOptions): LocalServer {
         url === "/api/intent" ||
         url === "/api/assistant";
       if (browserRoute) return;
+      // Reconciliation is called by a scheduler, which sets `Authorization`
+      // to its own identity token and leaves no room for the service token.
+      // The route verifies that identity itself, so it is let through to do so.
+      if (url === "/api/internal/reconcile") return;
       // The page itself has to load before anyone can sign in. The deployment
       // is still private: Cloud Run's own IAM decides who reaches this service
       // at all, and nothing here grants access to a run.

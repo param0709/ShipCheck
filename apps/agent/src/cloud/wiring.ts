@@ -45,6 +45,25 @@ export class UnconfiguredDispatcher implements JobDispatcher {
   }
 }
 
+/**
+ * A cloud deployment that is half configured. Named rather than guessed at,
+ * and never quietly replaced with something that works only in this process.
+ */
+export class MisconfiguredCloud extends Error {
+  constructor(missing: string) {
+    super(
+      `This deployment has a Google Cloud project configured but no ${missing}. ` +
+        "A cloud run is carried out in another container, which cannot read anything " +
+        "held in this process's memory, so ShipCheck will not start half configured.",
+    );
+    this.name = "MisconfiguredCloud";
+  }
+}
+
+function blankToUndefined(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === "" ? undefined : value.trim();
+}
+
 export async function buildCloudServices(
   env: Pick<
     ServiceEnv,
@@ -57,8 +76,12 @@ export async function buildCloudServices(
   >,
   log: Logger,
 ): Promise<CloudServices> {
-  const project = env.SHIPCHECK_GCP_PROJECT;
-  const bucket = env.SHIPCHECK_STORAGE_BUCKET;
+  // A blank value counts as absent, and a blank bucket beside a real project
+  // counts as missing rather than as an empty bucket name: an environment file
+  // makes an empty string easy to write, and the difference between "unset"
+  // and "set to nothing" must not decide where a person's report is stored.
+  const project = blankToUndefined(env.SHIPCHECK_GCP_PROJECT);
+  const bucket = blankToUndefined(env.SHIPCHECK_STORAGE_BUCKET);
   if (project === undefined) {
     const runs = new InMemoryRunStore();
     const evidence = new InMemoryEvidenceStore();
@@ -73,21 +96,25 @@ export async function buildCloudServices(
     };
   }
 
+  // A cloud project with no bucket is not a working deployment: a worker in
+  // another container cannot read a request or publish evidence to this
+  // process's memory. Refusing to start says so once, loudly, instead of
+  // serving a deployment that fails per run.
+  if (bucket === undefined) throw new MisconfiguredCloud("SHIPCHECK_STORAGE_BUCKET");
+
   const firestore = await openFirestore(project, env.SHIPCHECK_FIRESTORE_DATABASE);
   const runs = new FirestoreRunStore(firestore);
-  const evidence =
-    bucket === undefined
-      ? new InMemoryEvidenceStore()
-      : new CloudStorageEvidenceStore(await openBucket(bucket), bucket, env.SHIPCHECK_EVIDENCE_RETENTION_DAYS);
+  const evidence = new CloudStorageEvidenceStore(
+    await openBucket(bucket),
+    bucket,
+    env.SHIPCHECK_EVIDENCE_RETENTION_DAYS,
+  );
   const dispatcher = new CloudRunJobDispatcher({
     project,
     location: env.SHIPCHECK_GCP_LOCATION,
     job: env.SHIPCHECK_WORKER_JOB,
     log,
   });
-  if (bucket === undefined) {
-    log.warn("no storage bucket is configured, so large snapshots and evidence cannot be stored");
-  }
   return {
     mode: "cloud",
     runs,
@@ -95,7 +122,7 @@ export async function buildCloudServices(
     dispatcher,
     describe: () => ({
       runStore: `firestore ${env.SHIPCHECK_FIRESTORE_DATABASE} in project ${project}`,
-      evidenceStore: bucket === undefined ? "memory (no bucket configured)" : `gs://${bucket}`,
+      evidenceStore: `gs://${bucket}`,
       dispatcher: dispatcher.describe(),
       retentionDays: env.SHIPCHECK_EVIDENCE_RETENTION_DAYS,
     }),
@@ -113,16 +140,18 @@ export async function buildWorkerServices(
   >,
   log: Logger,
 ): Promise<{ readonly runs: RunStore; readonly evidence: EvidenceStore } | null> {
-  const project = env.SHIPCHECK_GCP_PROJECT;
+  const project = blankToUndefined(env.SHIPCHECK_GCP_PROJECT);
   if (project === undefined) return null;
+  const bucket = blankToUndefined(env.SHIPCHECK_STORAGE_BUCKET);
+  if (bucket === undefined) throw new MisconfiguredCloud("SHIPCHECK_STORAGE_BUCKET");
   const firestore = await openFirestore(project, env.SHIPCHECK_FIRESTORE_DATABASE);
-  const bucket = env.SHIPCHECK_STORAGE_BUCKET;
   void log;
   return {
     runs: new FirestoreRunStore(firestore),
-    evidence:
-      bucket === undefined
-        ? new InMemoryEvidenceStore()
-        : new CloudStorageEvidenceStore(await openBucket(bucket), bucket, env.SHIPCHECK_EVIDENCE_RETENTION_DAYS),
+    evidence: new CloudStorageEvidenceStore(
+      await openBucket(bucket),
+      bucket,
+      env.SHIPCHECK_EVIDENCE_RETENTION_DAYS,
+    ),
   };
 }

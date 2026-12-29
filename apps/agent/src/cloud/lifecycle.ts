@@ -55,10 +55,15 @@ const ALLOWED: Readonly<Record<RunState, readonly RunState[]>> = {
   // while what the platform called this attempt is written down, which is a
   // change to the record rather than to the run's state.
   dispatching: ["dispatching", "running", "queued", "cancellation_requested", "cancelled", "failed", "timed_out"],
-  running: ["cancellation_requested", "completed", "failed", "timed_out"],
+  // "running" to itself records what the platform called this execution, when
+  // the worker claimed the run before the dispatch answer came back. It is a
+  // change to the record, not to the run's state.
+  running: ["running", "cancellation_requested", "completed", "failed", "timed_out"],
   // A worker that has already finished may report after a cancellation was
   // asked for: the run still ends, and it ends as cancelled.
-  cancellation_requested: ["cancelled", "completed", "failed", "timed_out"],
+  // Itself, so that a dispatch answer arriving after a cancellation request
+  // can still record the execution name the platform must be told about.
+  cancellation_requested: ["cancellation_requested", "cancelled", "completed", "failed", "timed_out"],
   cancelled: [],
   completed: [],
   failed: [],

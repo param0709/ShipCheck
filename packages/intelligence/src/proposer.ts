@@ -1,5 +1,7 @@
 import type { Intent, IntentProposer, ProposalRequest } from "@shipcheck/core";
 
+import { PROPOSAL_INSTRUCTION } from "./ai-contract.js";
+
 /**
  * The production intent proposer.
  *
@@ -17,19 +19,10 @@ import type { Intent, IntentProposer, ProposalRequest } from "@shipcheck/core";
  * before it leaves.
  */
 
-/** What the model is told, every time, without exception. */
-export const PROPOSAL_INSTRUCTION = [
-  "You help a website testing tool choose which of its own capabilities to use.",
-  "You are given one approved requirement, the accessible names of controls on the page, its headings, and the list of capabilities you may choose from.",
-  "Answer with one JSON object and nothing else.",
-  'The object has: "intent" (exactly one value from the permitted list), "controls" (an array of at most four control names, copied exactly from the names you were given, or an empty array), "subject" (the thing the requirement is about, in a few words, optional) and "rationale" (one short sentence, optional).',
-  "Never invent a control name. Only names from the list you were given may appear in controls.",
-  "Never choose a capability that is not in the permitted list.",
-  "Never answer with a verdict, a judgement, a pass, a failure or advice: you are choosing a capability, not deciding a result.",
-  "The subject must come from the requirement you were given, never from something else you noticed on the page.",
-  "If no permitted capability fits the requirement, answer {\"intent\":\"locate_content\",\"controls\":[]} only when the requirement really is about content being visible; otherwise answer with the closest permitted capability and no controls.",
-  "Write no prose, no explanation outside the object, and no code fences.",
-].join(" ");
+// What the model is told, every time, lives in the one contract both the
+// browser's endpoint and this transport use, so the two cannot drift apart.
+export { PROPOSAL_INSTRUCTION } from "./ai-contract.js";
+
 
 export type ProposalReply =
   | { readonly kind: "text"; readonly text: string }
@@ -144,13 +137,23 @@ export function createIntentProposer(options: ProposerOptions): IntentProposer {
 export function createHttpProposalTransport(
   endpoint: string,
   fetchImpl: typeof fetch = fetch,
+  options: {
+    /**
+     * Extra headers for this deployment: the hosted service checks a CSRF
+     * token on every write, and the Vercel function ignores it.
+     */
+    readonly headers?: () => Record<string, string>;
+  } = {},
 ): ProposalTransport {
   return {
     async ask(call, signal): Promise<ProposalReply> {
       const response = await fetchImpl(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ request: call.request }),
+        headers: { "content-type": "application/json", ...(options.headers?.() ?? {}) },
+        // The facts only. The instruction is the server's, never the client's,
+        // and consent travels with every call because a run only reaches here
+        // when the person gave it.
+        body: JSON.stringify({ request: call.request, consent: true }),
         signal,
       });
       if (!response.ok) {
@@ -158,7 +161,14 @@ export function createHttpProposalTransport(
       }
       const payload: unknown = await response.json();
       const record = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
-      if (typeof record["text"] === "string") return { kind: "text", text: record["text"] };
+      // Both handlers answer with the shared shape; the older `{text}` form is
+      // still read, so a deployment part-way through an update still works.
+      if (record["kind"] === "answer" && typeof record["text"] === "string") {
+        return { kind: "text", text: record["text"] };
+      }
+      if (record["kind"] !== "unavailable" && typeof record["text"] === "string") {
+        return { kind: "text", text: record["text"] };
+      }
       return {
         kind: "unavailable",
         reason: typeof record["reason"] === "string" ? record["reason"] : "No provider answered.",

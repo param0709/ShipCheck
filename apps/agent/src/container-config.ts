@@ -47,6 +47,25 @@ const cloud = {
   SHIPCHECK_EVIDENCE_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   /** The production worker job a run is dispatched to. */
   SHIPCHECK_WORKER_JOB: z.string().min(1).default("shipcheck-worker"),
+  /**
+   * Whether this deployment may point a browser at a customer's own address.
+   *
+   * It is false until the infrastructure's own egress restrictions have been
+   * verified on the deployment, because the application's destination policy
+   * is the inner layer, not the only one. While it is false, a run may only
+   * target an address this deployment explicitly authorises below, which is
+   * how a deployment is verified without opening it to the whole web.
+   */
+  SHIPCHECK_EXTERNAL_EXECUTION_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+  /**
+   * Addresses a run may target while external execution is off: a
+   * comma-separated list of origins, matched exactly by scheme, host and port.
+   * Empty means no run can start at all, which is the closed state.
+   */
+  SHIPCHECK_AUTHORISED_ORIGINS: z.string().default(""),
 };
 
 export const cloudEnvSchema = z.object(cloud);
@@ -73,6 +92,15 @@ export const serviceEnvSchema = z.object({
   /** How a person proves who they are: a Google identity token, or an invite code. */
   SHIPCHECK_SIGNIN_MODE: z.enum(["none", "google", "invite"]).default("none"),
   /** The audience a Google identity token must carry for this deployment. */
+  /**
+   * Service accounts whose own identity tokens may call reconciliation, as
+   * addresses, comma separated. Cloud Scheduler sets Authorization itself when
+   * OIDC is configured, so this is how a scheduler is authorised without a
+   * shared secret anywhere in its configuration.
+   */
+  SHIPCHECK_RECONCILER_ACCOUNTS: z.string().default(""),
+  /** The audience those tokens must carry. Defaults to the sign-in audience. */
+  SHIPCHECK_RECONCILE_AUDIENCE: z.string().min(1).optional(),
   SHIPCHECK_IDENTITY_AUDIENCE: z.string().min(1).optional(),
   /** SHA-256 digests of the accepted invite codes, comma separated. */
   SHIPCHECK_INVITE_DIGESTS: z.string().default(""),

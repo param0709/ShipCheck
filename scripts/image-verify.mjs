@@ -15,6 +15,15 @@
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+
+/**
+ * Where the application lives. In the image that is `/app`; run against a
+ * built checkout it is the repository root, so the same checks can be made
+ * here as well as in Cloud Build.
+ */
+const ROOT = process.env["SHIPCHECK_IMAGE_ROOT"] ?? "/app";
+const at = (path) => new URL(`file://${ROOT}/${path}`).href;
 
 const target = process.argv[2];
 if (target !== "service" && target !== "worker") {
@@ -56,21 +65,56 @@ await check("production modules import", async () => {
       ? ["container-config.js", "server.js", "run-service.js", "cloud/wiring.js", "cloud/routes.js", "cloud/orchestrator.js"]
       : ["container-config.js", "worker.js", "worker-io.js", "playwright-adapter.js", "cloud/cloud-worker.js", "cloud/wiring.js"];
   for (const name of names) {
-    await import(`/app/apps/agent/dist/${name}`);
+    await import(at(`apps/agent/dist/${name}`));
   }
   return names.join(", ");
 });
 
+await check("the production Google Cloud SDKs are installed", async () => {
+  // `npm ci --omit=dev` must carry these: without them a cloud deployment
+  // would fail at the first Firestore call, long after it looked healthy.
+  // Resolve the module itself: @google-cloud/storage does not expose its own
+  // package.json through `exports`, so asking for that file is not a test of
+  // whether the package is installed.
+  const require_ = createRequire(`${ROOT}/package.json`);
+  const found = [];
+  for (const name of ["@google-cloud/firestore", "@google-cloud/storage", "google-auth-library"]) {
+    found.push(`${name} at ${require_.resolve(name).replace(`${ROOT}/`, "")}`);
+  }
+  // And they really load, not merely resolve.
+  await import(at("apps/agent/dist/cloud/firestore-store.js"));
+  await import(at("apps/agent/dist/cloud/storage-store.js"));
+  return found.join(", ");
+});
+
+await check("an incomplete cloud configuration is refused, never served from memory", async () => {
+  const { buildCloudServices, MisconfiguredCloud } = await import(at("apps/agent/dist/cloud/wiring.js"));
+  try {
+    // A project, but no bucket: a deployment that would otherwise have kept
+    // every screenshot and report in RAM and lost them on the next request.
+    await buildCloudServices(
+      { SHIPCHECK_GCP_PROJECT: "a-project", SHIPCHECK_STORAGE_BUCKET: "" },
+      { info() {}, warn() {}, error() {}, child: () => ({ info() {}, warn() {}, error() {} }) },
+    );
+  } catch (error) {
+    if (error instanceof MisconfiguredCloud || /bucket/i.test(String(error))) {
+      return "refused, with the missing setting named";
+    }
+    throw error;
+  }
+  throw new Error("an incomplete cloud configuration was accepted");
+});
+
 await check("the model files are complete", async () => {
-  const { checkModelAssets } = await import("/app/apps/agent/dist/model-assets.js");
-  const { path, problems } = checkModelAssets("/app/models");
+  const { checkModelAssets } = await import(at("apps/agent/dist/model-assets.js"));
+  const { path, problems } = checkModelAssets(`${ROOT}/models`);
   if (problems.length > 0) throw new Error(`${path}: ${problems.join(" ")}`);
   return path;
 });
 
 await check("semantic embedding really runs", async () => {
-  const { createRanker } = await import("/app/packages/intelligence/dist/index.js");
-  const ranker = await createRanker({ modelPath: "/app/models" });
+  const { createRanker } = await import(at("packages/intelligence/dist/index.js"));
+  const ranker = await createRanker({ modelPath: `${ROOT}/models` });
   if (ranker.mode !== "semantic") {
     await ranker.dispose();
     throw new Error(`the ranker came up in ${ranker.mode} mode, not semantic`);
@@ -91,7 +135,7 @@ await check("semantic embedding really runs", async () => {
 
 if (target === "service") {
   await check("the backend starts and answers", async () => {
-    const child = spawn("node", ["/app/apps/agent/dist/serve-container.js"], {
+    const child = spawn("node", [`${ROOT}/apps/agent/dist/serve-container.js`], {
       env: {
         ...process.env,
         PORT: "8080",
@@ -135,35 +179,72 @@ if (target === "service") {
 }
 
 if (target === "worker") {
-  await check("the production adapter starts Chromium with its own sandbox", async () => {
+  await check("Chromium starts under its own sandbox, as the unprivileged user", async () => {
     if (process.env["SHIPCHECK_ALLOW_UNSANDBOXED"] === "true") {
       throw new Error("SHIPCHECK_ALLOW_UNSANDBOXED is set in this image, which would defeat the check");
     }
-    const before = listProfiles().length;
-    const { PlaywrightAdapter } = await import("/app/apps/agent/dist/playwright-adapter.js");
-    const page = `data:text/html,${encodeURIComponent(
-      '<!doctype html><title>image check</title><h1>Harbour</h1><button type="button">Add to cart</button><p>US$12.50</p>',
-    )}`;
-    const adapter = new PlaywrightAdapter({ approvedOrigin: page, allowedActions: ["observe"] });
-    let summary = "";
+    const { browserArguments } = await import(at("apps/agent/dist/playwright-adapter.js"));
+    const chosen = browserArguments(process.env["SHIPCHECK_BROWSER_ARGS"] ?? "", false);
+    if (chosen.refusal !== null) throw new Error(chosen.refusal);
+    if (chosen.sandbox !== true) throw new Error("this image is configured to run without the sandbox");
+
+    // The same launch the production adapter makes, with the same options, so
+    // that what starts here is what starts in a run. The page's content is set
+    // in the browser rather than navigated to, because the destination policy
+    // refuses every address a build container could serve — which is itself
+    // checked below.
+    const require_ = createRequire(`${ROOT}/package.json`);
+    const { chromium } = require_("playwright");
+    const browser = await chromium.launch({
+      ...(process.env["SHIPCHECK_BROWSER_CHANNEL"] === undefined
+        ? {}
+        : { channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] }),
+      headless: true,
+      chromiumSandbox: true,
+      ...(chosen.args.length === 0 ? {} : { args: [...chosen.args] }),
+    });
     try {
-      await adapter.open(page, "desktop");
-      if (adapter.sandboxed !== true) throw new Error("the browser started without its own sandbox");
-      const observation = await adapter.observe();
-      const controls = observation.controls?.length ?? 0;
-      if (controls < 1) throw new Error("the page was opened but nothing on it could be read");
-      summary = `sandboxed, ${String(controls)} controls read`;
+      const page = await browser.newPage();
+      await page.setContent("<!doctype html><h1>Harbour</h1><button type=button>Add to cart</button>");
+      const label = await page.textContent("button");
+      if (label?.trim() !== "Add to cart") throw new Error("the page rendered but could not be read");
+      return `${String(browser.version())}, sandboxed, running as uid ${String(process.getuid?.() ?? -1)}`;
     } finally {
-      await adapter.close();
+      await browser.close();
     }
-    // Resource cleanup: the browser profile the run used is gone.
-    const after = listProfiles().length;
-    if (after > before) throw new Error(`${String(after - before)} browser profile directories were left behind`);
-    return summary;
+  });
+
+  await check("the production adapter refuses an address it was not approved for", async () => {
+    const before = listProfiles().length;
+    const { PlaywrightAdapter } = await import(at("apps/agent/dist/playwright-adapter.js"));
+    const adapter = new PlaywrightAdapter({
+      approvedOrigin: "https://shop.example",
+      allowedActions: ["observe"],
+    });
+    const refusals = [];
+    for (const address of [
+      "data:text/html,<h1>no</h1>",
+      "http://169.254.169.254/computeMetadata/v1/",
+      "http://127.0.0.1:8080/",
+      "https://somewhere-else.example/",
+    ]) {
+      try {
+        await adapter.open(address, "desktop");
+        throw new Error(`the adapter opened ${address}`);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.startsWith("the adapter opened")) throw error;
+        refusals.push(`${address.slice(0, 32)} refused`);
+      }
+    }
+    await adapter.close();
+    // Nothing was started, so nothing was left behind.
+    if (listProfiles().length > before) throw new Error("a browser profile was left behind");
+    return refusals.join("; ");
   });
 
   await check("the worker refuses a job with no run and no input", async () => {
-    const child = spawn("node", ["/app/apps/agent/dist/worker-main.js"], {
+    const child = spawn("node", [`${ROOT}/apps/agent/dist/worker-main.js`], {
       env: { ...process.env, SHIPCHECK_LOG_LEVEL: "error" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -176,8 +257,15 @@ if (target === "worker") {
 for (const result of results) {
   console.log(`${result.ok ? "ok  " : "FAIL"} ${result.name} (${String(result.ms)} ms) ${result.detail}`);
 }
+// What has just been checked was checked in a build container, under Cloud
+// Build's own sandbox. That is not Cloud Run, and the difference matters.
+console.log(
+  "checked here, in the build: the modules, the SDKs, the model, the embedding, " +
+    "the browser under its own sandbox, and the refusal of an incomplete configuration.",
+);
 console.log(
   "not checked here, and only a deployment can: the service account's own identity, " +
-    "Firestore and bucket access, and whether Cloud Run's sandbox permits Chromium's.",
+    "real Firestore and bucket access, VPC egress and metadata isolation, and the " +
+    "browser's behaviour under Cloud Run's sandbox rather than Cloud Build's.",
 );
 process.exit(failed === 0 ? 0 : 1);

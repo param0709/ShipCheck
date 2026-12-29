@@ -16,6 +16,8 @@ import {
   type Viewport,
 } from "@shipcheck/core";
 
+import { clearExecutionAttempt } from "../run/attempt.js";
+
 export type RerunScope = "all" | "failed" | "unchecked" | "selected";
 
 export type Step = 1 | 2 | 3 | 4 | 5 | 6 | 7;
@@ -349,6 +351,10 @@ export const useSession = create<SessionState>((set, get) => ({
       caseTimeLimitMs: BUDGET.caseTimeLimitMs,
       runTimeLimitMs: BUDGET.runTimeLimitMs,
     });
+    // Every deliberate approval is its own execution, even where an earlier
+    // one carried the same project and revision: the person pressing approve
+    // means new results, never an old report handed back.
+    clearExecutionAttempt();
     set({ envelope, revision, snapshot: null, step: 6, cloudRunId: null });
   },
 
@@ -377,6 +383,9 @@ export const useSession = create<SessionState>((set, get) => ({
    * ever presented as freshly measured.
    */
   finishRun: (snapshot) => {
+    // The run is over, so the execution it belonged to is forgotten and this
+    // browser keeps nothing about the project.
+    clearExecutionAttempt();
     const state = get();
     const fresh = new Set(snapshot.outcomes.map((outcome) => outcome.caseId));
     const carried = state.outcomes.filter((outcome) => !fresh.has(outcome.caseId));
@@ -459,6 +468,7 @@ export const useSession = create<SessionState>((set, get) => ({
   },
 
   reset: () => {
+    clearExecutionAttempt();
     set({ ...base(get().mode) });
   },
 }));

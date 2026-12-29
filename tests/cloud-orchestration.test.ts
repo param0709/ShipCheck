@@ -80,6 +80,16 @@ function runRequest(origin = "https://shop.example"): Record<string, unknown> {
   };
 }
 
+/**
+ * These tests are about orchestration, so they run as a deployment that has
+ * been authorised for its fixture. The gate itself — closed by default — is
+ * proved in `cloud-safety.test.ts`.
+ */
+const OPEN: { externalExecutionEnabled: boolean; authorisedOrigins: readonly string[] } = {
+  externalExecutionEnabled: true,
+  authorisedOrigins: [],
+};
+
 /** Every public name resolves to one ordinary address, unless a test says otherwise. */
 const publicDns = async (): Promise<readonly string[]> => ["93.184.216.34"];
 
@@ -92,6 +102,7 @@ function build(options: { readonly dispatcher?: RecordingDispatcher; readonly li
     evidence,
     dispatcher,
     log: quiet,
+    policy: OPEN,
     resolve: publicDns,
     ...(options.limits === undefined ? {} : { limits: options.limits as never }),
   });
@@ -164,6 +175,7 @@ describe("accepting a run", () => {
       evidence: new InMemoryEvidenceStore(),
       dispatcher: new RecordingDispatcher(),
       log: quiet,
+      policy: OPEN,
       // The classic rebinding answer: a public name, a private address.
       resolve: async () => ["169.254.169.254"],
     });
@@ -352,12 +364,12 @@ describe("recovery", () => {
   it("survives a backend restart, because nothing about a run is in this process", async () => {
     const runs: RunStore = new InMemoryRunStore();
     const evidence = new InMemoryEvidenceStore();
-    const first = new Orchestrator({ runs, evidence, dispatcher: new RecordingDispatcher(), log: quiet, resolve: publicDns });
+    const first = new Orchestrator({ runs, evidence, dispatcher: new RecordingDispatcher(), log: quiet, policy: OPEN, resolve: publicDns });
     const accepted = await first.submit({ ownerId: "user-a", request: runRequest() });
     if (accepted.kind !== "accepted") throw new Error("not accepted");
 
     // A new process, with the same durable store behind it.
-    const second = new Orchestrator({ runs, evidence, dispatcher: new RecordingDispatcher(), log: quiet, resolve: publicDns });
+    const second = new Orchestrator({ runs, evidence, dispatcher: new RecordingDispatcher(), log: quiet, policy: OPEN, resolve: publicDns });
     const seen = await second.owned(accepted.record.runId, "user-a");
     expect(seen?.runId).toBe(accepted.record.runId);
     const claim = await runs.claim(accepted.record.runId, "worker-1");

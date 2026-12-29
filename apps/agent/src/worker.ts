@@ -5,6 +5,7 @@ import { createLogger, type Logger } from "./logging.js";
 import { checkModelAssets } from "./model-assets.js";
 import { buildWorkerServices } from "./cloud/wiring.js";
 import { runCloudJob } from "./cloud/cloud-worker.js";
+import { parseAuthorisedOrigins } from "./cloud/destination.js";
 
 /**
  * Exit codes, chosen so an orchestrator can tell the two kinds of failure
@@ -278,6 +279,12 @@ export async function main(): Promise<number> {
       evidence: services.evidence,
       log,
       includeEvidence: env.SHIPCHECK_EVIDENCE_TRUST === "trusted",
+      // The same gate the service applies, applied again here. A worker takes
+      // nothing about who may be tested on trust from a record.
+      policy: {
+        externalExecutionEnabled: env.SHIPCHECK_EXTERNAL_EXECUTION_ENABLED,
+        authorisedOrigins: parseAuthorisedOrigins(env.SHIPCHECK_AUTHORISED_ORIGINS),
+      },
     });
     log.info("cloud job finished", { runId: outcome.runId, state: outcome.state, code: outcome.code });
     return outcome.code;

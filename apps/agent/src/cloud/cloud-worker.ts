@@ -5,7 +5,9 @@ import type { Logger } from "../logging.js";
 import type { RunService } from "../run-service.js";
 import { EXIT, runJob } from "../worker.js";
 import type { JobSource, ResultSink } from "../worker-io.js";
+import { checkExecutionPolicy, type ExecutionPolicy } from "./destination.js";
 import type { EvidenceStore } from "./evidence-store.js";
+import { utf8Bytes } from "./limits.js";
 import type { ExecutionRequest, RunRecord, RunResult, RunStore } from "./run-store.js";
 
 /**
@@ -23,6 +25,11 @@ export const INLINE_SNAPSHOT_LIMIT = 200_000;
 
 export interface CloudWorkerDeps {
   readonly runs: RunStore;
+  /**
+   * The deployment's gate on who may be tested, enforced here as well as at
+   * submission: a run that reached a worker another way is refused here.
+   */
+  readonly policy?: ExecutionPolicy;
   readonly evidence: EvidenceStore;
   readonly log: Logger;
   /** Polling cadence while executing; also how often progress is published. */
@@ -73,6 +80,18 @@ export async function runCloudJob(runId: string, deps: CloudWorkerDeps): Promise
   // redirect, and the browser's own request filter enforces it a third time.
   process.env["SHIPCHECK_CLOUD_DESTINATIONS"] = "true";
 
+  // The gate again, on the worker's own side. The service checked it when the
+  // run was accepted; a worker never takes that on trust, because the record
+  // could have been written before the gate was closed.
+  const policy = deps.policy ?? { externalExecutionEnabled: false, authorisedOrigins: [] };
+  const gated = checkExecutionPolicy(claimed.record.origin, policy);
+  if (gated !== null) {
+    log.error("this deployment is not authorised to test that address", { reason: gated.reason });
+    await deps.runs.publishResult(runId, { ...failure(), runState: "refused" }, fencing);
+    await deps.runs.transition(runId, ["running"], "failed", { failureReason: gated.detail });
+    return { code: EXIT.invalidInput, runId, state: "failed" };
+  }
+
   const request = await readRequest(claimed.record, deps.evidence);
   if (request === null) {
     log.error("the run carries no readable execution request");
@@ -111,10 +130,13 @@ export async function runCloudJob(runId: string, deps: CloudWorkerDeps): Promise
       const status: RunResult["status"] =
         result.status === "completed" ? "completed" : result.status === "cancelled" ? "cancelled" : "failed";
       const snapshotText = JSON.stringify(result.snapshot ?? null);
+      // Bytes, not characters: a report full of rupee signs is half again as
+      // long in UTF-8, and the database counts bytes.
+      const snapshotSize = utf8Bytes(snapshotText);
       let snapshot: RunResult["snapshot"] = null;
       let snapshotRef: string | null = null;
       if (result.snapshot != null) {
-        if (snapshotText.length > INLINE_SNAPSHOT_LIMIT) {
+        if (snapshotSize > INLINE_SNAPSHOT_LIMIT) {
           // Too large for a database document: it goes to the private bucket,
           // and the record keeps only the reference.
           const stored = await deps.evidence.put({

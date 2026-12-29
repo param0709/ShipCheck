@@ -45,6 +45,12 @@ export interface RunRecord {
   readonly cancelRequestedAt: string | null;
   readonly result: RunResult | null;
   readonly terminalAt: string | null;
+  /**
+   * When this record may be deleted. Set once the run ends, and read by the
+   * database's own TTL policy, so a finished run does not sit in the database
+   * for ever. Null while the run is still going.
+   */
+  readonly purgeAt: string | null;
   readonly failureReason: string | null;
 }
 
@@ -86,6 +92,34 @@ export interface ClaimedRun {
 }
 
 /**
+ * What admission costs: how many runs may be going at once, and how many of
+ * those may belong to one person. Both are checked inside the same
+ * transaction that creates the run, so two backend instances cannot each
+ * decide there was room.
+ */
+export interface AdmissionLimits {
+  readonly maxActiveRuns: number;
+  readonly maxActiveRunsPerUser: number;
+}
+
+export type Admission =
+  | { readonly kind: "created"; readonly record: RunRecord }
+  | { readonly kind: "duplicate"; readonly record: RunRecord }
+  | { readonly kind: "busy"; readonly scope: "platform" | "owner"; readonly detail: string };
+
+/**
+ * One active run's hold on capacity. It is released when the run reaches a
+ * terminal state, and recovered if that release never happened — a hold whose
+ * run is gone, finished or past its deadline is not a hold at all.
+ */
+export interface Reservation {
+  readonly runId: string;
+  readonly ownerId: string;
+  readonly deadlineAt: string;
+  readonly createdAt: string;
+}
+
+/**
  * Durable state for runs. Everything the orchestrator and the worker know
  * about a run passes through here, so that a backend restart, a second
  * instance or a retried dispatch cannot invent a different story.
@@ -95,8 +129,22 @@ export interface ClaimedRun {
  * rules, and the tests that matter run against both wherever possible.
  */
 export interface RunStore {
-  /** Creates a run, or returns the existing one for this owner's key. */
-  submit(run: NewRun): Promise<{ record: RunRecord; created: boolean }>;
+  /**
+   * Admits a run: in one atomic step it recovers abandoned capacity, enforces
+   * the platform and per-owner limits, honours this owner's idempotency key,
+   * creates the record and takes its hold on capacity. Nothing here is a
+   * read followed by a write, because two instances doing that would both
+   * find room.
+   */
+  admit(run: NewRun, limits: AdmissionLimits): Promise<Admission>;
+  /** The holds on capacity as they stand, for health and for reconciliation. */
+  reservations(): Promise<readonly Reservation[]>;
+  /**
+   * Drops holds whose run is gone, finished or past its deadline. Admission
+   * does this too; reconciliation does it so that a deployment with nobody
+   * submitting still recovers.
+   */
+  recoverCapacity(now: Date): Promise<number>;
   get(runId: string): Promise<RunRecord | null>;
   listByOwner(ownerId: string, limit: number): Promise<readonly RunRecord[]>;
   /**
@@ -138,12 +186,18 @@ export function newRunId(): string {
   return `run_${randomUUID().replace(/-/g, "")}`;
 }
 
+/** When a run that ended now may be deleted. */
+export function purgeAfter(endedAt: string): string {
+  return new Date(Date.parse(endedAt) + RUN_RETENTION_MS).toISOString();
+}
+
 function applyPatch(record: RunRecord, to: RunState, patch: RunPatch | undefined, now: string): RunRecord {
   return {
     ...record,
     state: to,
     updatedAt: now,
     terminalAt: isTerminal(to) ? (record.terminalAt ?? now) : record.terminalAt,
+    purgeAt: isTerminal(to) ? (record.purgeAt ?? purgeAfter(now)) : record.purgeAt,
     dispatch: { ...record.dispatch, ...(patch?.dispatch ?? {}) },
     failureReason: patch?.failureReason === undefined ? record.failureReason : patch.failureReason,
     cancelRequestedAt:
@@ -152,6 +206,33 @@ function applyPatch(record: RunRecord, to: RunState, patch: RunPatch | undefined
     requestRef: patch?.requestRef === undefined ? record.requestRef : patch.requestRef,
     request: patch?.request === undefined ? record.request : patch.request,
   };
+}
+
+/** The words the person sees when there is no room. One place, both stores. */
+/**
+ * How long an idempotency pointer is honoured. Long enough that every retry a
+ * client could sensibly make lands on the same execution, short enough that
+ * the same test tomorrow is a new one.
+ */
+/** How long a finished run and its events are kept before deletion. */
+export const RUN_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export const IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export const BUSY_PLATFORM =
+  "ShipCheck is already testing a site. Runs are queued one at a time while the trial budget lasts.";
+export const BUSY_OWNER = "You already have a run going. Wait for it to finish, or stop it first.";
+
+/**
+ * Whether a hold on capacity is no longer real: its run is gone, it has
+ * finished, or its own deadline has passed. A hold is never trusted past the
+ * deadline of the run that took it, so a crash between the terminal write and
+ * the release cannot wedge the platform.
+ */
+export function abandoned(record: RunRecord | null, held: Reservation, now: Date): boolean {
+  if (record === null) return true;
+  if (record.terminalAt !== null || isTerminal(record.state)) return true;
+  return Date.parse(held.deadlineAt) <= now.getTime();
 }
 
 /**
@@ -163,16 +244,94 @@ function applyPatch(record: RunRecord, to: RunState, patch: RunPatch | undefined
 export class InMemoryRunStore implements RunStore {
   readonly #runs = new Map<string, RunRecord>();
   readonly #events = new Map<string, RunEvent[]>();
-  readonly #keys = new Map<string, string>();
+  /** Idempotency pointers: key → run id, with the moment the pointer lapses. */
+  readonly #keys = new Map<string, { runId: string; expiresAt: number }>();
+  readonly #held = new Map<string, Reservation>();
+  /**
+   * One queue of admissions, so that two callers in the same process are
+   * serialised exactly as Firestore serialises two instances. Without it this
+   * store would be more permissive than production, and a test passing here
+   * would prove nothing about there.
+   */
+  #gate: Promise<unknown> = Promise.resolve();
 
+  /**
+   * The clock. Injectable so that a test can prove what happens a day later
+   * without waiting a day, and without faking the global clock out from under
+   * everything else in the process.
+   */
+  readonly #now: () => Date;
+
+  constructor(now: () => Date = () => new Date()) {
+    this.#now = now;
+  }
+
+  async reservations(): Promise<readonly Reservation[]> {
+    return [...this.#held.values()];
+  }
+
+  async recoverCapacity(now = new Date()): Promise<number> {
+    let dropped = 0;
+    for (const [runId, held] of [...this.#held]) {
+      const record = this.#runs.get(runId);
+      if (abandoned(record ?? null, held, now)) {
+        this.#held.delete(runId);
+        dropped += 1;
+      }
+    }
+    return dropped;
+  }
+
+  async admit(run: NewRun, limits: AdmissionLimits): Promise<Admission> {
+    const queued = this.#gate.then(() => this.#admit(run, limits));
+    // The next caller waits for this one whatever its answer was.
+    this.#gate = queued.catch(() => undefined);
+    return queued;
+  }
+
+  async #admit(run: NewRun, limits: AdmissionLimits): Promise<Admission> {
+    const now = this.#now();
+    const existing = this.#pointed(`${run.ownerId}:${run.idempotencyKey}`, now);
+    if (existing !== null) return { kind: "duplicate", record: existing };
+    await this.recoverCapacity(now);
+    const held = [...this.#held.values()];
+    if (held.length >= limits.maxActiveRuns) {
+      return { kind: "busy", scope: "platform", detail: BUSY_PLATFORM };
+    }
+    if (held.filter((entry) => entry.ownerId === run.ownerId).length >= limits.maxActiveRunsPerUser) {
+      return { kind: "busy", scope: "owner", detail: BUSY_OWNER };
+    }
+    const { record } = await this.submit(run);
+    this.#held.set(record.runId, {
+      runId: record.runId,
+      ownerId: record.ownerId,
+      deadlineAt: record.deadlineAt,
+      createdAt: record.createdAt,
+    });
+    return { kind: "created", record };
+  }
+
+  /**
+   * The run a live idempotency pointer names, or null. A pointer past its
+   * retention is forgotten here, exactly as the Firestore store ignores one
+   * past `expiresAt`, so the same request tomorrow is a new execution.
+   */
+  #pointed(key: string, now: Date): RunRecord | null {
+    const pointer = this.#keys.get(key);
+    if (pointer === undefined) return null;
+    if (pointer.expiresAt <= now.getTime()) {
+      this.#keys.delete(key);
+      return null;
+    }
+    return this.#runs.get(pointer.runId) ?? null;
+  }
+
+  /** Creates the record. Admission is what decides whether it may be created. */
   async submit(run: NewRun): Promise<{ record: RunRecord; created: boolean }> {
     const key = `${run.ownerId}:${run.idempotencyKey}`;
-    const existingId = this.#keys.get(key);
-    if (existingId !== undefined) {
-      const existing = this.#runs.get(existingId);
-      if (existing !== undefined) return { record: existing, created: false };
-    }
-    const now = new Date();
+    const now = this.#now();
+    const existing = this.#pointed(key, now);
+    if (existing !== null) return { record: existing, created: false };
     const record: RunRecord = {
       runId: run.runId ?? newRunId(),
       ownerId: run.ownerId,
@@ -192,10 +351,14 @@ export class InMemoryRunStore implements RunStore {
       cancelRequestedAt: null,
       result: null,
       terminalAt: null,
+      purgeAt: null,
       failureReason: null,
     };
     this.#runs.set(record.runId, record);
-    this.#keys.set(key, record.runId);
+    this.#keys.set(key, {
+      runId: record.runId,
+      expiresAt: now.getTime() + IDEMPOTENCY_RETENTION_MS,
+    });
     this.#events.set(record.runId, []);
     return { record, created: true };
   }
@@ -223,6 +386,9 @@ export class InMemoryRunStore implements RunStore {
     if (!canTransition(record.state, to)) return null;
     const next = applyPatch(record, to, patch, new Date().toISOString());
     this.#runs.set(runId, next);
+    // A run that has ended holds no capacity. Released here, with the same
+    // write, so no reconciliation is needed for the ordinary case.
+    if (isTerminal(to)) this.#held.delete(runId);
     return next;
   }
 
@@ -302,6 +468,7 @@ export class InMemoryRunStore implements RunStore {
       terminalAt: now,
     };
     this.#runs.set(runId, next);
+    this.#held.delete(runId);
     return next;
   }
 

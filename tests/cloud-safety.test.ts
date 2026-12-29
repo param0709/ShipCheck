@@ -117,6 +117,7 @@ describe("a deployment with no cloud configuration", () => {
       evidence: new InMemoryEvidenceStore(),
       dispatcher: new UnconfiguredDispatcher(),
       log: quiet,
+      policy: { externalExecutionEnabled: true, authorisedOrigins: [] },
       resolve: async () => ["93.184.216.34"],
       limits: { maxDispatchAttempts: 1 },
     });
@@ -267,6 +268,9 @@ describe("cancelling a run that is already executing", () => {
       log: quiet,
       pollMs: 25,
       workerId: "worker-1",
+      // Authorised for this fixture, so the worker's own re-check of the gate
+      // passes and the test is about cancellation.
+      policy: { externalExecutionEnabled: true, authorisedOrigins: [] },
       ...(service === undefined ? {} : { service }),
     });
 

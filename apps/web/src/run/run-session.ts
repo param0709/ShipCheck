@@ -18,6 +18,7 @@ import {
   createLexicalRanker,
 } from "@shipcheck/intelligence";
 
+import { writeHeaders } from "./cloud-transport.js";
 import { DomAdapter } from "../demo/dom-adapter.js";
 import { launchCapability } from "../local/runtime.js";
 
@@ -59,6 +60,11 @@ export interface RunInput {
   readonly envelope: ApprovedRunEnvelope;
   readonly cases: readonly TestCase[];
   readonly requirements: readonly Requirement[];
+  /**
+   * The execution this submission belongs to. The same id twice is the same
+   * execution — a double click or a retry — and a new id is a new one.
+   */
+  readonly attempt?: string;
 }
 
 export async function startRun(input: RunInput): Promise<RunSession> {
@@ -88,7 +94,9 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   // holds the keys. The engine validates whatever comes back before acting.
   const proposer =
     input.allowModelPlanning === true
-      ? createIntentProposer({ transport: createHttpProposalTransport("/api/intent") })
+      ? createIntentProposer({
+          transport: createHttpProposalTransport("/api/intent", fetch, { headers: writeHeaders }),
+        })
       : undefined;
   const agent = createCaseRunner({
     adapter,
@@ -240,20 +248,6 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
 /* The cloud runtime                                                        */
 /* ----------------------------------------------------------------------- */
 
-/** The CSRF token the service set beside the session cookie, for every write. */
-function csrfToken(): string {
-  const cookie = globalThis.document?.cookie ?? "";
-  for (const part of cookie.split(";")) {
-    const [key, ...rest] = part.trim().split("=");
-    if (key === "shipcheck_csrf") return decodeURIComponent(rest.join("="));
-  }
-  return "";
-}
-
-function writeHeaders(): Record<string, string> {
-  return { "content-type": "application/json", "x-shipcheck-csrf": csrfToken() };
-}
-
 export interface CloudRunView {
   readonly runId: string;
   readonly origin: string;
@@ -287,6 +281,10 @@ export async function startCloudRun(input: RunInput): Promise<RunSession> {
         requirements: input.requirements,
         allowModelPlanning: input.allowModelPlanning === true,
       },
+      // Which execution this is. Without it the service would have to guess
+      // from the request alone, and a deliberate rerun would be answered with
+      // yesterday's report.
+      ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
     }),
   });
   if (!started.ok) {

@@ -80,7 +80,9 @@ export function AssistantDrawer(): JSX.Element | null {
       ...(session.report?.defects.map((item) => item.id) ?? []),
     ];
 
-    void writeAnswer({ question: trimmed, records, allowedIds }).then((result) => {
+    // Consent is checked above and travels with the request, because the
+    // hosted service refuses a model call that does not carry it.
+    void writeAnswer({ question: trimmed, records, allowedIds, consent: session.aiConsent }).then((result) => {
       if (result.kind === "written") {
         const written = providerName(result.provider);
         add({

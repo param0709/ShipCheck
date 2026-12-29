@@ -89,6 +89,9 @@ function service(options: { readonly signIn?: "invite" | "none" } = {}) {
     evidence,
     dispatcher,
     log: quiet,
+    // Authorised for its own fixture: these tests are about the API, and the
+    // gate's closed default is proved in `cloud-safety.test.ts`.
+    policy: { externalExecutionEnabled: true, authorisedOrigins: [] },
     resolve: async () => ["93.184.216.34"],
   });
   const built = buildServer({
@@ -103,6 +106,9 @@ function service(options: { readonly signIn?: "invite" | "none" } = {}) {
       cookieSecure: true,
       log: quiet,
       providers: {},
+      // The reconciliation route authenticates itself, so the service's own
+      // credential has to be given to it rather than assumed from the hook.
+      serviceToken: TOKEN,
       describe: () => ({}),
     },
     health: () => ({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" }),
@@ -241,6 +247,71 @@ describe("starting a run from a browser", () => {
     });
     expect(reply.statusCode).toBe(422);
     expect((reply.json() as { detail: string }).detail).toContain("local ShipCheck app");
+    await built.app.close();
+  });
+});
+
+describe("evidence a worker stored", () => {
+  it("is served to its owner, by the name the report carries", async () => {
+    const built = service();
+    const me = await signIn(built.app);
+    const created = await built.app.inject({
+      method: "POST",
+      url: "/api/cloud/runs",
+      headers: { cookie: me.cookie, [CSRF_HEADER]: me.csrf },
+      payload: { run: RUN_REQUEST },
+    });
+    const runId = (created.json() as { run: { runId: string } }).run.runId;
+
+    // Exactly how the worker stores a screenshot: the store spells its own
+    // reference, which is the defect this cycle's predecessor fixed.
+    const stored = await built.evidence.put({
+      runId,
+      kind: "evidence",
+      name: "TC01-desktop.png",
+      body: Buffer.from("\u0089PNG\r\n\u001a\nthis-is-the-shot", "binary"),
+      contentType: "image/png",
+    });
+    expect(stored.ref).toBe(built.evidence.refFor(runId, "evidence", "TC01-desktop.png"));
+
+    const served = await built.app.inject({
+      method: "GET",
+      url: `/api/cloud/runs/${runId}/evidence/TC01-desktop.png`,
+      headers: { cookie: me.cookie },
+    });
+    expect(served.statusCode, served.body).toBe(200);
+    expect(served.headers["content-type"]).toBe("image/png");
+    // Private, and never cached by a proxy in between.
+    expect(served.headers["cache-control"]).toBe("private, no-store");
+    expect(served.rawPayload.includes(Buffer.from("this-is-the-shot"))).toBe(true);
+
+    // And not to anybody else, even with a good session of their own.
+    const other = signSession(SECRET, newSession("invite:somebody-else", 60_000));
+    const refused = await built.app.inject({
+      method: "GET",
+      url: `/api/cloud/runs/${runId}/evidence/TC01-desktop.png`,
+      headers: { cookie: `${SESSION_COOKIE}=${other}` },
+    });
+    expect(refused.statusCode).toBe(404);
+    await built.app.close();
+  });
+
+  it("answers that a screenshot is gone rather than serving somebody else's", async () => {
+    const built = service();
+    const me = await signIn(built.app);
+    const created = await built.app.inject({
+      method: "POST",
+      url: "/api/cloud/runs",
+      headers: { cookie: me.cookie, [CSRF_HEADER]: me.csrf },
+      payload: { run: RUN_REQUEST },
+    });
+    const runId = (created.json() as { run: { runId: string } }).run.runId;
+    const missing = await built.app.inject({
+      method: "GET",
+      url: `/api/cloud/runs/${runId}/evidence/never-captured.png`,
+      headers: { cookie: me.cookie },
+    });
+    expect(missing.statusCode).toBe(410);
     await built.app.close();
   });
 });
@@ -444,10 +515,12 @@ describe("the model routes", () => {
       payload: { instruction: "choose", prompt: "a page" },
     });
     expect(reply.statusCode).toBe(403);
-    expect(reply.json()).toEqual({
-      error: "consent_required",
-      detail: "Nothing is sent to a model provider without the person's own approval.",
-    });
+    // One body serves both readers: `error`/`detail` for the run session, and
+    // the shared `kind`/`reason` the page's model transports read.
+    const refusal = reply.json() as Record<string, unknown>;
+    expect(refusal["error"]).toBe("consent_required");
+    expect(refusal["kind"]).toBe("unavailable");
+    expect(refusal["reason"]).toContain("without the person's own approval");
     await built.app.close();
   });
 
@@ -461,9 +534,9 @@ describe("the model routes", () => {
       payload: { question: "What failed?", records: "TC01 failed.", consent: true },
     });
     expect(reply.statusCode).toBe(200);
-    const body = reply.json() as { text: string | null; unavailable?: string };
-    expect(body.text).toBeNull();
-    expect(body.unavailable).toContain("No model provider is configured");
+    const body = reply.json() as { kind: string; reason?: string };
+    expect(body.kind).toBe("unavailable");
+    expect(body.reason).toContain("No model provider is configured");
     await built.app.close();
   });
 

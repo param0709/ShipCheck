@@ -2,7 +2,15 @@ import type { Progress, RunEvent } from "@shipcheck/core";
 
 import { CLAIMABLE_STATES, canTransition, isTerminal, type RunState } from "./lifecycle.js";
 import {
+  BUSY_OWNER,
+  BUSY_PLATFORM,
+  IDEMPOTENCY_RETENTION_MS,
+  abandoned,
+  purgeAfter,
   newRunId,
+  type Admission,
+  type AdmissionLimits,
+  type Reservation,
   type ClaimedRun,
   type NewRun,
   type RunPatch,
@@ -10,6 +18,7 @@ import {
   type RunResult,
   type RunStore,
 } from "./run-store.js";
+import { MAX_EVENTS_PER_APPEND, boundEvent } from "./limits.js";
 
 /**
  * The production run store: Firestore in Native mode, through the official
@@ -25,6 +34,13 @@ import {
  *   runs/{runId}                      the record below
  *   runs/{runId}/events/{sequence}    one document per event, ordered by id
  *   idempotency/{ownerId}:{key}       a pointer, so a retry finds its run
+ *   control/capacity                  the holds active runs have on capacity
+ *
+ * Admission is one transaction over the pointer, the capacity document and the
+ * runs the holds name. Firestore aborts and retries a transaction whose reads
+ * were written by somebody else, so two service instances submitting at the
+ * same moment cannot both find room: one of them loses the race on the
+ * capacity document and is told the platform is busy.
  */
 export interface FirestoreLike {
   collection(path: string): CollectionLike;
@@ -70,6 +86,15 @@ export async function openFirestore(project: string, databaseId?: string): Promi
 
 const EVENT_ID_WIDTH = 12;
 
+
+function readReservations(data: unknown): readonly Reservation[] {
+  const entries = (data as { entries?: Record<string, Reservation> } | null)?.entries ?? {};
+  return Object.values(entries).filter(
+    (entry): entry is Reservation =>
+      typeof entry?.runId === "string" && typeof entry?.ownerId === "string",
+  );
+}
+
 function eventId(sequence: number): string {
   // Zero-padded so that document id order is event order.
   return String(sequence).padStart(EVENT_ID_WIDTH, "0");
@@ -88,42 +113,112 @@ export class FirestoreRunStore implements RunStore {
     return this.#db.collection(this.#root).doc(runId);
   }
 
-  async submit(run: NewRun): Promise<{ record: RunRecord; created: boolean }> {
+  #capacityDoc(): DocumentLike {
+    return this.#db.collection("control").doc("capacity");
+  }
+
+  async reservations(): Promise<readonly Reservation[]> {
+    const held = await this.#capacityDoc().get();
+    return readReservations(held.exists ? held.data() : null);
+  }
+
+  async recoverCapacity(now = new Date()): Promise<number> {
+    return this.#db.runTransaction(async (transaction) => {
+      const document = this.#capacityDoc();
+      const held = await transaction.get(document);
+      const entries = readReservations(held.data?.() ?? null);
+      if (entries.length === 0) return 0;
+      const kept: Reservation[] = [];
+      for (const entry of entries) {
+        const run = await transaction.get(this.#runDoc(entry.runId));
+        const record = (run.data?.() as RunRecord | undefined) ?? null;
+        if (!abandoned(record, entry, now)) kept.push(entry);
+      }
+      if (kept.length === entries.length) return 0;
+      transaction.set(document, { entries: Object.fromEntries(kept.map((entry) => [entry.runId, entry])) });
+      return entries.length - kept.length;
+    });
+  }
+
+  async admit(run: NewRun, limits: AdmissionLimits): Promise<Admission> {
     const pointer = this.#db.collection("idempotency").doc(`${run.ownerId}:${run.idempotencyKey}`);
+    const capacity = this.#capacityDoc();
     const now = new Date();
     return this.#db.runTransaction(async (transaction) => {
+      // Every read happens before every write, as Firestore requires.
       const existing = await transaction.get(pointer);
-      const existingId = (existing.data?.() as { runId?: string } | undefined)?.runId;
+      const held = existing.data?.() as { runId?: string; expiresAt?: string } | undefined;
+      // A pointer past its retention is ignored here rather than waited on:
+      // Firestore's TTL deletion is best-effort and can lag by a day, and a
+      // person running the same test again must not be handed an old report.
+      const fresh =
+        held?.expiresAt === undefined || Date.parse(held.expiresAt) > now.getTime();
+      const existingId = fresh ? held?.runId : undefined;
       if (existingId !== undefined) {
-        const held = await transaction.get(this.#runDoc(existingId));
-        const record = held.data?.() as RunRecord | undefined;
-        if (record !== undefined) return { record, created: false };
+        const pointed = await transaction.get(this.#runDoc(existingId));
+        const record = pointed.data?.() as RunRecord | undefined;
+        if (record !== undefined) return { kind: "duplicate" as const, record };
       }
-      const record: RunRecord = {
-        runId: run.runId ?? newRunId(),
-        ownerId: run.ownerId,
-        state: "created",
-        createdAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-        idempotencyKey: run.idempotencyKey,
-        origin: run.request.origin,
-        revision: Number((run.request.envelope as { revision?: number }).revision ?? 0),
-        request: run.requestRef == null ? run.request : null,
-        requestRef: run.requestRef ?? null,
-        dispatch: { attempts: 0, executionName: null, operationName: null, lastError: null },
-        claim: null,
-        progress: null,
-        lastSequence: -1,
-        deadlineAt: new Date(now.getTime() + run.deadlineMs).toISOString(),
-        cancelRequestedAt: null,
-        result: null,
-        terminalAt: null,
-        failureReason: null,
+      const capacityHeld = await transaction.get(capacity);
+      const entries = readReservations(capacityHeld.data?.() ?? null);
+      const live: Reservation[] = [];
+      for (const entry of entries) {
+        const run_ = await transaction.get(this.#runDoc(entry.runId));
+        const record = (run_.data?.() as RunRecord | undefined) ?? null;
+        if (!abandoned(record, entry, now)) live.push(entry);
+      }
+      if (live.length >= limits.maxActiveRuns) {
+        return { kind: "busy" as const, scope: "platform" as const, detail: BUSY_PLATFORM };
+      }
+      if (live.filter((entry) => entry.ownerId === run.ownerId).length >= limits.maxActiveRunsPerUser) {
+        return { kind: "busy" as const, scope: "owner" as const, detail: BUSY_OWNER };
+      }
+
+      const record = this.#newRecord(run, now);
+      const reservation: Reservation = {
+        runId: record.runId,
+        ownerId: record.ownerId,
+        deadlineAt: record.deadlineAt,
+        createdAt: record.createdAt,
       };
       transaction.set(this.#runDoc(record.runId), record);
-      transaction.set(pointer, { runId: record.runId, createdAt: record.createdAt });
-      return { record, created: true };
+      transaction.set(pointer, {
+        runId: record.runId,
+        ownerId: record.ownerId,
+        createdAt: record.createdAt,
+        // Retention: a pointer is only useful while a retry might arrive.
+        expiresAt: new Date(now.getTime() + IDEMPOTENCY_RETENTION_MS).toISOString(),
+      });
+      transaction.set(capacity, {
+        entries: Object.fromEntries([...live, reservation].map((entry) => [entry.runId, entry])),
+      });
+      return { kind: "created" as const, record };
     });
+  }
+
+  #newRecord(run: NewRun, now: Date): RunRecord {
+    return {
+      runId: run.runId ?? newRunId(),
+      ownerId: run.ownerId,
+      state: "created",
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+      idempotencyKey: run.idempotencyKey,
+      origin: run.request.origin,
+      revision: Number((run.request.envelope as { revision?: number }).revision ?? 0),
+      request: run.requestRef == null ? run.request : null,
+      requestRef: run.requestRef ?? null,
+      dispatch: { attempts: 0, executionName: null, operationName: null, lastError: null },
+      claim: null,
+      progress: null,
+      lastSequence: -1,
+      deadlineAt: new Date(now.getTime() + run.deadlineMs).toISOString(),
+      cancelRequestedAt: null,
+      result: null,
+      terminalAt: null,
+      purgeAt: null,
+      failureReason: null,
+    };
   }
 
   async get(runId: string): Promise<RunRecord | null> {
@@ -145,6 +240,9 @@ export class FirestoreRunStore implements RunStore {
     const answer = await this.#db
       .collection(this.#root)
       .where("terminalAt", "==", null)
+      // Oldest first, so a bounded sweep covers the runs most in need of it and
+      // the next sweep sees the same order rather than an arbitrary one.
+      .orderBy("createdAt", "asc")
       .limit(Math.max(1, limit))
       .get();
     return answer.docs.map((document) => document.data() as RunRecord);
@@ -155,6 +253,7 @@ export class FirestoreRunStore implements RunStore {
       .collection(this.#root)
       .where("terminalAt", "==", null)
       .where("deadlineAt", "<=", now.toISOString())
+      .orderBy("deadlineAt", "asc")
       .limit(Math.max(1, limit))
       .get();
     return answer.docs.map((document) => document.data() as RunRecord);
@@ -173,12 +272,19 @@ export class FirestoreRunStore implements RunStore {
       if (record === undefined) return null;
       if (!from.includes(record.state)) return null;
       if (!canTransition(record.state, to)) return null;
+      // Read the capacity document before any write, because a terminal move
+      // releases this run's hold in the very same transaction.
+      const capacity = this.#capacityDoc();
+      const entries = isTerminal(to)
+        ? readReservations((await transaction.get(capacity)).data?.() ?? null)
+        : [];
       const now = new Date().toISOString();
       const next: RunRecord = {
         ...record,
         state: to,
         updatedAt: now,
         terminalAt: isTerminal(to) ? (record.terminalAt ?? now) : record.terminalAt,
+        purgeAt: isTerminal(to) ? (record.purgeAt ?? purgeAfter(now)) : record.purgeAt,
         dispatch: { ...record.dispatch, ...(patch?.dispatch ?? {}) },
         failureReason: patch?.failureReason === undefined ? record.failureReason : patch.failureReason,
         cancelRequestedAt:
@@ -188,6 +294,13 @@ export class FirestoreRunStore implements RunStore {
         request: patch?.request === undefined ? record.request : patch.request,
       };
       transaction.set(document, next);
+      if (isTerminal(to)) {
+        transaction.set(capacity, {
+          entries: Object.fromEntries(
+            entries.filter((entry) => entry.runId !== runId).map((entry) => [entry.runId, entry]),
+          ),
+        });
+      }
       return next;
     });
   }
@@ -215,6 +328,17 @@ export class FirestoreRunStore implements RunStore {
 
   async appendEvents(runId: string, events: readonly RunEvent[], fencingToken: number): Promise<number> {
     if (events.length === 0) return -1;
+    // One transaction is bounded, so a long window is written in several.
+    let written = -1;
+    for (let from = 0; from < events.length; from += MAX_EVENTS_PER_APPEND) {
+      const batch = events.slice(from, from + MAX_EVENTS_PER_APPEND);
+      written = await this.#appendBatch(runId, batch, fencingToken);
+      if (written === -1) return -1;
+    }
+    return written;
+  }
+
+  async #appendBatch(runId: string, events: readonly RunEvent[], fencingToken: number): Promise<number> {
     return this.#db.runTransaction(async (transaction) => {
       const document = this.#runDoc(runId);
       const held = await transaction.get(document);
@@ -227,7 +351,8 @@ export class FirestoreRunStore implements RunStore {
         if (event.sequence <= last) continue;
         // The sequence is the document id, so a replayed event overwrites
         // itself rather than appearing twice.
-        transaction.set(document.collection("events").doc(eventId(event.sequence)), event);
+        // Bounded in UTF-8 bytes, which is what the database counts.
+        transaction.set(document.collection("events").doc(eventId(event.sequence)), boundEvent(event));
         last = event.sequence;
       }
       transaction.set(document, { ...record, lastSequence: last, updatedAt: new Date().toISOString() });
@@ -266,6 +391,8 @@ export class FirestoreRunStore implements RunStore {
       if (record === undefined) return null;
       if (record.claim === null || record.claim.fencingToken !== fencingToken) return null;
       if (isTerminal(record.state)) return null;
+      const capacity = this.#capacityDoc();
+      const entries = readReservations((await transaction.get(capacity)).data?.() ?? null);
       const to: RunState =
         result.status === "completed"
           ? record.state === "cancellation_requested"
@@ -275,8 +402,23 @@ export class FirestoreRunStore implements RunStore {
             ? "cancelled"
             : "failed";
       const now = new Date().toISOString();
-      const next: RunRecord = { ...record, state: to, result, updatedAt: now, terminalAt: now };
+      const next: RunRecord = {
+        ...record,
+        state: to,
+        result,
+        updatedAt: now,
+        terminalAt: now,
+        // Retention starts the moment the run ends, and the database's TTL
+        // policy reads this field.
+        purgeAt: record.purgeAt ?? purgeAfter(now),
+      };
       transaction.set(document, next);
+      // The run has ended, so it holds no capacity: released with the result.
+      transaction.set(capacity, {
+        entries: Object.fromEntries(
+          entries.filter((entry) => entry.runId !== runId).map((entry) => [entry.runId, entry]),
+        ),
+      });
       return next;
     });
   }

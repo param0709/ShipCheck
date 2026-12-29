@@ -1,7 +1,20 @@
+import { timingSafeEqual } from "node:crypto";
+
 import type { FastifyInstance } from "fastify";
 
 import { redact } from "@shipcheck/core";
-import { createProviderTextChain, type ProviderChainConfig } from "@shipcheck/intelligence";
+import {
+  ASSISTANT_INSTRUCTION,
+  PROPOSAL_INSTRUCTION,
+  buildAssistantPrompt,
+  buildIntentPrompt,
+  createProviderTextChain,
+  hasConsent,
+  parseAssistantRequest,
+  parseIntentRequest,
+  type ModelAnswer,
+  type ProviderChainConfig,
+} from "@shipcheck/intelligence";
 
 import type { Logger } from "../logging.js";
 import {
@@ -14,6 +27,8 @@ import {
   signSession,
   verifySession,
   type IdentityVerifier,
+  noMachineVerifier,
+  type MachineVerifier,
 } from "./identity.js";
 import { describeState, isTerminal } from "./lifecycle.js";
 import { idleProgress, type Orchestrator } from "./orchestrator.js";
@@ -41,6 +56,13 @@ export interface CloudRouteOptions {
   readonly providers: ProviderChainConfig;
   /** What the health endpoint should say about this deployment. */
   readonly describe: () => Record<string, unknown>;
+  /**
+   * Who may call reconciliation. A scheduler's own identity token is verified
+   * here; the service token is still accepted, for an operator with it.
+   */
+  readonly machine?: MachineVerifier;
+  /** The service token, where the reconciliation route should also accept it. */
+  readonly serviceToken?: string | undefined;
 }
 
 /** What a page is told about a run. No internal detail, no owner, no reference. */
@@ -155,10 +177,25 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   app.post("/api/cloud/runs", async (request, reply) => {
     const ownerId = await require(request as never, reply as never, true);
     if (ownerId === null) return;
-    const body = request.body as { run?: unknown; idempotencyKey?: unknown } | undefined;
+    const body = request.body as
+      | { run?: unknown; idempotencyKey?: unknown; attempt?: unknown }
+      | undefined;
+    // Identifiers a client supplies are checked before they are used for
+    // anything: they decide whether a submission is a new execution or an
+    // existing one, and they end up in a document id.
+    const key = identifier(body?.idempotencyKey);
+    const attempt = identifier(body?.attempt);
+    if (key === "invalid" || attempt === "invalid") {
+      await reply.code(400).send({
+        error: "invalid_identifier",
+        detail: "A run identifier must be 8 to 64 characters of letters, digits, hyphen or underscore.",
+      });
+      return;
+    }
     const outcome = await orchestrator.submit({
       ownerId,
-      ...(typeof body?.idempotencyKey === "string" ? { idempotencyKey: body.idempotencyKey } : {}),
+      ...(key === null ? {} : { idempotencyKey: key }),
+      ...(attempt === null ? {} : { attempt }),
       request: body?.run,
     });
     switch (outcome.kind) {
@@ -328,70 +365,72 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
    * here; the page never sees one. The engine validates whatever comes back
    * before any of it is acted on.
    */
+  /**
+   * Intent proposals. The page sends the facts the engine assembled — one
+   * approved requirement, the control names on the page, its headings and the
+   * capabilities the engine permits — and the model policy stays here. An
+   * instruction sent by a client is ignored, never passed on.
+   */
   app.post("/api/intent", async (request, reply) => {
     const ownerId = await require(request as never, reply as never, true);
     if (ownerId === null) return;
-    const body = request.body as
-      | { instruction?: unknown; prompt?: unknown; consent?: unknown }
-      | undefined;
-    if (typeof body?.instruction !== "string" || typeof body.prompt !== "string") {
-      await reply.code(400).send({ error: "invalid_request" });
-      return;
-    }
-    if (body.instruction.length + body.prompt.length > 12_000) {
-      await reply.code(413).send({ error: "request_too_large" });
-      return;
-    }
-    if (body.consent !== true) {
+    if (!hasConsent(request.body)) {
       await reply.code(403).send({
+        kind: "unavailable",
         error: "consent_required",
+        reason: "Nothing is sent to a model provider without the person's own approval.",
         detail: "Nothing is sent to a model provider without the person's own approval.",
       });
       return;
     }
+    const parsed = parseIntentRequest(request.body);
+    if (parsed === null) {
+      await reply.code(400).send({
+        kind: "unavailable",
+        error: "invalid_request",
+        reason: "The request needs a requirement and the capabilities to choose from.",
+      });
+      return;
+    }
     const chain = createProviderTextChain(options.providers, { consent: true });
-    const reply_ = await chain.ask({ instruction: body.instruction, prompt: body.prompt, json: true });
-    if (reply_.kind === "text") return { text: reply_.text, provider: reply_.provider, model: reply_.model };
-    return { text: null, unavailable: reply_.reason };
+    const answer = await chain.ask({
+      instruction: PROPOSAL_INSTRUCTION,
+      prompt: buildIntentPrompt(parsed),
+      json: true,
+    });
+    await reply.send(modelAnswer(answer));
   });
 
-  /**
-   * The assistant. It answers from the records the page sends and nothing else,
-   * and when no provider answers it says so rather than inventing anything.
-   */
+  /** The report assistant. Same contract, same consent, same answer shape. */
   app.post("/api/assistant", async (request, reply) => {
     const ownerId = await require(request as never, reply as never, true);
     if (ownerId === null) return;
-    const body = request.body as { question?: unknown; records?: unknown; consent?: unknown } | undefined;
-    if (typeof body?.question !== "string" || typeof body.records !== "string") {
-      await reply.code(400).send({ error: "invalid_request" });
+    if (!hasConsent(request.body)) {
+      await reply.code(403).send({
+        kind: "unavailable",
+        error: "consent_required",
+        reason: "Nothing is sent to a model provider without the person's own approval.",
+        detail: "Nothing is sent to a model provider without the person's own approval.",
+      });
       return;
     }
-    if (body.question.length > 2_000 || body.records.length > 12_000) {
-      await reply.code(413).send({ error: "request_too_large" });
-      return;
-    }
-    if (body.consent !== true) {
-      await reply.code(403).send({ error: "consent_required" });
+    const parsed = parseAssistantRequest(request.body);
+    if (parsed === null) {
+      await reply.code(400).send({
+        kind: "unavailable",
+        error: "invalid_request",
+        reason: "The question and the records are both needed.",
+      });
       return;
     }
     const chain = createProviderTextChain(options.providers, { consent: true });
     const answer = await chain.ask({
       instruction: ASSISTANT_INSTRUCTION,
-      prompt: [
-        "=== PROJECT RECORDS ===",
-        body.records,
-        "=== END OF RECORDS ===",
-        "",
-        `Question: ${body.question}`,
-      ].join("\n"),
+      prompt: buildAssistantPrompt(parsed),
       maxOutputTokens: 700,
       json: false,
     });
-    if (answer.kind === "text") {
-      return { text: answer.text, provider: answer.provider, model: answer.model };
-    }
-    return { text: null, unavailable: answer.reason };
+    await reply.send(modelAnswer(answer));
   });
 
   /**
@@ -399,10 +438,28 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
    * open or on CPU after a response, so it is a route a scheduler calls with
    * the service's own credential, never a browser.
    */
-  app.post("/api/internal/reconcile", async (_request, reply) => {
+  app.post("/api/internal/reconcile", async (request, reply) => {
+    const header = request.headers.authorization;
+    const presented =
+      typeof header === "string" && header.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
+    const token = options.serviceToken;
+    const byToken =
+      token !== undefined &&
+      token !== "" &&
+      presented.length === token.length &&
+      timingSafeEqual(Buffer.from(presented), Buffer.from(token));
+    const machine = options.machine ?? noMachineVerifier();
+    const caller = byToken ? "service-token" : await machine.verify(presented);
+    if (caller === null) {
+      // Neither the service's own token nor a service account this deployment
+      // accepts. Nothing about the state of any run is revealed.
+      log.warn("reconciliation refused a caller");
+      await reply.code(401).send({ error: "reconciliation_not_authorised" });
+      return;
+    }
     const outcome = await orchestrator.reconcile();
-    log.info("reconciliation ran", outcome);
-    await reply.send(outcome);
+    log.info("reconciliation ran", { ...outcome, caller });
+    await reply.send({ ...outcome, caller });
   });
 
   app.get("/api/internal/runs", async (_request, reply) => {
@@ -415,11 +472,26 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   void options.describe;
 }
 
-const ASSISTANT_INSTRUCTION = [
-  "You are ShipCheck's reporting assistant.",
-  "Answer only from the project records given to you, and say plainly when the records do not say.",
-  "Never give a go or no-go verdict, and never say whether something is ready to ship.",
-  "Never offer to change anything, run anything or fix anything: you can only explain what is in the records.",
-  "Write in plain British English, in short paragraphs. Use the identifiers from the records.",
-  "Write plain text only: no Markdown, no asterisks, no headings, no bullet characters and no tables.",
-].join(" ");
+/** One answer shape for every model route, whichever provider answered. */
+/**
+ * A client-supplied identifier: absent, acceptable, or refused. Nothing is
+ * repaired quietly — a malformed identifier means the caller is not the client
+ * this service expects, and guessing would risk joining the wrong execution.
+ */
+const IDENTIFIER = /^[A-Za-z0-9_-]{8,64}$/u;
+
+function identifier(value: unknown): string | null | "invalid" {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !IDENTIFIER.test(value)) return "invalid";
+  return value;
+}
+
+function modelAnswer(
+  answer:
+    | { kind: "text"; text: string; provider: string; model: string }
+    | { kind: "unavailable"; reason: string },
+): ModelAnswer {
+  return answer.kind === "text"
+    ? { kind: "answer", text: answer.text, provider: answer.provider, model: answer.model }
+    : { kind: "unavailable", reason: answer.reason };
+}

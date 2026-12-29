@@ -59,7 +59,14 @@ class InProcessDispatcher implements JobDispatcher {
   async dispatch(runId: string): Promise<DispatchOutcome> {
     this.started.push(runId);
     this.finished.push(
-      runCloudJob(runId, { runs, evidence, log: quiet, pollMs: 250, workerId: `worker-${runId}` }),
+      runCloudJob(runId, {
+        runs,
+        evidence,
+        log: quiet,
+        pollMs: 250,
+        workerId: `worker-${runId}`,
+        policy: POLICY,
+      }),
     );
     return {
       operationName: `projects/p/locations/l/operations/${runId}`,
@@ -78,6 +85,17 @@ class InProcessDispatcher implements JobDispatcher {
   }
 }
 
+/**
+ * This is the deployment-verification shape the brief asks for: external
+ * execution stays off, and exactly one fixture origin is authorised. Nothing
+ * else can be tested by this deployment, and the worker re-checks it after
+ * claiming the run.
+ */
+const POLICY = {
+  externalExecutionEnabled: false,
+  authorisedOrigins: [new URL(ORIGIN).origin, `http://shop.test:${String(SITES_PORT)}`],
+};
+
 const dispatcher = new InProcessDispatcher();
 const orchestrator = new Orchestrator({
   runs,
@@ -88,6 +106,7 @@ const orchestrator = new Orchestrator({
   // the real resolver answers, and a name resolving to a private address is
   // refused — `cloud-orchestration.test.ts` proves that separately.
   resolve: async () => ["93.184.216.34"],
+  policy: POLICY,
   limits: { runDeadlineMs: 300_000 },
 });
 
@@ -292,7 +311,14 @@ describe("a whole cloud run, from the browser to the report", () => {
     expect((history.json() as { runs: { runId: string }[] }).runs.map((entry) => entry.runId)).toContain(runId);
 
     // 9. A second worker handed the same identifier does nothing at all.
-    const duplicate = await runCloudJob(runId, { runs, evidence, log: quiet, pollMs: 50, workerId: "worker-second" });
+    const duplicate = await runCloudJob(runId, {
+      runs,
+      evidence,
+      log: quiet,
+      pollMs: 50,
+      workerId: "worker-second",
+      policy: POLICY,
+    });
     expect(duplicate.code).toBe(0);
     expect((await runs.get(runId))?.claim?.workerId).toBe(`worker-${runId}`);
   }, 180_000);

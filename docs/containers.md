@@ -251,15 +251,16 @@ What the engine already does, and what it needs from the platform:
 | Memory | Chromium plus the ONNX runtime is the floor; 2 GiB for the service and 4 GiB for a job are the estimates in the table above, not measurements on Cloud Run. |
 | Model | Inside the image, loaded offline (`allowRemoteModels` is false). No job downloads anything. |
 
-**Chromium's sandbox on Cloud Run is the open question.** Nothing in these
-images disables it and no extra capability is requested. Whether the inner
-sandbox can start depends on the execution environment the service or job is
-configured with, and this has not been verified, because nothing here has been
-deployed. If it turns out that Chromium cannot start its own sandbox there,
-the remedy is an explicit `SHIPCHECK_BROWSER_ARGS=--no-sandbox` on that
-service, recorded as a decision, with the platform's own sandbox as the
-boundary — not a change to the images that hides the trade-off. Verify this on
-the first deployment and write down which way it went.
+**Chromium's sandbox stays on in production.** Nothing in these images disables
+it and no extra capability is requested. A Cloud Run diagnostic has since shown
+that `chromiumSandbox: true` does launch Chromium there, so the earlier open
+question is settled and the earlier remedy — setting
+`SHIPCHECK_BROWSER_ARGS=--no-sandbox` on the service — is withdrawn: this
+repository recommends it nowhere for production. The escape hatch still exists
+in the code, and `--no-sandbox` is still refused unless
+`SHIPCHECK_ALLOW_UNSANDBOXED=true` is set as well, because a continuous
+integration container that forbids user namespaces genuinely needs it. That is a
+test environment, not production, and the two must not be confused.
 
 ## The container test matrix
 
