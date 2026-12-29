@@ -147,6 +147,8 @@ needed.
 | `SHIPCHECK_BROWSER_ARGS` | — | Extra Chromium arguments, space separated. |
 | `SHIPCHECK_HEADLESS` | `true` | `false` only makes sense on a desktop. |
 | `SHIPCHECK_EVIDENCE_TRUST` | `unknown` | `trusted` lets masked screenshots travel with a result. |
+| `SHIPCHECK_MODEL_MAX_CALLS` | `12` | Per-run ceiling on external model calls. Every attempt counts, including fallbacks, retries, timeouts and failures. A refused call is recorded and the run continues deterministically. |
+| `SHIPCHECK_MODEL_MAX_TOKENS` | `20000` | Per-run ceiling on external model tokens (input + output, measured where the provider reports it, otherwise estimated at ~4 characters per token). Local MiniLM inference is counted but never charged against this budget. |
 | `SHIPCHECK_TMPDIR` | `/tmp` | Where throwaway browser profiles are made. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `SHIPCHECK_JOB_FILE` | `-` | Worker input path; `-` is stdin. |
@@ -159,6 +161,25 @@ with zod; an invalid value exits **78** and reports only the variable's name,
 never its value. `.env.container.example` holds placeholders only — it contains
 no real credential, and no API key is ever baked into an image or passed as a
 build argument.
+
+### Model governance
+
+Each run owns a model budget. It caps how many external model calls and how many
+model tokens the run may spend, and it is enforced before every provider request,
+not after. The ceilings default to **12 calls** and **20,000 tokens**, chosen for
+a run of at most 25 cases making roughly one model call of about 1,500 tokens per
+case, with headroom for a single fallback — raise or lower them per run with
+`SHIPCHECK_MODEL_MAX_CALLS` and `SHIPCHECK_MODEL_MAX_TOKENS`. Every provider
+attempt is counted, fallbacks, retries, timeouts and failures included, and a
+call that the budget refuses is recorded as a refusal rather than silently
+dropped; concurrent attempts reserve capacity up front so they can never
+oversubscribe the ceiling. Local MiniLM inference runs offline and is counted for
+reporting but never charged against the external budget. Token counts are the
+provider's reported usage where it returns one, and an estimate otherwise, and the
+report marks which is which. When a budget is exhausted the run does not fail: it
+stops making external calls and continues deterministically, and the report shows
+the final usage. No key is ever required — with no key and no consent the external
+budget simply goes unused.
 
 ## Logging and observability
 

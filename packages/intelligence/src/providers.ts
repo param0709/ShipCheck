@@ -1,4 +1,11 @@
 import type { ProposalReply, ProposalTransport } from "./proposer.js";
+import {
+  type ModelBudget,
+  type TokenReading,
+  estimateTokens,
+  readChatUsage,
+  readGeminiUsage,
+} from "./model-budget.js";
 
 /**
  * Talking to a model provider from a machine that holds the keys.
@@ -101,9 +108,16 @@ export interface ProviderTextChain {
  * proposer is built: without it nothing leaves the machine, whatever keys it
  * holds.
  */
+/** A provider attempt's reply together with any token usage it reported. */
+interface ProviderAttempt {
+  readonly reply: ChainReply;
+  readonly usage: TokenReading | null;
+}
+
 export function createProviderTextChain(
   config: ProviderChainConfig,
   consent: ProviderConsent = {},
+  budget?: ModelBudget,
 ): ProviderTextChain {
   const fetchImpl = config.fetchImpl ?? fetch;
   const geminiKey = config.geminiKey?.trim() ?? "";
@@ -115,7 +129,7 @@ export function createProviderTextChain(
   const groqModel =
     config.groqModel?.trim() === "" || config.groqModel === undefined ? DEFAULT_GROQ_MODEL : config.groqModel;
 
-  const askGemini = async (task: ModelTask, signal?: AbortSignal): Promise<ChainReply> => {
+  const askGemini = async (task: ModelTask, signal?: AbortSignal): Promise<ProviderAttempt> => {
     const response = await fetchImpl(`${GEMINI_ROOT}/models/${geminiModel}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": geminiKey },
@@ -132,15 +146,21 @@ export function createProviderTextChain(
     });
     if (!response.ok) {
       logFailure("gemini", response.status, await response.text());
-      return { kind: "unavailable", reason: "Gemini could not answer this time." };
+      return { reply: { kind: "unavailable", reason: "Gemini could not answer this time." }, usage: null };
     }
-    const text = readGeminiText(await response.json());
-    return text === null
-      ? { kind: "unavailable", reason: "Gemini returned no text." }
-      : { kind: "text", text, provider: "gemini", model: geminiModel };
+    const payload: unknown = await response.json();
+    const usage = readGeminiUsage(payload);
+    const text = readGeminiText(payload);
+    return {
+      reply:
+        text === null
+          ? { kind: "unavailable", reason: "Gemini returned no text." }
+          : { kind: "text", text, provider: "gemini", model: geminiModel },
+      usage,
+    };
   };
 
-  const askGroq = async (task: ModelTask, signal?: AbortSignal): Promise<ChainReply> => {
+  const askGroq = async (task: ModelTask, signal?: AbortSignal): Promise<ProviderAttempt> => {
     const response = await fetchImpl(GROQ_URL, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${groqKey}` },
@@ -158,12 +178,18 @@ export function createProviderTextChain(
     });
     if (!response.ok) {
       logFailure("groq", response.status, await response.text());
-      return { kind: "unavailable", reason: "Groq could not answer this time." };
+      return { reply: { kind: "unavailable", reason: "Groq could not answer this time." }, usage: null };
     }
-    const text = readChatText(await response.json());
-    return text === null
-      ? { kind: "unavailable", reason: "Groq returned no text." }
-      : { kind: "text", text, provider: "groq", model: groqModel };
+    const payload: unknown = await response.json();
+    const usage = readChatUsage(payload);
+    const text = readChatText(payload);
+    return {
+      reply:
+        text === null
+          ? { kind: "unavailable", reason: "Groq returned no text." }
+          : { kind: "text", text, provider: "groq", model: groqModel },
+      usage,
+    };
   };
 
   const providers: ("gemini" | "groq")[] = [];
@@ -181,17 +207,42 @@ export function createProviderTextChain(
         };
       }
       const reasons: string[] = [];
-      for (const [key, ask] of [
-        [geminiKey, askGemini],
-        [groqKey, askGroq],
+      // Tokens a provider did not report are estimated from the prompt it was
+      // sent and the answer it gave, and marked as estimated, not measured.
+      const estimateFor = (text: string | null): TokenReading => ({
+        promptTokens: estimateTokens(task.instruction) + estimateTokens(task.prompt),
+        outputTokens: text === null ? 0 : estimateTokens(text),
+        measured: false,
+      });
+      for (const [key, provider, ask] of [
+        [geminiKey, "gemini", askGemini],
+        [groqKey, "groq", askGroq],
       ] as const) {
         if (key === "") continue;
+        // The budget is checked before the request leaves the machine. Every
+        // attempt is counted — a success, a fallback, a failure or a timeout —
+        // so a reservation is settled on every path out of the try.
+        const reservation = budget?.reserve();
+        if (reservation !== undefined && reservation.ok === false) {
+          reasons.push(reservation.reason);
+          // A spent budget is not transient: no later provider would fare
+          // differently, so the chain stops here and stays deterministic.
+          break;
+        }
         try {
-          const reply = await ask(task, signal);
+          const { reply, usage } = await ask(task, signal);
+          const tokens =
+            usage ?? estimateFor(reply.kind === "text" ? reply.text : null);
+          reservation?.settle({ provider, kind: reply.kind === "text" ? "text" : "unavailable", tokens });
           if (reply.kind === "text") return reply;
           reasons.push(reply.reason);
         } catch (error) {
-          if (error instanceof Error && error.name === "AbortError") throw error;
+          if (error instanceof Error && error.name === "AbortError") {
+            // A timeout or cancellation is still an attempt that was made.
+            reservation?.settle({ provider, kind: "timeout", tokens: estimateFor(null) });
+            throw error;
+          }
+          reservation?.settle({ provider, kind: "error", tokens: estimateFor(null) });
           logFailure("transport", null, String(error));
           reasons.push("A provider could not be reached.");
         }
@@ -214,8 +265,9 @@ export function createProviderTextChain(
 export function createProviderProposalTransport(
   config: ProviderChainConfig,
   consent: ProviderConsent = {},
+  budget?: ModelBudget,
 ): ProposalTransport {
-  const chain = createProviderTextChain(config, consent);
+  const chain = createProviderTextChain(config, consent, budget);
   return {
     async ask(call, signal): Promise<ProposalReply> {
       const reply = await chain.ask(

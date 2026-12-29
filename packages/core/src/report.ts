@@ -1,6 +1,7 @@
 import type {
   Defect,
   Diagnostics,
+  ModelUsage,
   Outcome,
   Requirement,
   RunEvent,
@@ -9,8 +10,10 @@ import type {
 } from "./contracts.js";
 import { accountAttempts, describeAttemptCounts, type AttemptAccounting } from "./diagnostics.js";
 import {
+  requirementCoverage,
   scoreRequirement,
   scoreRun,
+  type CoverageSummary,
   type DocumentCoverage,
   type RequirementStatus,
   type RunScores,
@@ -40,6 +43,10 @@ export interface ReportSnapshot {
   readonly categories: readonly CategoryPerformance[];
   readonly summary: string;
   readonly comparison: ReportComparison | null;
+  /** Requirement-level coverage, measured several honest ways. */
+  readonly coverage: CoverageSummary;
+  /** How much the run leaned on a model provider and on local inference. */
+  readonly modelUsage: ModelUsage | null;
 }
 
 export interface ReportRequirement {
@@ -171,6 +178,8 @@ export interface ReportInput {
   readonly previous?: ReportSnapshot | null;
   /** Cases this run did not re-test, whose results come from the earlier run. */
   readonly staleCaseIds?: readonly string[];
+  /** The run's model usage, carried from the snapshot where it was recorded. */
+  readonly modelUsage?: ModelUsage | null;
 }
 
 const CATEGORY_WORDS: Record<TestCase["category"], string> = {
@@ -635,6 +644,13 @@ export function buildReport(input: ReportInput): ReportSnapshot {
     cancelled: input.state === "cancelled",
   });
 
+  const coverage = requirementCoverage(
+    input.requirements,
+    input.cases,
+    input.outcomes,
+    input.documentCoverage,
+  );
+
   const previous = input.previous ?? null;
   const comparison =
     previous === null
@@ -660,6 +676,8 @@ export function buildReport(input: ReportInput): ReportSnapshot {
     categories,
     summary,
     comparison,
+    coverage,
+    modelUsage: input.modelUsage ?? null,
   };
 }
 

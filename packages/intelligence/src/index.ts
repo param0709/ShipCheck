@@ -4,3 +4,4 @@ export * from "./grounding.js";
 export * from "./ai-contract.js";
 export * from "./proposer.js";
 export * from "./providers.js";
+export * from "./model-budget.js";

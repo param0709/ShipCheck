@@ -473,6 +473,7 @@ export const useSession = create<SessionState>((set, get) => ({
       events: snapshot.events,
       previous: state.report,
       staleCaseIds,
+      modelUsage: snapshot.modelUsage ?? null,
       ...(state.extraction === null
         ? {}
         : {

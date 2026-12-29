@@ -165,6 +165,66 @@ export function OverviewTab({ report }: { readonly report: ReportSnapshot }): JS
         </p>
       </section>
 
+      <section className="rounded-card border border-hairline p-5">
+        <h3 className="text-lg font-bold">Requirement coverage</h3>
+        <p className="mt-1 text-xs text-muted">
+          Three separate questions, each over all {String(report.coverage.documentTotal)} requirements
+          the document holds. A requirement is conclusive only when every one of its cases reached a
+          verdict.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-card bg-[#F2F4F7] p-3">
+            <div className="text-2xl font-bold">{formatPercent(report.coverage.interpretationCoverage)}</div>
+            <div className="text-xs text-muted">
+              Interpreted ({String(report.coverage.interpreted)} of {String(report.coverage.documentTotal)})
+            </div>
+          </div>
+          <div className="rounded-card bg-[#F2F4F7] p-3">
+            <div className="text-2xl font-bold">{formatPercent(report.coverage.executionCoverage)}</div>
+            <div className="text-xs text-muted">
+              Executed ({String(report.coverage.executed)} of {String(report.coverage.documentTotal)})
+            </div>
+          </div>
+          <div className="rounded-card bg-[#F2F4F7] p-3">
+            <div className="text-2xl font-bold">{formatPercent(report.coverage.conclusiveCoverage)}</div>
+            <div className="text-xs text-muted">
+              Conclusively verified ({String(report.coverage.conclusive)} of{" "}
+              {String(report.coverage.documentTotal)})
+            </div>
+          </div>
+        </div>
+        <p className="mt-3 text-xs text-muted">
+          {String(report.coverage.unsupported)} unsupported · {String(report.coverage.unchecked)}{" "}
+          unchecked. Unsupported requirements are kept in the total, never dropped, so coverage is
+          never inflated by excluding them.
+        </p>
+      </section>
+
+      {report.modelUsage === null ? null : (
+        <section className="rounded-card border border-hairline p-5">
+          <h3 className="text-lg font-bold">Model usage</h3>
+          <p className="mt-2 text-sm">
+            {String(report.modelUsage.externalCalls)} external model{" "}
+            {report.modelUsage.externalCalls === 1 ? "call" : "calls"} of a budgeted{" "}
+            {String(report.modelUsage.maxExternalCalls)}, using{" "}
+            {String(report.modelUsage.totalTokens)} of {String(report.modelUsage.maxExternalTokens)}{" "}
+            tokens ({String(report.modelUsage.measuredTokens)} measured,{" "}
+            {String(report.modelUsage.estimatedTokens)} estimated).{" "}
+            {String(report.modelUsage.localInferences)} local MiniLM{" "}
+            {report.modelUsage.localInferences === 1 ? "inference" : "inferences"}, which cost nothing
+            and send nothing.
+          </p>
+          <p className="mt-2 text-xs text-muted">
+            {report.modelUsage.exhausted
+              ? "The run reached its model budget and continued deterministically."
+              : "The run stayed within its model budget."}
+            {report.modelUsage.refusals > 0
+              ? ` ${String(report.modelUsage.refusals)} request(s) were held back by the budget.`
+              : ""}
+          </p>
+        </section>
+      )}
+
       {comparison === null ? null : (
         <section className="rounded-card border border-hairline p-5">
           <h3 className="text-lg font-bold">Compared with run {comparison.previousRunNumber}</h3>

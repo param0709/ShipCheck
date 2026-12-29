@@ -65,6 +65,25 @@ export const INTENT_CAPABILITY: Readonly<Record<Intent, string>> = {
   verify_control_state: "a control whose enabled state can be read",
 };
 
+/**
+ * A plain-language gloss of what each generic capability *does*, written in the
+ * verbs a requirement tends to use. Used only for semantic matching when no
+ * deterministic rule fires: the requirement's wording is ranked against these
+ * by meaning, so a paraphrase the rules do not spell out can still resolve to
+ * the right capability — without a site-specific word anywhere in the list.
+ */
+export const GENERIC_INTENT_MEANINGS: Readonly<Partial<Record<Intent, string>>> = {
+  navigate: "open, visit, reach or go to another page, screen, section, tab or link and arrive somewhere new",
+  locate_content: "find, see, view or read a specific piece of information shown on a page",
+  search_content: "search for, look up or find an item in a list by typing words into a search box",
+  filter_content: "narrow, filter, limit, restrict or refine a list so it shows only matching items",
+  sort_content: "sort, order, arrange or rank a list by a field such as date, name, price or relevance",
+  verify_validation_message:
+    "check the error, warning or validation message a form shows when the input is wrong",
+  verify_control_state:
+    "check whether a button or control is enabled, disabled, greyed out or changes state",
+};
+
 /** How an intent was arrived at, so a reader can see why the agent did this. */
 export interface IntentDerivation {
   readonly intent: Intent | null;

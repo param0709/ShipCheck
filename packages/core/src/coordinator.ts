@@ -5,6 +5,8 @@ import type {
   DiagnosticCode,
   Diagnostics,
   ExecutionStage,
+  Interpretation,
+  ModelUsage,
   Outcome,
   PageDiagnostics,
   RunEvent,
@@ -40,6 +42,8 @@ export type AttemptResult =
       actions?: readonly string[];
       /** What this attempt tried, so a successful recovery names its approach. */
       strategy?: string;
+      /** How the requirement was interpreted into this action. */
+      interpretation?: Interpretation;
     }
   | {
       kind: "mismatch";
@@ -49,18 +53,21 @@ export type AttemptResult =
       evidenceUnavailableReason?: string;
       actions?: readonly string[];
       strategy?: string;
+      interpretation?: Interpretation;
     }
   | {
       kind: "interaction_failed";
       reason: string;
       actions?: readonly string[];
       diagnostics?: AttemptDiagnosticsDraft;
+      interpretation?: Interpretation;
     }
   | {
       kind: "blocked";
       reason: string;
       actions?: readonly string[];
       diagnostics?: AttemptDiagnosticsDraft;
+      interpretation?: Interpretation;
     };
 
 /** How an attempt was reached, and what was actually done differently. */
@@ -294,6 +301,12 @@ export interface CoordinatorOptions {
   readonly runner: CaseRunner;
   readonly clock?: Clock;
   readonly emit?: (event: RunEvent) => void;
+  /**
+   * The run's model-usage snapshot, read once at the end. A function, not a
+   * value, because the budget fills up during the run. Absent on a run that
+   * cannot reach a provider at all.
+   */
+  readonly modelUsage?: () => ModelUsage;
 }
 
 export interface RunSnapshot {
@@ -308,6 +321,8 @@ export interface RunSnapshot {
   readonly addedCases: number;
   readonly startedAt: string;
   readonly finishedAt: string;
+  /** How much this run leaned on a model provider and on local inference. */
+  readonly modelUsage?: ModelUsage;
 }
 
 export interface Progress {
@@ -351,6 +366,7 @@ export class Coordinator {
   #pauseRequested = false;
   #cancelled = false;
   #startedAt = "";
+  #pendingInterpretation: Interpretation | undefined;
 
   constructor(options: CoordinatorOptions) {
     this.#options = options;
@@ -514,11 +530,15 @@ export class Coordinator {
       addedCases: this.#addedCases,
       startedAt: this.#startedAt,
       finishedAt: new Date(this.#clock.now()).toISOString(),
+      ...(this.#options.modelUsage === undefined ? {} : { modelUsage: this.#options.modelUsage() }),
     });
   }
 
   async #runCase(testCase: TestCase, caseLimit: number, runLimit: number): Promise<void> {
     this.#currentCaseId = testCase.id;
+    // How this case's requirement was interpreted, from whichever pass resolved
+    // it, carried onto the outcome for coverage reporting.
+    this.#pendingInterpretation = undefined;
     const started = this.#clock.now();
     const spent = (): number => this.#clock.now() - started;
     const outOfTime = (): boolean => spent() >= caseLimit || this.#activeMs + spent() >= runLimit;
@@ -547,6 +567,7 @@ export class Coordinator {
         // collection is not allowed to spend.
         recoveriesLeft: Math.max(0, 2 - attempt),
       });
+      if (last.interpretation !== undefined) this.#pendingInterpretation = last.interpretation;
       history.push(
         attemptRecord(
           attempt,
@@ -698,6 +719,7 @@ export class Coordinator {
       cancelled: () => this.#cancelled,
       recoveriesLeft: 0,
     });
+    if (repeat.interpretation !== undefined) this.#pendingInterpretation = repeat.interpretation;
     history.push(
       attemptRecord(retries + 1, "confirmation", repeat, this.#clock.now() - repeatStarted),
     );
@@ -791,6 +813,9 @@ export class Coordinator {
           ...outcome,
           explanation,
           attempts: history.map(leanAttempt),
+          ...(this.#pendingInterpretation === undefined
+            ? {}
+            : { interpretation: this.#pendingInterpretation }),
         },
         DIAGNOSTIC_LIMITS.explanation,
       ),

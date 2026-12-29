@@ -6,6 +6,7 @@ import type {
   Control,
   DiagnosticCode,
   ExecutionStage,
+  Interpretation,
   Observation,
   PageDiagnostics,
   Requirement,
@@ -40,6 +41,7 @@ import {
 } from "./catalogue.js";
 import {
   GENERIC_INTENTS,
+  GENERIC_INTENT_MEANINGS,
   proposalRequestFor,
   validateProposal,
   type IntentProposer,
@@ -126,6 +128,49 @@ export type { Intent } from "./intents.js";
  * out from the document. It knows nothing about any particular shop: every
  * control is found by meaning and every expectation comes from the PRD.
  */
+/**
+ * The least cosine (or lexical-overlap) score the best-matching capability must
+ * clear before a requirement with no deterministic rule is resolved by meaning.
+ * Below it, or on a tie, nothing is chosen and the requirement stays honestly
+ * unsupported. Deliberately the same floor the control chooser uses.
+ */
+export const SEMANTIC_INTENT_THRESHOLD = 0.3;
+
+/**
+ * How far the best capability must lead the second before a semantic match is
+ * trusted. Computed from the scores themselves, not from the ranker's own tie
+ * flag, so a ranker that scores several capabilities equally — as a crude one
+ * does — never resolves a requirement it cannot actually tell apart.
+ */
+export const SEMANTIC_INTENT_MARGIN = 0.1;
+
+/**
+ * Resolve a requirement to a generic capability by meaning, when no rule fired.
+ * It ranks the requirement's words against a plain-language gloss of each
+ * capability using the same ranker that chooses controls — MiniLM where it is
+ * present, a lexical overlap where it is not. Refuses on a weak match or a tie,
+ * so an ambiguous requirement is never forced into an action.
+ */
+async function classifyIntentSemantically(rank: RankFn, text: string): Promise<Intent | null> {
+  const candidates = GENERIC_INTENTS.filter(
+    (intent): intent is Intent => GENERIC_INTENT_MEANINGS[intent] !== undefined,
+  );
+  if (candidates.length === 0) return null;
+  // Sort here rather than trust the ranker's order: the contract is best-first,
+  // but a conservative classifier should not depend on it.
+  const ranked = [...(await rank(text, candidates, (intent) => GENERIC_INTENT_MEANINGS[intent] ?? intent))].sort(
+    (a, b) => b.score - a.score,
+  );
+  const best = ranked[0];
+  if (best === undefined || best.tied || best.score < SEMANTIC_INTENT_THRESHOLD) return null;
+  // The best must clearly lead the rest. A requirement that matches several
+  // capabilities equally is ambiguous and stays unresolved — honestly
+  // unsupported rather than forced into the first of a set of equals.
+  const second = ranked[1];
+  if (second !== undefined && best.score - second.score < SEMANTIC_INTENT_MARGIN) return null;
+  return best.item;
+}
+
 export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
   const byId = new Map(options.requirements.map((requirement) => [requirement.id, requirement]));
   // One rule may lean on a code another rule states; both are in the approved document.
@@ -231,6 +276,20 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       }
       probe.stage = "intent_derivation";
       let intent = deriveIntent(requirement, testCase, text);
+      let interpretationSource: Interpretation["source"] = intent === null ? "none" : "rule";
+      // When no deterministic rule fired, rank the generic capabilities against
+      // the requirement's own words by meaning. It is gated by a score and a
+      // tie: an ambiguous requirement resolves to nothing and stays honestly
+      // unsupported rather than being forced into a guess. This reuses the same
+      // ranker that chooses controls, so it is MiniLM where the model is
+      // present and a lexical overlap where it is not — never a keyword list.
+      if (intent === null && strategy.kind !== "reinterpret_intent") {
+        const semantic = await classifyIntentSemantically(options.rank, text);
+        if (semantic !== null) {
+          intent = semantic;
+          interpretationSource = "semantic";
+        }
+      }
       if (intent === null || strategy.kind === "reinterpret_intent") {
         const proposed = await proposeIntent({
           proposer: options.proposer,
@@ -244,6 +303,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         });
         if (proposed !== null && proposed.refusal === undefined) {
           intent = proposed.intent;
+          interpretationSource = "model";
           probe.strategy = strategy.label;
           proposalNote = proposed.note;
           accepted = proposed.detail;
@@ -262,8 +322,10 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
             `Its capabilities are ${Object.values(INTENT_CAPABILITY).slice(0, 3).join(", ")} and others like them; ` +
             `this requirement names none of them.`,
           diagnostics: { strategy: strategy.label },
+          interpretation: { intent: null, source: "none" },
         });
       }
+      const interpretation: Interpretation = { intent, source: interpretationSource };
 
       probe.intendedAction = intent;
       probe.stage = "interaction";
@@ -296,8 +358,8 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         // worked by doing something different can be told from a repeat.
         const named =
           withActions.kind === "match" || withActions.kind === "mismatch"
-            ? { ...withActions, strategy: strategy.label }
-            : withActions;
+            ? { ...withActions, strategy: strategy.label, interpretation }
+            : { ...withActions, interpretation };
         return await finish(named);
       } catch (error) {
         probe.code = codeForError(error);
@@ -309,6 +371,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           kind: "interaction_failed",
           reason: describeError(error),
           actions: [...context.trail],
+          interpretation,
         };
         remember(learned, strategy, probe, failed);
         return await finish(failed);

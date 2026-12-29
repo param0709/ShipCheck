@@ -324,6 +324,17 @@ export const diagnosticsSchema = z.object({
   page: pageDiagnosticsSchema.optional(),
 });
 
+/** How a requirement was turned into an action the engine could take. */
+export const interpretationSchema = z.object({
+  /** The capability it resolved to, or null where none did. */
+  intent: z.string().nullable(),
+  /**
+   * Where the resolution came from: a deterministic wording rule, a local
+   * semantic match, an external model proposal, or nothing (unsupported).
+   */
+  source: z.enum(["rule", "semantic", "model", "none"]),
+});
+
 export const outcomeSchema = z.object({
   caseId: idSchema,
   status: z.enum(["passed", "failed", "unchecked"]),
@@ -361,6 +372,12 @@ export const outcomeSchema = z.object({
    * report, event and outcome written before diagnostics existed still parses.
    */
   diagnostics: diagnosticsSchema.optional(),
+  /**
+   * How the requirement behind this case was turned into an action, and which
+   * capability it resolved to. Carried so the report can measure interpretation
+   * coverage honestly. Optional, so records from before this field still parse.
+   */
+  interpretation: interpretationSchema.optional(),
 });
 
 export const defectSchema = z.object({
@@ -408,3 +425,22 @@ export type Defect = z.infer<typeof defectSchema>;
 export type ApprovedRunEnvelope = z.infer<typeof approvedRunEnvelopeSchema>;
 export type Viewport = z.infer<typeof viewportSchema>;
 export type RunState = z.infer<typeof runStateSchema>;
+
+/** A run's use of a model provider and of the local MiniLM, for the report. */
+export const modelUsageSchema = z.object({
+  maxExternalCalls: z.number().int().nonnegative(),
+  maxExternalTokens: z.number().int().nonnegative(),
+  externalCalls: z.number().int().nonnegative(),
+  byProvider: z.record(z.string(), z.number().int().nonnegative()),
+  promptTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  measuredTokens: z.number().int().nonnegative(),
+  estimatedTokens: z.number().int().nonnegative(),
+  localInferences: z.number().int().nonnegative(),
+  refusals: z.number().int().nonnegative(),
+  exhausted: z.boolean(),
+});
+
+export type Interpretation = z.infer<typeof interpretationSchema>;
+export type ModelUsage = z.infer<typeof modelUsageSchema>;

@@ -1,6 +1,7 @@
 import type * as Transformers from "@huggingface/transformers";
 
 import { MODEL_ID } from "./model.js";
+import type { ModelBudget } from "./model-budget.js";
 
 export type RankerMode = "semantic" | "limited";
 
@@ -34,6 +35,12 @@ export interface RankerOptions {
   readonly allowModel?: boolean;
   /** Shown to the person when the model is not used. */
   readonly reason?: string;
+  /**
+   * Counts each real MiniLM inference, for honest usage reporting. Local
+   * inference is free and offline, so it is counted but never refused: the
+   * budget only ever withholds an EXTERNAL provider call.
+   */
+  readonly budget?: ModelBudget;
 }
 
 /**
@@ -76,6 +83,7 @@ export async function createRanker(options: RankerOptions): Promise<Ranker> {
       modeReason: `Ranking with the local ${MODEL_ID} model. Nothing leaves this machine.`,
       async rank(query, candidates, describe) {
         if (candidates.length === 0) return [];
+        options.budget?.localInference();
         const texts = [query, ...candidates.map(describe)];
         const vectors = await embed(texts);
         const queryVector = vectors[0] ?? [];

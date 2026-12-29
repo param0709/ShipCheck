@@ -19,6 +19,9 @@ import {
   createIntentProposer,
   createProviderProposalTransport,
   hasProviderKeys,
+  ModelBudget,
+  MODEL_BUDGET_DEFAULTS,
+  type ModelBudgetLimits,
   type ProposalTransport,
   type Ranker,
   createRanker,
@@ -113,7 +116,14 @@ export class RunService {
       headless: process.env["SHIPCHECK_HEADLESS"] === "true",
     });
     this.#adapter = adapter;
-    this.#ranker = await createRanker({ modelPath: process.env["SHIPCHECK_MODEL_PATH"] ?? "models" });
+    // One budget for this run, and only this run. It bounds the external model
+    // calls and tokens, counts the local MiniLM inferences, and never leaks
+    // into another run because it is made here and handed to this run alone.
+    const modelBudget = new ModelBudget(modelBudgetLimitsFromEnv());
+    this.#ranker = await createRanker({
+      modelPath: process.env["SHIPCHECK_MODEL_PATH"] ?? "models",
+      budget: modelBudget,
+    });
     const ranker = this.#ranker;
     const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
 
@@ -137,7 +147,8 @@ export class RunService {
       consented && configured
         ? createIntentProposer({
             transport:
-              this.#transport ?? createProviderProposalTransport(providerConfig, { consent: true }),
+              this.#transport ??
+              createProviderProposalTransport(providerConfig, { consent: true }, modelBudget),
           })
         : undefined;
 
@@ -166,6 +177,7 @@ export class RunService {
       emit: (event) => {
         this.#buffer.push(event);
       },
+      modelUsage: () => modelBudget.usage(),
     });
     this.#coordinator = coordinator;
 
@@ -213,4 +225,22 @@ export class RunService {
     this.#coordinator?.cancel();
     await this.#adapter?.close();
   }
+}
+
+/**
+ * The run's model budget, from the environment where it is set, else the
+ * justified defaults. A blank or unparseable value falls back rather than
+ * failing a run, because a run must never be blocked by a misconfigured limit.
+ */
+function modelBudgetLimitsFromEnv(): ModelBudgetLimits {
+  const read = (name: string, fallback: number): number => {
+    const raw = process.env[name];
+    if (raw === undefined || raw.trim() === "") return fallback;
+    const value = Number.parseInt(raw, 10);
+    return Number.isFinite(value) && value >= 0 ? value : fallback;
+  };
+  return {
+    maxExternalCalls: read("SHIPCHECK_MODEL_MAX_CALLS", MODEL_BUDGET_DEFAULTS.maxExternalCalls),
+    maxExternalTokens: read("SHIPCHECK_MODEL_MAX_TOKENS", MODEL_BUDGET_DEFAULTS.maxExternalTokens),
+  };
 }

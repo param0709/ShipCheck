@@ -9,6 +9,7 @@ import {
   buildAssistantPrompt,
   buildIntentPrompt,
   createProviderTextChain,
+  ModelBudget,
   hasConsent,
   parseAssistantRequest,
   parseIntentRequest,
@@ -458,7 +459,8 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    const chain = createProviderTextChain(options.providers, { consent: true });
+    // A per-request budget: this request cannot draw on any other's allowance.
+    const chain = createProviderTextChain(options.providers, { consent: true }, new ModelBudget());
     const answer = await chain.ask({
       instruction: PROPOSAL_INSTRUCTION,
       prompt: buildIntentPrompt(parsed),
@@ -489,7 +491,7 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    const chain = createProviderTextChain(options.providers, { consent: true });
+    const chain = createProviderTextChain(options.providers, { consent: true }, new ModelBudget());
     const answer = await chain.ask({
       instruction: ASSISTANT_INSTRUCTION,
       prompt: buildAssistantPrompt(parsed),

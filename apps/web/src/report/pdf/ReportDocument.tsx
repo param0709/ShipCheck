@@ -318,6 +318,42 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
         </View>
 
         <View style={styles.section}>
+          <Text style={styles.h2}>Requirement coverage</Text>
+          <Text>
+            Interpreted {formatPercent(report.coverage.interpretationCoverage)} ({report.coverage.interpreted}{" "}
+            of {report.coverage.documentTotal}) · executed{" "}
+            {formatPercent(report.coverage.executionCoverage)} ({report.coverage.executed} of{" "}
+            {report.coverage.documentTotal}) · conclusively verified{" "}
+            {formatPercent(report.coverage.conclusiveCoverage)} ({report.coverage.conclusive} of{" "}
+            {report.coverage.documentTotal}).
+          </Text>
+          <Text style={{ marginTop: 2, color: MUTED }}>
+            {report.coverage.unsupported} unsupported · {report.coverage.unchecked} unchecked. Every
+            ratio is over all {report.coverage.documentTotal} requirements the document holds;
+            unsupported requirements are counted, never dropped. A requirement is conclusive only when
+            every one of its cases reached a verdict.
+          </Text>
+        </View>
+
+        {report.modelUsage === null ? null : (
+          <View style={styles.section}>
+            <Text style={styles.h2}>Model usage</Text>
+            <Text>
+              {report.modelUsage.externalCalls} external model call(s) of a budgeted{" "}
+              {report.modelUsage.maxExternalCalls}; {report.modelUsage.totalTokens} of{" "}
+              {report.modelUsage.maxExternalTokens} tokens ({report.modelUsage.measuredTokens} measured,{" "}
+              {report.modelUsage.estimatedTokens} estimated); {report.modelUsage.localInferences} local
+              MiniLM inference(s), which cost nothing and send nothing.
+            </Text>
+            <Text style={{ marginTop: 2, color: MUTED }}>
+              {report.modelUsage.exhausted
+                ? "The run reached its model budget and continued deterministically."
+                : "The run stayed within its model budget."}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.section}>
           <Text style={styles.h2}>Defect severity</Text>
           <Text>
             {report.severity.high} high · {report.severity.medium} medium · {report.severity.low} low.
