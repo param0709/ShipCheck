@@ -152,6 +152,12 @@ function HandOver({ cases, site }: { readonly cases: number; readonly site: stri
   );
 }
 
+/** How often a healthy run is read. */
+const POLL_MS = 400;
+
+/** The slowest a struggling run is read, after backing off. */
+const MAX_POLL_MS = 5_000;
+
 export function Step6Run(): JSX.Element {
   const session = useSession();
   const runtime = useRuntime();
@@ -163,6 +169,12 @@ export function Step6Run(): JSX.Element {
   const [events, setEvents] = useState<readonly RunEvent[]>([]);
   const [gap, setGap] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  /** Set when the run finished but its report could not be fetched. */
+  const [reportProblem, setReportProblem] = useState<string | null>(null);
+  const [fetchingReport, setFetchingReport] = useState(false);
+  /** Set when a control the person pressed did not take effect. */
+  const [controlProblem, setControlProblem] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
 
   const envelope = session.envelope;
 
@@ -180,10 +192,11 @@ export function Step6Run(): JSX.Element {
     startedRef.current = true;
 
     let ticking = 0;
+    let delay = POLL_MS;
     let stopped = false;
 
     const finish = (snapshot: RunSnapshot): void => {
-      if (ticking !== 0) globalThis.clearInterval(ticking);
+      if (ticking !== 0) globalThis.clearTimeout(ticking);
       ticking = 0;
       session.finishRun(snapshot);
     };
@@ -221,23 +234,52 @@ export function Step6Run(): JSX.Element {
           return;
         }
         // Real counts on a real clock. Nothing here advances on its own.
-        const read = (): void => {
+        //
+        // One read at a time, and the next is scheduled only once the last has
+        // settled. A fixed interval over an asynchronous read let slow reads
+        // overlap, so an older answer could land after a newer one and the
+        // progress bar went backwards. A failure backs off instead of
+        // hammering a service that is already struggling, and reaching the end
+        // stops the loop rather than polling a finished run for ever.
+        let generation = 0;
+        const tick = (): void => {
+          if (stopped) return;
+          const mine = (generation += 1);
           void run
             .read()
             .then((reading) => {
+              if (stopped || mine !== generation) return;
+              delay = POLL_MS;
               setProgress(reading.progress);
               setEvents(reading.events);
               setGap(reading.gap);
+              setReportProblem(reading.reportUnavailable);
               if (reading.error !== null) setFailure(reading.error);
               session.setRanker(reading.rankerMode, reading.rankerReason);
-              if (reading.snapshot !== null) finish(reading.snapshot);
+              if (reading.snapshot !== null) {
+                finish(reading.snapshot);
+                return;
+              }
+              // A run that has ended with no report to fetch has nothing left
+              // to say, so the loop stops and the screen explains itself.
+              if (reading.ended && reading.reportUnavailable === null && reading.error !== null) {
+                return;
+              }
+              schedule();
             })
             .catch((error: unknown) => {
+              if (stopped || mine !== generation) return;
               setFailure(error instanceof Error ? error.message : "Lost contact with the run.");
+              // Back off, so a service that is struggling is not hammered.
+              delay = Math.min(delay * 2, MAX_POLL_MS);
+              schedule();
             });
         };
-        ticking = globalThis.setInterval(read, 400);
-        read();
+        const schedule = (): void => {
+          if (stopped) return;
+          ticking = globalThis.setTimeout(tick, delay);
+        };
+        tick();
       })
       .catch((error: unknown) => {
         setFailure(error instanceof Error ? error.message : "The run could not start.");
@@ -245,7 +287,7 @@ export function Step6Run(): JSX.Element {
 
     return () => {
       stopped = true;
-      if (ticking !== 0) globalThis.clearInterval(ticking);
+      if (ticking !== 0) globalThis.clearTimeout(ticking);
       if (runRef.current?.kind !== "cloud") void runRef.current?.control("cancel");
     };
     // The run is bound to one approval and must not restart on every render,
@@ -289,29 +331,89 @@ export function Step6Run(): JSX.Element {
           </span>
         </div>
         <div className="flex items-center gap-3">
+          {/* A control is only shown where the run actually honours it. A
+              cloud run is carried out by a worker of its own, which cannot be
+              paused, and a Pause button that silently did nothing was a lie
+              told by the interface. */}
+          {runRef.current?.controls.pause === true ? (
+            <button
+              type="button"
+              disabled={over}
+              onClick={() => {
+                const paused = progress.state === "paused" || progress.state === "pause_requested";
+                void runRef.current?.control(paused ? "resume" : "pause").catch((error: unknown) => {
+                  setControlProblem(
+                    error instanceof Error ? error.message : "That control did not take effect.",
+                  );
+                });
+              }}
+              className="rounded-card border border-hairline px-4 py-2 text-sm font-semibold disabled:opacity-40"
+            >
+              {progress.state === "paused" || progress.state === "pause_requested" ? "Resume" : "Pause"}
+            </button>
+          ) : null}
           <button
             type="button"
-            disabled={over}
+            disabled={over || stopping}
             onClick={() => {
-              const paused = progress.state === "paused" || progress.state === "pause_requested";
-              void runRef.current?.control(paused ? "resume" : "pause");
-            }}
-            className="rounded-card border border-hairline px-4 py-2 text-sm font-semibold disabled:opacity-40"
-          >
-            {progress.state === "paused" || progress.state === "pause_requested" ? "Resume" : "Pause"}
-          </button>
-          <button
-            type="button"
-            disabled={over}
-            onClick={() => {
-              void runRef.current?.control("cancel");
+              setControlProblem(null);
+              setStopping(true);
+              void runRef.current
+                ?.control("cancel")
+                .catch((error: unknown) => {
+                  // A cancel that failed used to pass in silence, so the
+                  // person watched a run they believed they had stopped carry
+                  // on to the end.
+                  setControlProblem(
+                    error instanceof Error ? error.message : "This run was not stopped.",
+                  );
+                })
+                .finally(() => {
+                  setStopping(false);
+                });
             }}
             className="text-sm font-semibold text-muted underline disabled:opacity-40"
           >
-            Cancel
+            {stopping ? "Stopping…" : "Stop this run"}
           </button>
         </div>
       </div>
+
+      {controlProblem === null ? null : (
+        <p role="alert" className="mt-4 rounded-card border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">
+          {controlProblem}
+        </p>
+      )}
+
+      {reportProblem === null ? null : (
+        <div role="alert" className="mt-4 rounded-card border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">
+          <p>{reportProblem}</p>
+          <button
+            type="button"
+            disabled={fetchingReport}
+            onClick={() => {
+              setFetchingReport(true);
+              void runRef.current
+                ?.fetchReport?.()
+                .then((snapshot) => {
+                  if (snapshot !== null) {
+                    setReportProblem(null);
+                    session.finishRun(snapshot);
+                  }
+                })
+                .catch(() => {
+                  // The message already stands; nothing new to say.
+                })
+                .finally(() => {
+                  setFetchingReport(false);
+                });
+            }}
+            className="mt-2 rounded-card border border-[#FDA29B] px-3 py-1 font-semibold disabled:opacity-40"
+          >
+            {fetchingReport ? "Fetching…" : "Fetch the report again"}
+          </button>
+        </div>
+      )}
 
       <div className="mt-6 flex flex-wrap items-baseline justify-between gap-3">
         <p className="flex items-baseline gap-3">

@@ -102,16 +102,99 @@ describe("following a cloud run from the page", () => {
       ),
     );
     const history = await cloudRunHistory();
-    expect(history[0]?.runId).toBe("run_1");
+    expect(history.ok).toBe(true);
+    if (!history.ok) throw new Error(history.reason);
+    expect(history.runs[0]?.runId).toBe("run_1");
     const read = await cloudRunPlan("run_1");
     expect(read?.origin).toBe("https://shop.example");
     vi.unstubAllGlobals();
   });
 
-  it("gives nothing back when the person is not signed in", async () => {
+  it("says a history could not be read rather than showing it as empty", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
-    expect(await cloudRunHistory()).toEqual([]);
+    // An empty list meant "you have never run anything", which is a different
+    // statement from "your runs could not be read", and the second one was
+    // being told as the first.
+    const history = await cloudRunHistory();
+    expect(history.ok).toBe(false);
+    if (history.ok) throw new Error("expected a failure");
+    expect(history.reason).toContain("Sign in");
     expect(await cloudRunPlan("run_1")).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("says so when the service cannot be reached at all", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new Error("network down"))),
+    );
+    const history = await cloudRunHistory();
+    expect(history.ok).toBe(false);
+    if (history.ok) throw new Error("expected a failure");
+    expect(history.reason).toContain("could not be reached");
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("a control that did not take effect says so", () => {
+  it("refuses to pretend a cloud run can be paused", async () => {
+    const session = watchCloudRun("run_1");
+    expect(session.controls.pause).toBe(false);
+    expect(session.controls.cancel).toBe(true);
+    await expect(session.control("pause")).rejects.toThrow(/cannot be paused/u);
+  });
+
+  it("reports a cancel the service refused instead of passing in silence", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => answer({ error: "already_finished" }, 409)),
+    );
+    const session = watchCloudRun("run_1");
+    await expect(session.control("cancel")).rejects.toThrow(/already finished/u);
+    vi.unstubAllGlobals();
+  });
+
+  it("reports a cancel that failed for any other reason", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 500 })));
+    const session = watchCloudRun("run_1");
+    await expect(session.control("cancel")).rejects.toThrow(/still going/u);
+    vi.unstubAllGlobals();
+  });
+
+  it("accepts a cancel the service accepted", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ ok: true })));
+    const session = watchCloudRun("run_1");
+    await expect(session.control("cancel")).resolves.toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("a report that could not be fetched is not a lost run", () => {
+  it("says the result is stored and can be fetched again", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        if (url.includes("/events")) {
+          return answer({
+            run: { ...RUN, state: "completed", stateDetail: "finished", hasReport: true },
+            events: [],
+            nextSequence: 0,
+          });
+        }
+        // The report itself is momentarily unavailable.
+        return new Response("", { status: 503 });
+      }),
+    );
+    const session = watchCloudRun("run_1");
+    const reading = await session.read();
+    expect(reading.ended).toBe(true);
+    expect(reading.snapshot).toBeNull();
+    expect(reading.reportUnavailable).toContain("can be tried again");
+    // And nothing suggests the run should be repeated.
+    expect(reading.reportUnavailable).not.toContain("run it again");
+    expect(calls.some((url) => url.includes("/report"))).toBe(true);
     vi.unstubAllGlobals();
   });
 });

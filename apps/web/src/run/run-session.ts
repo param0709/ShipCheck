@@ -30,14 +30,37 @@ export interface RunReading {
   readonly rankerMode: "semantic" | "limited";
   readonly rankerReason: string;
   readonly error: string | null;
+  /** True once the run has ended, however it ended. Polling can stop. */
+  readonly ended: boolean;
+  /**
+   * Set when the run has a report that could not be fetched. The result is not
+   * lost and the run must not be repeated: the fetch can simply be tried
+   * again.
+   */
+  readonly reportUnavailable: string | null;
+}
+
+/** What a particular kind of run can actually be asked to do. */
+export interface RunControls {
+  readonly pause: boolean;
+  readonly cancel: boolean;
 }
 
 export interface RunSession {
   readonly kind: "demo" | "external" | "cloud";
   /** The durable run this session is watching, where there is one. */
   readonly runId?: string;
+  /**
+   * Which controls this run honours. A cloud run is carried out by a worker in
+   * another container, which cannot be paused, so offering a Pause button that
+   * silently did nothing was a lie told by the interface.
+   */
+  readonly controls: RunControls;
   read: () => Promise<RunReading>;
+  /** Rejects with a reason the person can act on when the control fails. */
   control: (action: "pause" | "resume" | "cancel") => Promise<void>;
+  /** Fetches a report that a previous read could not get. */
+  fetchReport?: () => Promise<RunSnapshot | null>;
 }
 
 export interface RunInput {
@@ -146,6 +169,8 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
 
   return {
     kind: "demo",
+    // The demo runs in this page, so it can be paused and stopped.
+    controls: { pause: true, cancel: true },
     read: () => {
       const window = buffer.since(-1);
       return Promise.resolve({
@@ -156,6 +181,9 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
         rankerMode: ranker.mode,
         rankerReason: ranker.modeReason,
         error,
+        ended:
+          coordinator.progress.state === "finished" || coordinator.progress.state === "cancelled",
+        reportUnavailable: null,
       });
     },
     control: (action) => {
@@ -207,6 +235,8 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
 
   return {
     kind: "external",
+    // The local agent drives one browser on this machine and honours both.
+    controls: { pause: true, cancel: true },
     read: async () => {
       const response = await fetch(`/api/run/events?since=${String(nextSequence - 1)}`, { headers });
       if (!response.ok) throw new Error("Lost contact with the local agent.");
@@ -236,6 +266,8 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
         rankerMode: window.rankerMode,
         rankerReason: window.rankerReason,
         error: window.error,
+        ended: window.progress.state === "finished" || window.progress.state === "cancelled",
+        reportUnavailable: null,
       };
     },
     control: async (action) => {
@@ -311,9 +343,36 @@ export function watchCloudRun(runId: string): RunSession {
   let snapshot: RunSnapshot | null = null;
   let rankerMode: "semantic" | "limited" = "limited";
   let rankerReason = "The worker reports which ranking it used once it starts.";
+  let reportUnavailable: string | null = null;
+
+  /**
+   * Fetches the published report. A failure here is not a failed run: the
+   * worker finished and the result is stored, so the person is told it can be
+   * fetched again rather than being invited to run the whole thing once more.
+   */
+  const getReport = async (): Promise<RunSnapshot | null> => {
+    const response = await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/report`, {
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) {
+      reportUnavailable =
+        response.status === 401
+          ? "Your session has expired, so the finished report could not be fetched. Sign in and try again — the run is done and nothing has to be repeated."
+          : "The finished report could not be fetched. The run is done and the result is stored, so this can be tried again.";
+      return null;
+    }
+    const body = (await response.json()) as { snapshot: RunSnapshot | null };
+    reportUnavailable = null;
+    snapshot = body.snapshot;
+    return snapshot;
+  };
 
   return {
     kind: "cloud",
+    // A worker in another container cannot be paused. Offering a Pause button
+    // that silently did nothing was a lie told by the interface.
+    controls: { pause: false, cancel: true },
+    fetchReport: getReport,
     runId,
     read: async () => {
       const response = await fetch(
@@ -356,11 +415,14 @@ export function watchCloudRun(runId: string): RunSession {
             : "The worker had no usable model, so controls were matched on wording alone.";
       }
       if (snapshot === null && window.run.hasReport) {
-        const report = await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/report`);
-        if (report.ok) {
-          const body = (await report.json()) as { snapshot: RunSnapshot | null };
-          snapshot = body.snapshot;
-        }
+        // One attempt per read. A failure is recorded and retried on the next
+        // read rather than leaving the page polling for a report it already
+        // knows exists.
+        await getReport().catch(() => {
+          reportUnavailable =
+            "The finished report could not be fetched. The run is done and the result is stored, so this can be tried again.";
+          return null;
+        });
       }
       const ended = TERMINAL.has(window.run.state);
       return {
@@ -370,6 +432,8 @@ export function watchCloudRun(runId: string): RunSession {
         snapshot,
         rankerMode,
         rankerReason,
+        ended,
+        reportUnavailable,
         error:
           window.run.failureReason ??
           (ended && !window.run.hasReport && window.run.state !== "cancelled"
@@ -380,21 +444,65 @@ export function watchCloudRun(runId: string): RunSession {
     control: async (action) => {
       // The hosted service has one control: stop. Pausing a worker in another
       // container is not something this page can honestly offer.
-      if (action !== "cancel") return;
-      await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/cancel`, {
+      if (action !== "cancel") {
+        throw new Error(
+          "A cloud run is carried out by a worker of its own and cannot be paused. It can be stopped.",
+        );
+      }
+      const response = await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/cancel`, {
         method: "POST",
         headers: writeHeaders(),
       });
+      // A cancel that failed used to pass silently, so the person watched a
+      // run they believed they had stopped carry on to the end.
+      if (response.ok) return;
+      if (response.status === 409) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          body.error === "already_finished"
+            ? "This run had already finished, so there was nothing to stop."
+            : "This run could not be stopped because it is no longer in a state that can be stopped.",
+        );
+      }
+      throw new Error(
+        response.status === 401
+          ? "Your session has expired, so the run was not stopped. Sign in again."
+          : "The hosted service did not stop this run. It is still going.",
+      );
     },
   };
 }
 
-/** The runs this person has, newest first, for picking one up again. */
-export async function cloudRunHistory(): Promise<readonly CloudRunView[]> {
-  const response = await fetch("/api/cloud/runs", { headers: { accept: "application/json" } });
-  if (!response.ok) return [];
+/**
+ * The runs this person has, newest first, for picking one up again. A failed
+ * read is reported as a failed read: returning an empty list made a service
+ * that could not be reached look like a person who had never run anything.
+ */
+export type RunHistory =
+  | { readonly ok: true; readonly runs: readonly CloudRunView[] }
+  | { readonly ok: false; readonly reason: string };
+
+export async function cloudRunHistory(limit?: number): Promise<RunHistory> {
+  let response: Response;
+  try {
+    response = await fetch(
+      limit === undefined ? "/api/cloud/runs" : `/api/cloud/runs?limit=${String(limit)}`,
+      { headers: { accept: "application/json" } },
+    );
+  } catch {
+    return { ok: false, reason: "ShipCheck could not be reached, so your earlier runs are not listed here." };
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      reason:
+        response.status === 401
+          ? "Sign in to see the runs you have already started."
+          : "Your earlier runs could not be listed. This says nothing about whether you have any.",
+    };
+  }
   const body = (await response.json()) as { runs: CloudRunView[] };
-  return body.runs;
+  return { ok: true, runs: body.runs };
 }
 
 /** The approved plan a run is carrying out, so a reloaded page can follow it. */
