@@ -3,8 +3,20 @@
 # It builds. It does not deploy: no Cloud Run service or job is created or
 # updated here, and no IAM, Secret Manager or network setting is touched.
 #
-#   gcloud builds submit --config cloudbuild.yaml \
+#   gcloud builds submit --region=asia-south1 --config cloudbuild.yaml \
 #     --substitutions=_REVISION=ab4fdba
+#
+# PREREQUISITE, and the most expensive one to get wrong: the Artifact Registry
+# repository named by _REPOSITORY must already exist in _REGION. This file does
+# not create it, and the push fails only AFTER both images have been built:
+#
+#   gcloud artifacts repositories create shipcheck \
+#     --repository-format=docker --location=asia-south1
+#
+# _REGION is the PUSH target and is independent of `gcloud builds submit
+# --region`, which selects the build worker pool. Outside asia-south1, pass
+# both, or the images land in a repository nothing else reads. See
+# docs/runbook-cloud.md sections 1a and 6.
 #
 # Tags are immutable and name their source revision. There is no "latest" tag:
 # a deployment should name the exact image it runs.

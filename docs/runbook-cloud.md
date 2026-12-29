@@ -27,8 +27,49 @@ gcloud services enable \
   storage.googleapis.com \
   secretmanager.googleapis.com \
   cloudscheduler.googleapis.com \
-  logging.googleapis.com
+  logging.googleapis.com \
+  compute.googleapis.com \
+  iam.googleapis.com \
+  cloudresourcemanager.googleapis.com \
+  iamcredentials.googleapis.com \
+  sts.googleapis.com
 ```
+
+**Why the last five, which an earlier revision of this file left out.** Each one
+is a first-time blocker on an empty project, not a nicety:
+
+| API | Needed by | What fails without it |
+| --- | --- | --- |
+| `compute.googleapis.com` | step 10 | `gcloud compute networks create`, the subnet, the firewall rule — **and Direct VPC egress itself**. The network step fails outright |
+| `iam.googleapis.com` | step 5 | creating service accounts and the custom `shipcheck.jobRunner` role |
+| `cloudresourcemanager.googleapis.com` | step 5 | `gcloud projects add-iam-policy-binding` |
+| `iamcredentials.googleapis.com` | step 15 | the gateway's `generateIdToken` call. Without it federation cannot mint a token |
+| `sts.googleapis.com` | step 15 | the Workload Identity Federation token exchange. Without it the gateway answers 503 |
+
+Enabling an API is idempotent, so this command is safe to re-run; the first
+enable of `compute.googleapis.com` on a fresh project can take a minute or two
+to propagate, and the step 10 commands fail with `API not enabled` until it has.
+
+## 1a. The Artifact Registry repository
+
+`cloudbuild.yaml` pushes to
+`$REGION-docker.pkg.dev/$PROJECT/shipcheck/{service,worker}`. **That repository
+is not created by the build**, and an earlier revision of this file assumed it
+already existed — true of the project this was first written against, false of
+an empty one. Without it the build's push step fails after a full image build,
+which is the most expensive possible place to discover it.
+
+```bash
+gcloud artifacts repositories create shipcheck \
+  --repository-format=docker --location="$REGION" \
+  --description="ShipCheck service and worker images"
+
+# Confirm before building, since a failed push wastes the whole build:
+gcloud artifacts repositories describe shipcheck --location="$REGION"
+```
+
+**Initial creation only.** On a project that already has it, this command fails
+with `ALREADY_EXISTS` and nothing needs doing.
 
 ## 2. Firestore
 
@@ -114,14 +155,44 @@ Public access prevention is not optional: screenshots and reports are in here.
 
 ## 4. Secrets
 
+**Initial creation.** An earlier revision of this file said the internal API
+token "already exists as shipcheck-service-token v1". On an empty project it does
+not, and step 8 then fails when `--set-secrets` cannot resolve it. Both secrets
+are created here:
+
 ```bash
-# The internal API token (already exists as shipcheck-service-token v1).
+# The internal API token the service requires. The config refuses anything
+# shorter than 32 characters and exits 78 naming the variable, so generate it;
+# do not invent one by hand.
+node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))" \
+  | gcloud secrets create shipcheck-service-token --data-file=- --replication-policy=automatic
+
 # The session signing key: changing it signs everybody out, which is the
 # intended way to revoke every session at once.
 node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))" \
   | gcloud secrets create shipcheck-session-secret --data-file=- --replication-policy=automatic
 
-# Invite codes, if you use invite sign-in: store the hashes, never the codes.
+gcloud secrets list --filter='name~shipcheck' --format='table(name.basename())'
+```
+
+Neither value is printed, pasted, stored in this file or kept in shell history:
+the generator's output goes straight into `--data-file=-`.
+
+**Subsequent rotation** is a new version of the same secret, never a new secret,
+because step 8 mounts `:latest`:
+
+```bash
+# node -e "...randomBytes(32)..." | gcloud secrets versions add shipcheck-session-secret --data-file=-
+```
+
+**Invite codes, if you use invite sign-in.** Store the hashes, never the codes.
+These are an environment variable (`SHIPCHECK_INVITE_DIGESTS` in step 8), not a
+secret, because a digest is not a credential — but the codes themselves must be
+delivered to people out of band and never written here:
+
+```bash
+# Prints the digest to paste into service.env.yaml. Give the code itself to the
+# person directly; it never appears in a file in this repository.
 node -e "console.log(require('node:crypto').createHash('sha256').update(process.argv[1]).digest('hex'))" "<the code you will give out>"
 ```
 
@@ -131,16 +202,33 @@ deterministically and says so.
 
 ## 5. Identities and the least access each needs
 
-Three identities, each able to do one thing:
+Four identities, each able to do one thing:
 
 ```bash
 SERVICE_SA=shipcheck-service@$PROJECT.iam.gserviceaccount.com
 WORKER_SA=shipcheck-worker@$PROJECT.iam.gserviceaccount.com
 SCHEDULER_SA=shipcheck-reconciler@$PROJECT.iam.gserviceaccount.com
 
-for NAME in shipcheck-service shipcheck-worker shipcheck-reconciler; do
+GATEWAY_SA=shipcheck-gateway@$PROJECT.iam.gserviceaccount.com
+
+for NAME in shipcheck-service shipcheck-worker shipcheck-reconciler shipcheck-gateway; do
   gcloud iam service-accounts create "$NAME" --display-name="ShipCheck $NAME" || true
 done
+```
+
+**There are four identities, not three.** An earlier revision of this file said
+"three identities" and created three, while its own access table named a fourth
+— the read-nothing account the Vercel gateway impersonates (step 15). On an
+empty project that account did not exist and federation had nothing to
+impersonate. It is created above and holds exactly one grant, issued in step 9
+once the service exists:
+
+```bash
+# Issued in step 9, after the service exists. Shown here so the identity's
+# whole access is visible in one place: one role, on one service, and nothing
+# else anywhere in the project.
+# gcloud run services add-iam-policy-binding shipcheck-service --region="$REGION" \
+#   --member="serviceAccount:$GATEWAY_SA" --role=roles/run.invoker
 ```
 
 **`shipcheck-service`** — orchestrates, never executes:
@@ -283,7 +371,29 @@ gcloud builds submit --region="$REGION" \
 
 `--region` matters: without it the build runs in `global`, which is a different
 worker pool and a different quota from everything else here, and its logs are
-elsewhere. `_REVISION` must be the commit the archive was made from — the build
+elsewhere.
+
+**Two substitutions are independent of `$REGION`, and that bites outside
+`asia-south1`.** `gcloud builds submit --region=` sets the **build worker pool's**
+region. The **push target** comes from `cloudbuild.yaml`'s own substitutions,
+which default to `_REGION: asia-south1` and `_REPOSITORY: shipcheck`. Deploying
+to any other region therefore needs both, or the build succeeds and pushes the
+images into an `asia-south1` repository that nothing else in this runbook reads:
+
+```bash
+# Only needed if REGION is not asia-south1. _REGION must equal the region the
+# Artifact Registry repository was created in (step 1a), and _REPOSITORY must
+# equal its name.
+gcloud builds submit --region="$REGION" --config=cloudbuild.yaml \
+  --substitutions=_REVISION=$REVISION,_REGION=$REGION,_REPOSITORY=shipcheck
+```
+
+Confirm the push target exists before spending a build on it:
+
+```bash
+gcloud artifacts repositories describe shipcheck --location="$REGION" \
+  --format='value(name,format)'
+``` `_REVISION` must be the commit the archive was made from — the build
 refuses an empty value, and the image tag is that revision, so a wrong value
 would publish an image whose tag names code it does not contain.
 
@@ -373,7 +483,54 @@ run is already held) and exit 0, so a retry buys nothing and costs money.
 shorter, Cloud Run kills the task while the service still believes the run is
 alive, and reconciliation has to time it out instead.
 
-## 8. Update the service
+## 8. Create, then update, the service
+
+**This step was wrong for a first deployment.** It contained only
+`gcloud run services update`, which fails with `NOT_FOUND` when no service
+exists — so on an empty project the service was never created at all. Creation
+and update are now separate, and the ordering problem between them is spelled
+out, because it is not obvious.
+
+### 8a. The ordering problem
+
+`SHIPCHECK_RECONCILE_AUDIENCE` is **the service's own URL**, and that URL does
+not exist until the service has been created. The environment file below cannot
+therefore be complete on the first deploy. The sequence is: create with
+everything else, read the URL back, then update with the audience.
+
+```bash
+# 1. Create. Note the two variables that are deliberately absent.
+gcloud run deploy shipcheck-service \
+  --region="$REGION" \
+  --image="$REGION-docker.pkg.dev/$PROJECT/shipcheck/service:$REVISION" \
+  --service-account="$SERVICE_SA" \
+  --no-allow-unauthenticated \
+  --cpu=1 --memory=2Gi --max-instances=2 --concurrency=40 \
+  --env-vars-file=service.env.yaml \
+  --set-secrets="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHECK_SESSION_SECRET=shipcheck-session-secret:latest"
+
+# 2. Read the URL the platform assigned.
+SERVICE_URL=$(gcloud run services describe shipcheck-service \
+  --region="$REGION" --format='value(status.url)')
+echo "$SERVICE_URL"
+
+# 3. Put it back in, as the reconcile audience. --update-env-vars adds without
+#    removing; --set-env-vars here would wipe every other variable.
+gcloud run services update shipcheck-service --region="$REGION" \
+  --update-env-vars="SHIPCHECK_RECONCILE_AUDIENCE=$SERVICE_URL"
+```
+
+Until step 3 is done the reconcile route rejects the scheduler's token, because
+the audience it checks against is unset. That is the correct failure — it is
+closed, not open — but it does mean **reconciliation does not work between steps
+1 and 3**, and step 9 must come after step 3, not before it.
+
+`gcloud run deploy` creates the service if it is absent and updates it if it is
+present, so it is the safe command for both cases. The explicit
+`gcloud run services update` form below is for a routine revision bump, where
+the service certainly exists and nothing but the image changes.
+
+### 8b. Subsequent updates
 
 One file, one flag. The earlier form of this step used `--set-env-vars` and
 `--update-env-vars` in the same command: `--set-env-vars` **removes every
@@ -396,7 +553,10 @@ SHIPCHECK_COOKIE_SECURE: "true"
 SHIPCHECK_EXTERNAL_EXECUTION_ENABLED: "false"
 SHIPCHECK_AUTHORISED_ORIGINS: "https://a-site-you-control.example"
 SHIPCHECK_RECONCILER_ACCOUNTS: "shipcheck-reconciler@project-da95f5f4-5b98-49da-afe.iam.gserviceaccount.com"
-SHIPCHECK_RECONCILE_AUDIENCE: "https://shipcheck-service-791867869117.asia-south1.run.app"
+# Leave this line OUT of the file for the very first create (8a): the URL does
+# not exist yet. Add it with --update-env-vars once the service has one, and
+# keep it in the file from then on.
+SHIPCHECK_RECONCILE_AUDIENCE: "https://shipcheck-service-<project-number>.asia-south1.run.app"
 ```
 
 ```bash
@@ -499,7 +659,7 @@ and this project's credentials.
 # are reachable without a route to anything else private.
 gcloud compute networks create shipcheck-egress --subnet-mode=custom
 gcloud compute networks subnets create "shipcheck-egress-$REGION" \
-  --network=shipcheck-egress --region="$REGION" --range=10.8.0.0/28 \
+  --network=shipcheck-egress --region="$REGION" --range=10.8.0.0/26 \
   --enable-private-ip-google-access
 
 gcloud run jobs update shipcheck-worker --region="$REGION" \
@@ -514,6 +674,75 @@ gcloud compute firewall-rules create shipcheck-deny-private \
   --destination-ranges=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 --priority=110
 ```
 
+**The subnet must be `/26` or larger, and `/28` was invalid.** An earlier
+revision of this file specified `10.8.0.0/28`. Google's own `gcloud` reference
+for `run jobs update --subnet` states plainly: *"The subnetwork must be /26 or
+larger."* The Direct VPC egress page repeats it for jobs as a *"minimum
+reservation /26 subnet required"*, because Cloud Run reserves addresses in
+blocks of 16 and each instance consumes four. A `/28` is 16 addresses in total
+and **the job would have been rejected at creation**, after every other resource
+in this runbook had been built. A `/26` is 64 addresses, 60 of them usable after
+Google's four reserved, which is far more than this deployment's one concurrent
+run needs; `10.8.0.0/26` does not overlap anything else here.
+
+**What `private-ranges-only` actually enforces, and what it does not.** An
+earlier revision of this file claimed "the protection is the same" as
+`all-traffic`. **That was wrong, and the difference matters.** Google's `gcloud`
+reference defines the two values precisely:
+
+- `all-traffic` — *"Sends all outbound traffic through Direct VPC egress or the
+  VPC connector."*
+- `private-ranges-only` (the platform default) — *"Sends outbound traffic to
+  private IP addresses (RFC 1918 and Private Google Access IPs)"* through the
+  VPC.
+
+So the VPC — and therefore the deny rule above, and any future rule — sees only:
+
+| Routed into the VPC, firewall applies | |
+| --- | --- |
+| `10.0.0.0/8` | RFC 1918 |
+| `172.16.0.0/12` | RFC 1918 |
+| `192.168.0.0/16` | RFC 1918 |
+| `199.36.153.4/30`, `199.36.153.8/30` | Private Google Access |
+
+**Everything else bypasses the VPC entirely**, which means the firewall rule
+never sees it and cannot refuse it:
+
+| Bypasses VPC enforcement under `private-ranges-only` | Why it matters here |
+| --- | --- |
+| Every public IPv4 address | Intended — this is how the customer's page loads without NAT |
+| `100.64.0.0/10` (RFC 6598, carrier-grade NAT) | **Not RFC 1918.** A page resolving here is not routed into the VPC |
+| `169.254.0.0/16`, including `169.254.169.254` | **Not RFC 1918.** The metadata address is not firewalled by this rule |
+| `192.0.0.0/24`, `198.18.0.0/15`, `192.88.99.0/24` | Special-use ranges, not RFC 1918 |
+| **All IPv6**, including `fc00::/7` (ULA) and `fe80::/10` | RFC 1918 is an IPv4 concept; the deny rule names no IPv6 range |
+| Multicast and reserved (`224.0.0.0/4`+) | Not RFC 1918 |
+
+With `all-traffic`, every one of those rows would instead traverse the VPC and
+could be refused by a rule. **That is a real reduction in defence in depth, and
+it is the price of not paying for NAT.** It is stated here rather than glossed,
+because the whole purpose of step 10 is defence behind the application.
+
+**What covers the bypass set today.** Only the application, plus the container's
+own confinement — not the network:
+
+- `isRestrictedAddress` in `apps/agent/src/cloud/destination.ts:38-65` refuses
+  **every range in the bypass table**: `0.0.0.0/8`, `10/8`, `127/8`,
+  `169.254/16` (named in the source as "link-local, including the metadata
+  endpoint"), `172.16–31`, `192.168/16`, `192.0.0.0/16`, `100.64–127` ("carrier-grade
+  NAT"), `198.18–19`, `224+`, and for IPv6 `::`, `::1`, `fe80`, `fc`/`fd`, `ff`
+  and IPv4-mapped forms. It is checked before a page is opened, while opening it,
+  and on every subresource the page requests.
+- The worker runs as `pwuser` (uid 1001), Chromium's own sandbox is on, and the
+  worker identity holds only Firestore and one bucket — so a token lifted from
+  the metadata server could read no secret and start no job.
+
+**So the honest statement is:** the VPC rule is a second layer for RFC 1918 only.
+For the metadata address, CGNAT and IPv6 the application policy is the *only*
+layer, and if that policy were bypassed the network would not stop it. Choosing
+`private-ranges-only` accepts that. If you want the network to be a true second
+layer for all of it, take `all-traffic` and the ~₹310/month NAT below —
+**deliberately**, knowing what it buys.
+
 **Why `private-ranges-only` and not `all-traffic`.** This is a cost decision as
 much as a design one, and it was wrong in the first draft.
 
@@ -525,8 +754,9 @@ Cloud NAT bills **$0.005/hour for each external IP it holds, around the clock**:
 GiB processed. On a product whose entire compute bill is zero inside the free
 tier, that one flag was about 93% of an idle month's spend (§14).
 
-With `--vpc-egress=private-ranges-only` the protection is the same and the NAT is
-unnecessary:
+With `--vpc-egress=private-ranges-only` the NAT is unnecessary, and the
+protection is the same **for RFC 1918 only** — see the two tables above for what
+it is not:
 
 - Traffic to `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16` **is** routed
   into the VPC, where the deny rule below refuses it. That is the property worth
@@ -766,12 +996,103 @@ Converted at an indicative ₹85/USD; Google bills Indian accounts against its o
 INR SKU rates and adds **18% GST**, so treat rupees as indicative and the USD
 column as the arithmetic.
 
-| Runs/month | With Cloud NAT (§11 as first written) | Without NAT (`private-ranges-only`) |
-|-----------:|--------------------------------------:|------------------------------------:|
-| 0 (idle)   | $3.73 → ₹317 (₹375 incl GST)          | $0.08 → ₹7 (₹8 incl GST)            |
-| 10         | $3.88 → ₹330 (₹389 incl GST)          | — |
-| 50         | $4.45 → ₹378 (₹446 incl GST)          | — |
-| 100        | $5.29 → ₹449 (₹530 incl GST)          | $0.28 → ₹23 (₹28 incl GST)          |
+| Runs/month | With Cloud NAT (§11 as first written) | **Without NAT (recommended)** |
+|-----------:|--------------------------------------:|------------------------------:|
+| 0 (idle)   | $3.73 → ₹317 (₹375 incl GST)          | **$0.0839 → ₹7 (₹8 incl GST)**   |
+| 10         | $3.88 → ₹330 (₹389 incl GST)          | **$0.0893 → ₹8 (₹9 incl GST)**   |
+| 50         | $4.45 → ₹378 (₹446 incl GST)          | **$0.1107 → ₹9 (₹11 incl GST)**  |
+| 100        | $5.29 → ₹449 (₹530 incl GST)          | **$0.2518 → ₹21 (₹25 incl GST)** |
+
+The two `—` cells in the earlier revision of this table are filled in above. The
+100-run figure moves from a rounded $0.28 to $0.2518 because the egress term is
+now computed rather than rounded up; nothing else changed.
+
+### The arithmetic, line by line
+
+Every rate below is Google's published asia-south1 price. **Measured** inputs
+are the image sizes (§14, weighed in a real registry) and the per-run compute
+shape. **Estimated** inputs are the three workload assumptions, which are marked
+as such and are the only numbers a real deployment could move:
+
+| Input | Value | Measured or estimated |
+|---|---|---|
+| Run duration | 300 s at 2 vCPU / 4 GiB | **Estimated** — local two-case job ran 1.57 s; 300 s is a deliberately pessimistic allowance for a real 20-case run |
+| Evidence stored per run | 20 MB | **Estimated** |
+| Storage operations per run | 25 Class A, 50 Class B | **Estimated** |
+| Bytes served to the browser per run | 20 MB | **Estimated** |
+| Registry storage | 1.339 GiB both images | **Measured** |
+| Compute rates, free allowances | official | Cited |
+
+**1. Compute — zero at every volume shown.**
+
+```
+per run    = 2 vCPU x 300 s   =   600 vCPU-s
+           = 4 GiB  x 300 s   = 1,200 GiB-s
+100 runs   =  60,000 vCPU-s and 120,000 GiB-s
+free/month = 240,000 vCPU-s and 450,000 GiB-s   (per BILLING ACCOUNT)
+```
+
+100 runs uses **25% of the free vCPU-seconds and 27% of the free GiB-seconds**.
+The free tier runs out at `240,000 / 600 =` **400 runs** (CPU-bound) or
+`450,000 / 1,200 =` **375 runs** (memory-bound), so **375 runs/month is the first
+month that bills for compute at all**. Jobs bill the whole instance lifetime with
+a **1-minute minimum**, so a run shorter than 60 s still bills 60 s; that only
+makes the headroom larger, not smaller.
+
+**2. Artifact Registry — the only charge that exists at zero runs.**
+
+```
+(1.339 GiB stored - 0.5 GiB free) x $0.000136986/GiB-hour x 730 hours
+ = 0.839 x 0.1 = $0.0839 per month, constant
+```
+
+**3. Cloud Storage — small, and not free in this region.** At steady state with
+the 30-day lifecycle rule, roughly one month's objects are present at any time:
+
+```
+            stored        x $0.02/GiB-mo   Class A (25/run)    Class B (50/run)
+ 10 runs:   0.195 GiB  ->  $0.0039          250 x $0.000005 = $0.0013   $0.0002
+ 50 runs:   0.977 GiB  ->  $0.0195        1,250            = $0.0063   $0.0010
+100 runs:   1.953 GiB  ->  $0.0391        2,500            = $0.0125   $0.0020
+```
+
+**4. Internet egress — nothing until about 50 runs.** Pages are *downloaded* by
+the worker, which is ingress and free. What leaves is the report, the evidence
+and the app itself. Asia Premium gives **1 GiB/month free**, then $0.12/GiB:
+
+```
+ 10 runs:  200 MB            -> inside the free GiB  -> $0
+ 50 runs:  1,000 MB = 0.977 GiB -> inside the free GiB -> $0
+100 runs:  2,000 MB = 1.953 GiB -> 0.953 GiB billable x $0.12 = $0.1144
+```
+
+**5. Zero at every volume**, with the reason each is zero:
+
+| Service | Why it is zero |
+|---|---|
+| Firestore | ~40 writes and ~300 reads a run. 100 runs is ~2% of **one day's** free writes; the free quota is daily, not monthly |
+| Cloud Scheduler | 1 job; 3 are free per billing account |
+| Cloud Logging | far inside 50 GiB/project/month, build logs included |
+| Cloud Build | free 2,500 build-minutes, now that `_MACHINE` defaults to `E2_STANDARD_2` |
+| Cloud Run service | scales to zero; shares the same free allowance as the job |
+| Cloud NAT | **not provisioned** |
+
+**6. Totals.** Converted at an indicative **₹85/USD** with **18% GST**. Google
+bills Indian accounts against its own INR SKU rates, so read the dollar column as
+the arithmetic and the rupee column as indicative:
+
+```
+  idle:  0.0839                                              = $0.0839 -> ₹7.1  -> ₹8 incl GST
+10 runs: 0.0839 + 0.0039 + 0.0013 + 0.0002 + 0               = $0.0893 -> ₹7.6  -> ₹9 incl GST
+50 runs: 0.0839 + 0.0195 + 0.0063 + 0.0010 + 0               = $0.1107 -> ₹9.4  -> ₹11 incl GST
+100 runs:0.0839 + 0.0391 + 0.0125 + 0.0020 + 0.1144          = $0.2518 -> ₹21.4 -> ₹25 incl GST
+```
+
+**None of these are measured costs.** No GCP resource has been created, no bill
+has been generated, and nothing here has been reconciled against an invoice.
+They are calculations from published rates over a measured image size and an
+estimated workload. The first real invoice is the only thing that can confirm
+them, and the three estimated inputs above are where it will differ.
 
 **Charged even at zero runs**: the Artifact Registry above 0.5 GiB (~₹7/month),
 and — only if §11's NAT is provisioned — the NAT external IP (~₹310/month).
@@ -867,9 +1188,157 @@ single-service deployment.
 - **Cookies.** With the frontend and the gateway on one Vercel origin the
   cookie stays first-party and `SameSite=Lax` is kept. Two real origins would
   need `SameSite=None; Secure` and make the CSRF check matter more, not less.
+### 15.2 Workload Identity Federation, as commands
+
+Step 15 described federation in prose and gave **no commands at all**, which
+made it an undocumented assumption rather than a procedure. Here it is, with the
+two details that silently break it.
+
+```bash
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+TEAM_SLUG=<your Vercel team slug, from the team URL>
+
+gcloud iam workload-identity-pools create vercel \
+  --location=global --display-name="Vercel"
+
+gcloud iam workload-identity-pools providers create-oidc vercel \
+  --location=global --workload-identity-pool=vercel \
+  --display-name="Vercel" \
+  --issuer-uri="https://oidc.vercel.com/$TEAM_SLUG" \
+  --allowed-audiences="https://vercel.com/$TEAM_SLUG" \
+  --attribute-mapping="google.subject=assertion.sub"
+
+# Let ONLY this Vercel project and environment impersonate the read-nothing
+# invoker account. The subject is Vercel's own format; it is not a free choice.
+gcloud iam service-accounts add-iam-policy-binding "$GATEWAY_SA" \
+  --role=roles/iam.workloadIdentityUser \
+  --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/vercel/subject/owner:$TEAM_SLUG:project:<vercel-project-name>:environment:production"
+
+# And the only thing that account may do, anywhere:
+gcloud run services add-iam-policy-binding shipcheck-service --region="$REGION" \
+  --member="serviceAccount:$GATEWAY_SA" --role=roles/run.invoker
+```
+
+**Detail one: use "allowed audiences", not "default audience".** Google
+recommends the default-audience form, and most guides use it — but it only works
+if the code *requests* a token for that audience. This gateway does not: both
+handlers read the ambient token
+(`request.headers.get("x-vercel-oidc-token") ?? process.env.VERCEL_OIDC_TOKEN`,
+`api/cloud/[...path].ts:13`), whose `aud` claim is Vercel's default
+`https://vercel.com/<TEAM_SLUG>`. Configure the provider with
+`--allowed-audiences="https://vercel.com/$TEAM_SLUG"` as above, or STS rejects
+the exchange and the gateway answers 502 with no detail — which is correct
+behaviour and gives you nothing to debug from.
+
+**Detail two: `SHIPCHECK_WIF_AUDIENCE` begins with `//`, not `https://`.** It is
+the STS exchange's `audience` parameter (`api/_gateway.ts:222`), which is the
+resource name, not a URL:
+
+```
+SHIPCHECK_WIF_AUDIENCE=//iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/vercel/providers/vercel
+SHIPCHECK_INVOKER_SA=shipcheck-gateway@<PROJECT>.iam.gserviceaccount.com
+SHIPCHECK_BACKEND_URL=<the private Cloud Run service URL>
+```
+
+The `https://iam.googleapis.com/...` form shown on the provider's console page is
+the *audience claim* for the default-audience flow, and putting it here fails.
+
+Verify before trusting it:
+
+```bash
+gcloud iam workload-identity-pools providers describe vercel \
+  --location=global --workload-identity-pool=vercel \
+  --format='value(oidc.issuerUri,oidc.allowedAudiences)'
+```
+
+**Add a second principal for a staging environment**, with
+`environment:preview` or the custom environment's name, rather than widening the
+existing one. Nothing else changes: the same pool and provider serve both,
+because the subject distinguishes them.
+
+### 15.3 Keeping staging separate from production
+
+Staging separation is an environment-variable boundary, not a code boundary, so
+it is only as good as the discipline applied here.
+
+- A **separate Vercel environment** (or a separate project) whose
+  `SHIPCHECK_BACKEND_URL` points at the staging Cloud Run service and nothing
+  else. A staging frontend that holds production's backend URL is a staging
+  frontend driving production.
+- A **separate GCP service, job, bucket and Firestore database** if staging is to
+  be meaningful. Note the hard constraint: **Firestore's free daily quota applies
+  to the default database only, one per project**, so a second database in the
+  same project is billed from the first read. The cheaper arrangement is a
+  separate project for staging, which also removes any chance of a staging run
+  writing a production record.
+- A **separate WIF principal** (above), so staging's deployments cannot mint a
+  token for production's backend.
+- `SHIPCHECK_EXTERNAL_EXECUTION_ENABLED` stays `false` in both until step 10's
+  live checks pass, and `SHIPCHECK_AUTHORISED_ORIGINS` lists only sites you
+  control.
+
+**Verify, before announcing staging is isolated:** read back the production
+alias and confirm it still points where it did
+(`gcloud run services describe`, and the Vercel deployment id recorded in step
+12), and confirm the staging frontend's `SHIPCHECK_BACKEND_URL` resolves to the
+staging service. Neither can be checked from this repository.
+
 - **Proof.** `tests/gateway.test.ts` drives the gateway against a controlled
   local backend with a stub minter: route allowlist, token added, cookie and
   CSRF forwarded, status and body and both cookies relayed, a PDF passed through
   as bytes, the query string carried, oversize refused, and an unreachable
   backend or a failed mint turned into a clean 5xx that leaks no detail. The
   live federation path is exercised only where Google is actually configured.
+
+## 16. Static deployment preflight (Task 7A)
+
+Everything in this section was checked **locally, against the source and this
+document**. None of it is cloud verification: no GCP resource has been created,
+no command below has been executed against Google, and a static check cannot
+prove that an API accepts a request. The last column is what only a live
+deployment can settle.
+
+### 16.1 Corrections made in this pass
+
+| # | Requirement | Previous defect | Correction | Evidence (local) | Remaining live verification |
+|---|---|---|---|---|---|
+| 1 | Branch and revision named correctly | Reports said the work was on `fix/verified-execution`; it is on `task6/product-journey`. `fix/verified-execution` never moved from `8f3b7be` | Reports and memory corrected; no branch moved, merged or renamed | `git rev-parse --abbrev-ref HEAD` → `task6/product-journey`; `git merge-base --is-ancestor 8f3b7be 3336fd9` → true; `git log fix/verified-execution..task6/product-journey` → 13 commits; reverse direction → empty | None — this is a local fact |
+| 2 | Direct VPC egress subnet size | `--range=10.8.0.0/28`. Google requires **/26 or larger**; the job would have been **rejected at creation** | `--range=10.8.0.0/26` (64 addresses, 60 usable) | `gcloud run jobs update --subnet` reference: *"The subnetwork must be /26 or larger."* Direct VPC egress page repeats it for jobs | That `jobs create` with `--subnet` is accepted, and that IP allocation suffices under concurrency |
+| 3 | What VPC egress actually enforces | Claimed `private-ranges-only` gave "the same protection" as `all-traffic`. **False** | Two tables naming exactly what is routed into the VPC (RFC 1918 + Private Google Access) and what bypasses it (public, `100.64.0.0/10`, `169.254.0.0/16`, `192.0.0.0/24`, `198.18.0.0/15`, all IPv6, multicast) | `--vpc-egress` reference: private-ranges-only = *"private IP addresses (RFC 1918 and Private Google Access IPs)"*. Bypass set cross-checked against `isRestrictedAddress`, `destination.ts:38-65` | That a public page loads with no NAT, and that the metadata address is unreachable from a page |
+| 4 | Compute Engine API | `compute.googleapis.com` not enabled. Step 10 fails outright | Added, with four more (`iam`, `cloudresourcemanager`, `iamcredentials`, `sts`) and a table of what each unblocks | §1; each mapped to the step that needs it | That enabling propagates before step 10 runs |
+| 5 | Artifact Registry repository | **Never created.** The build pushes to `.../shipcheck/` and fails at push, after a full build | New §1a creates it and verifies it before building | `cloudbuild.yaml:74,89,181-183` push to `${_REPOSITORY}`, default `shipcheck`; no `repositories create` existed anywhere | That the push succeeds |
+| 6 | Build region coupling | `_REGION`/`_REPOSITORY` default independently of `$REGION`; outside `asia-south1` images land where nothing reads them | §6 documents both substitutions and adds a pre-build existence check | `cloudbuild.yaml:16-17` vs the runbook's `$REGION` | That the tags resolve |
+| 7 | Service token secret | *"already exists as shipcheck-service-token v1"* — an assumption true only of the original project. Step 8's `--set-secrets` fails on an empty one | §4 creates both secrets, adds a rotation form, and never prints a value | Config refuses a token under 32 chars (observed: exit 78 naming the variable) | That `--set-secrets` resolves both |
+| 8 | Cloud Run **service** creation | Only `gcloud run services update` existed. On an empty project it fails `NOT_FOUND` — **the service was never created** | §8a adds `gcloud run deploy`, §8b keeps the update form for revision bumps | No `services create`/`deploy` appeared anywhere in the file | That the service starts and `/readyz` answers |
+| 9 | Reconcile audience ordering | `SHIPCHECK_RECONCILE_AUDIENCE` is the service's own URL, unknowable before it exists | §8a is explicit three-phase: create → read URL → `--update-env-vars`; step 9 must follow phase 3 | The variable is the service URL in the sample env file | That the scheduler's OIDC token verifies against it |
+| 10 | Fourth service account | Access table named a gateway invoker identity that was **never created**; federation had nothing to impersonate | §5 creates `shipcheck-gateway` and shows its single grant | §5 said "three identities" while its own table listed four | That impersonation works |
+| 11 | Workload Identity Federation | Described in prose with **no commands at all** | New §15.2: pool, provider, attribute mapping, scoped principal, and verification | — | The whole exchange; it has never been run |
+| 12 | WIF audience format | Undocumented. Two values differ by their scheme and only one works | §15.2 states `SHIPCHECK_WIF_AUDIENCE` begins `//iam.googleapis.com/...` (the STS resource name), not `https://` | `api/_gateway.ts:217-222` passes it as STS `audience` | That STS accepts it |
+| 13 | WIF audience *claim* | Undocumented. Most guides use "default audience", which **cannot work here** | §15.2 requires `--allowed-audiences="https://vercel.com/$TEAM_SLUG"`, because the gateway reads the ambient token and never requests a custom audience | `api/cloud/[...path].ts:13` and `api/auth/[...path].ts:13` read `x-vercel-oidc-token` / `VERCEL_OIDC_TOKEN` with no audience argument | That the provider accepts the token |
+| 14 | Vercel staging separation | Named as a goal, with no procedure | New §15.3, including that **Firestore's free daily quota is default-database-only, one per project**, so a separate project is cheaper than a second database | Firestore pricing page | That staging reaches only staging |
+| 15 | Cost model completeness | 10-run and 50-run cells were `—` | §14 completes all four with line-by-line arithmetic, and separates measured from estimated inputs | Recomputed; 100-run moves $0.28 → $0.2518 as egress is now computed | The first invoice |
+
+### 16.2 Checks that passed with nothing to fix
+
+Recorded because a clean result is evidence too.
+
+| Check | Method | Result |
+|---|---|---|
+| Every `SHIPCHECK_*` variable this runbook names exists in the source | extracted both sets and compared | **0 phantom references**. The reverse set (13 in code, unmentioned) is worker-internal or optional, and none is required by the service |
+| Firestore indexes in the runbook match the deployable file | compared the three `indexes composite create` commands with `firestore.indexes.json` | **Exact match** on all three, plus both TTL field overrides (`idempotency.expiresAt`, `runs.purgeAt`) |
+| The custom role is actually bound, not merely created | traced `shipcheck.jobRunner` through the file | Created in §5 and bound in §7 **on the job resource**, not the project |
+| The role's permissions match the code's API calls | re-read `dispatcher.ts` | Exactly two Cloud Run Admin calls: `jobs:run` with overrides (`:133-147`) and `:cancel` (`:185-187`). Role holds `run.jobs.run`, `run.jobs.runWithOverrides`, `run.executions.cancel` and nothing else |
+| The bypass set is covered by the application | read `isRestrictedAddress` | Every range in the bypass table is refused, IPv6 and IPv4-mapped forms included |
+| Image path agreement | compared registry paths in both files | `{service,worker}` under `${_REPOSITORY}` in both; no `latest` tag anywhere; no deploy step in the build |
+| Archive matches the revision | `git archive` vs the staged tree | Zero differences both ways |
+
+### 16.3 What is still unproven, and cannot be proven here
+
+Nothing in §16.1 or §16.2 is a cloud result. Specifically unproven: that any API
+accepts any command above; Firestore transactions and index behaviour against
+the real database; bucket lifecycle enforcement; whether `jobs.run` with
+overrides also demands `actAs` at execution time; whether Cloud Run's sandbox
+permits Chromium's; Direct VPC egress IP allocation; the metadata, private-range
+and redirect isolation checks in §11; the entire federation exchange; and every
+cost figure in §14. **The corrected `/26`, the added APIs and the added commands
+are corrections to a document, not a tested deployment.**
