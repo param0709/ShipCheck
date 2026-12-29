@@ -9,7 +9,6 @@ import {
   buildAssistantPrompt,
   buildIntentPrompt,
   createProviderTextChain,
-  ModelBudget,
   hasConsent,
   parseAssistantRequest,
   parseIntentRequest,
@@ -33,6 +32,7 @@ import {
   type MachineVerifier,
 } from "./identity.js";
 import type { SessionRevocations } from "./session-store.js";
+import { PlanningBudgets } from "./planning-budgets.js";
 import { describeState, isTerminal } from "./lifecycle.js";
 import { idleProgress, type Orchestrator } from "./orchestrator.js";
 import type { RunRecord } from "./run-store.js";
@@ -77,6 +77,12 @@ export interface CloudRouteOptions {
   readonly machine?: MachineVerifier;
   /** The service token, where the reconciliation route should also accept it. */
   readonly serviceToken?: string | undefined;
+  /**
+   * The per-owner external-planning allowance for the HTTP planning routes.
+   * Normally left unset — the route makes its own — but a test may inject one
+   * with a short window or a tiny limit to prove requests cannot reset it.
+   */
+  readonly planningBudgets?: PlanningBudgets;
 }
 
 /** What a page is told about a run. No internal detail, no owner, no reference. */
@@ -102,6 +108,11 @@ export function publicRun(record: RunRecord): Record<string, unknown> {
 export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOptions): void {
   const { orchestrator, log } = options;
   const lifetimeMs = options.sessionHours * 60 * 60 * 1000;
+  // One shared external-planning allowance per owner, enforced on the server.
+  // A client cannot reset a run's allowance by issuing a fresh planning request:
+  // every /api/intent and /api/assistant call by one owner draws on the same
+  // budget within the window. Provided for the route to override in tests.
+  const planningBudgets = options.planningBudgets ?? new PlanningBudgets();
 
   /** The session on this request, or null. Never trusts a header alone. */
   const sessionOf = (cookieHeaderValue: string | undefined) => {
@@ -459,8 +470,11 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    // A per-request budget: this request cannot draw on any other's allowance.
-    const chain = createProviderTextChain(options.providers, { consent: true }, new ModelBudget());
+    // The owner's shared planning allowance, enforced here on the server. A
+    // second request does not get a fresh budget: it draws on the same one, so
+    // repeated requests cannot reset or circumvent the run's allowance. When it
+    // is spent the chain returns `unavailable` and planning stays deterministic.
+    const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
     const answer = await chain.ask({
       instruction: PROPOSAL_INSTRUCTION,
       prompt: buildIntentPrompt(parsed),
@@ -491,7 +505,10 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    const chain = createProviderTextChain(options.providers, { consent: true }, new ModelBudget());
+    // Same owner, same shared allowance as /api/intent: the assistant and the
+    // planner draw on one budget, so neither route can be used to top the other
+    // back up. Server-enforced; a spent budget falls back to the records alone.
+    const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
     const answer = await chain.ask({
       instruction: ASSISTANT_INSTRUCTION,
       prompt: buildAssistantPrompt(parsed),

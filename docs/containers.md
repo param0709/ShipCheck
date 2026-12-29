@@ -181,6 +181,27 @@ stops making external calls and continues deterministically, and the report show
 the final usage. No key is ever required — with no key and no consent the external
 budget simply goes unused.
 
+**Interpretation is local-first.** For an ordinary requirement the engine reads
+it in this order: deterministic rules, then the local MiniLM semantic classifier,
+and only if neither resolves it an optional external model proposal; a
+requirement that stays unresolved is classified honestly rather than guessed. A
+confident local reading therefore never triggers an external provider call. An
+external model may also assist a deliberate replanning step, justified by what a
+previous observation showed. A rejected or unsafe model proposal is recorded but
+never acted on — it is never permission to take an otherwise prohibited action.
+
+**Budget cannot be reset through the HTTP planning paths.** The stateful planning
+service (`/api/intent`, `/api/assistant` in the agent routes) holds one budget
+per authenticated owner and reuses it across requests within a window, so issuing
+more requests draws the allowance down rather than resetting it; the limit is
+enforced on the server, never from a client counter. The hosted browser-demo
+functions in `api/` are stateless serverless handlers: each is bounded per
+request (at most one attempt per configured provider), but it cannot share one
+allowance across its separate invocations without an external shared store keyed
+by the run — disproportionate infrastructure for a demonstration path, and not
+the path a real validation run plans through. Real runs plan inside the execution
+engine, under the per-run budget above.
+
 ## Logging and observability
 
 Logs are one JSON object per line: severity, time, message, component, and the

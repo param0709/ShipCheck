@@ -15,6 +15,19 @@
  * The provider chain is the assistant's: Gemini Flash first, Groq second,
  * nothing third. The same keys, the same timeouts and the same failure
  * sentences, so an operator has one thing to configure and one thing to read.
+ *
+ * Model-governance scope (§2A). This is a STATELESS serverless function for the
+ * hosted browser demonstration. It is bounded per request — the chain makes at
+ * most one attempt per configured provider (Gemini then Groq) and returns — so
+ * no single request is unbounded. It cannot, however, share one allowance
+ * across its own separate invocations without an external shared store keyed by
+ * the run, which would be disproportionate infrastructure for a demonstration
+ * path. The authoritative per-run allowance is therefore enforced where a real
+ * validation run actually plans: inside the execution engine (`run-service` and
+ * the cloud worker), where a single `ModelBudget` is made per run and never
+ * reset, and on the stateful planning service (`/api/intent`, `/api/assistant`
+ * in the agent routes), where one budget is held per owner across requests.
+ * This function is not the path a real cloud run plans through.
  */
 
 import { askProviders, type AssistantResult } from "./assistant.js";

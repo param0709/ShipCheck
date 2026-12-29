@@ -356,7 +356,12 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       probe.stage = "intent_derivation";
       let intent = deriveIntent(requirement, testCase, text);
       let interpretationSource: Interpretation["source"] = intent === null ? "none" : "rule";
-      if (intent === null || strategy.kind === "reinterpret_intent") {
+      // One place to consult an external model, so every path that reaches a
+      // provider carries the same consent, budget and safety validation. A
+      // refused proposal is recorded but NEVER acted on: a rejected or unsafe
+      // model answer must not become permission to take a prohibited action, so
+      // the requirement stays unresolved rather than falling to a local guess.
+      const consultModel = async (): Promise<void> => {
         const proposed = await proposeIntent({
           proposer: options.proposer,
           adapter: options.adapter,
@@ -374,26 +379,33 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           proposalNote = proposed.note;
           accepted = proposed.detail;
         } else if (proposed?.refusal !== undefined) {
-          // A refused proposal is part of the record: it says a model was asked
-          // and what was wrong with its answer, without acting on any of it. A
-          // refusal is NOT fallen through to a local guess — the model gave an
-          // answer and it was rejected, so the requirement stays unresolved.
           proposalNote = proposed.refusal;
-        } else if (strategy.kind !== "reinterpret_intent") {
-          // The model could not be consulted at all (no consent, no provider,
-          // or it was unavailable). Fall back to local meaning: rank the generic
-          // capabilities against the requirement's own words with the same
-          // ranker that chooses controls — MiniLM where present, a lexical
-          // overlap where not, never a keyword list. Gated by a score and a
-          // margin over several phrasings per capability, so an ambiguous or
-          // out-of-scope requirement resolves to nothing and stays honestly
-          // unsupported rather than being forced into a guess. This is how the
-          // engine still interprets plain paraphrases when it runs offline.
-          const semantic = await classifyIntentSemantically(options.rank, text);
-          if (semantic !== null) {
-            intent = semantic;
-            interpretationSource = "semantic";
-          }
+        }
+      };
+      if (strategy.kind === "reinterpret_intent") {
+        // Deliberate replanning. The first pass already tried the deterministic
+        // rules and the local semantic classifier and neither resolved, so this
+        // pass consults the model where consent, a provider and budget allow —
+        // the model assists a replanning step justified by the prior stop.
+        await consultModel();
+      } else if (intent === null) {
+        // Ordinary interpretation, local-first and in this order:
+        //  1. deterministic rules (above) — tried, returned null.
+        //  2. local semantic meaning — rank the generic capabilities against the
+        //     requirement's own words with the same ranker that chooses controls
+        //     (MiniLM where present, a lexical overlap where not, never a keyword
+        //     list), gated by a score and a margin over several phrasings per
+        //     capability. A confident local reading resolves here and NO external
+        //     provider is consulted at all.
+        //  3. an optional external model proposal, only when the local reading
+        //     was not confident enough to resolve.
+        //  4. otherwise the requirement stays honestly unsupported.
+        const semantic = await classifyIntentSemantically(options.rank, text);
+        if (semantic !== null) {
+          intent = semantic;
+          interpretationSource = "semantic";
+        } else {
+          await consultModel();
         }
       }
       if (intent === null) {

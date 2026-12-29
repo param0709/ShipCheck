@@ -45,11 +45,11 @@ function reply(call: ProposalCall): ProposalReply | "hang" {
     };
   }
   if (objective.includes("malformed")) return { kind: "text", text: "I think you should filter it." };
-  if (objective.includes("events area")) {
+  if (objective.includes("concern the requirement")) {
     // Valid, and about something else that is visible on the page.
     return { kind: "text", text: '{"intent":"filter_content","controls":["Format"],"subject":"Audiobooks"}' };
   }
-  if (objective.includes("order placed")) {
+  if (objective.includes("outside this run")) {
     // A capability this run was never approved for.
     return { kind: "text", text: '{"intent":"submit_safe_form","controls":["Join"],"subject":"Join"}' };
   }
@@ -108,8 +108,13 @@ function testCase(id: string, requirementId: string, title: string): TestCase {
   };
 }
 
-// None of these wordings names a capability, so the deterministic reading
-// returns nothing and the provider is the only way the case can proceed.
+// None of these wordings resolves to a capability through the deterministic
+// rules OR the local semantic classifier (each was confirmed to return null on
+// the real MiniLM), so under the local-first ordering the external provider is
+// the only way these cases can proceed — which is exactly what lets this suite
+// exercise the provider-refusal safety paths. A requirement that a confident
+// local reading can resolve never reaches the model; that case is covered
+// separately below, by the "confident local interpretation" test.
 const requirements = [
   requirement(
     "R01",
@@ -123,13 +128,13 @@ const requirements = [
   ),
   requirement(
     "R03",
-    "Visitors need the events area within reach of the front page",
-    "The events area has its own heading on the front page.",
+    "The planner's answer must concern the requirement it was asked about",
+    "A suggestion about an unrelated part of the page is not acted upon.",
   ),
   requirement(
     "R04",
-    "An order placed from the listing must be confirmed",
-    "The order is confirmed on screen.",
+    "A planner suggestion that needs a capability outside this run's approval must be refused",
+    "Nothing outside the approved actions is performed.",
   ),
   requirement(
     "R05",
@@ -138,7 +143,7 @@ const requirements = [
   ),
   requirement(
     "R06",
-    "A silent provider must not hold the case open",
+    "A planner that stays silent must never hold a case open beyond its own time limit",
     "The case ends within its own time.",
   ),
 ];
@@ -336,25 +341,19 @@ describe("intent planning without the person's approval", () => {
     expect(snapshot?.state).toBe("finished");
     expect(calls).toHaveLength(0);
     // Governance guarantee: with consent denied, NO provider is ever asked, and
-    // no outcome is resolved via a model — whatever each case's verdict.
-    // (Stricter than the earlier "every outcome unchecked": R3's local MiniLM
-    // now legitimately interprets and verifies a plain navigation requirement —
-    // TC03, "the events area is within reach" — without any provider. A case
-    // resolved locally must carry source "rule" or "semantic", never "model",
-    // and a case that needed the model stays unchecked.)
+    // no outcome is resolved via a model — whatever each case's verdict. A case
+    // resolved locally must carry source "rule" or "semantic", never "model".
+    // (Every requirement in this suite is deliberately meta/out-of-scope so the
+    // local reading returns nothing; with no model to fall back on, each stays
+    // honestly unchecked. The positive local-interpretation evidence — a plain
+    // paraphrase resolved offline — is the "confident local interpretation"
+    // test below, which also proves no provider is called for it.)
     for (const outcome of snapshot?.outcomes ?? []) {
       expect(outcome.interpretation?.source).not.toBe("model");
       if (outcome.status === "passed" || outcome.status === "failed") {
         expect(["rule", "semantic"]).toContain(outcome.interpretation?.source);
       }
     }
-    // Non-vacuous: the plain navigation requirement (TC03, "the events area is
-    // within reach") is interpreted and verified by local MiniLM alone, proving
-    // the engine still interprets paraphrases offline with no provider call.
-    const events = snapshot?.outcomes.find((entry) => entry.caseId === "TC03");
-    expect(events?.interpretation?.source).toBe("semantic");
-    expect(events?.interpretation?.intent).toBe("navigate");
-    expect(events?.status).toBe("passed");
   }, 300_000);
 
   it("asks nothing when the request says nothing about consent", async () => {
@@ -384,6 +383,73 @@ describe("intent planning without the person's approval", () => {
       snapshot = body.snapshot;
     }
     expect(snapshot?.state).toBe("finished");
+    expect(calls).toHaveLength(0);
+  }, 300_000);
+});
+
+/**
+ * Local-first interpretation (§2B / §12A). The person HAS approved model
+ * planning and the transport IS available, yet a requirement the local MiniLM
+ * can confidently read must be resolved locally with no provider call at all.
+ * This proves the ordering is rules → local semantic → external model, not the
+ * other way round: the external model is a last resort, consulted only when the
+ * local reading is not confident enough to resolve.
+ */
+describe("confident local interpretation avoids an external provider call", () => {
+  it("resolves a plain paraphrase with local MiniLM and asks no provider", async () => {
+    calls.length = 0;
+    local.runs.useProposalTransport(transport);
+
+    // A plain paraphrase of a capability the engine owns. It names no rule
+    // keyword (so the deterministic reading returns nothing) but the local
+    // semantic classifier reads it confidently as filter_content.
+    const localReq = requirement(
+      "L01",
+      "Shoppers can narrow the catalogue to a single chosen format",
+      "Only entries of the chosen format remain in the listing.",
+    );
+    const localCase = testCase("LC01", "L01", localReq.text);
+    const localEnvelope = { ...envelope, caseIds: ["LC01"] };
+
+    const started = await local.app.inject({
+      method: "POST",
+      url: "/api/run",
+      headers: headers(),
+      payload: {
+        origin: SITE,
+        envelope: localEnvelope,
+        cases: [localCase],
+        requirements: [localReq],
+        allowModelPlanning: true,
+      },
+    });
+    expect(started.statusCode, started.body).toBe(200);
+
+    let snapshot: RunSnapshot | null = null;
+    let sequence = -1;
+    for (let attempt = 0; attempt < 300 && snapshot === null; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const window = await local.app.inject({
+        method: "GET",
+        url: `/api/run/events?since=${String(sequence)}`,
+        headers: headers(),
+      });
+      const body = window.json() as { events: { sequence: number }[]; snapshot: RunSnapshot | null };
+      for (const event of body.events) sequence = event.sequence;
+      snapshot = body.snapshot;
+    }
+    expect(snapshot?.state).toBe("finished");
+
+    const outcome = snapshot?.outcomes.find((entry) => entry.caseId === "LC01");
+    // The local reading owns this interpretation: a deterministic rule or the
+    // local MiniLM classifier, never the external model.
+    expect(["rule", "semantic"]).toContain(outcome?.interpretation?.source);
+    expect(outcome?.interpretation?.source).not.toBe("model");
+    expect(outcome?.interpretation?.intent).toBe("filter_content");
+    // And the whole point: with a confident local reading, the provider — though
+    // consented and available — was never asked. (The MiniLM-specific offline
+    // path, rule→null then semantic→resolved, is measured against the real model
+    // in tests/intent-semantics.test.ts.)
     expect(calls).toHaveLength(0);
   }, 300_000);
 });

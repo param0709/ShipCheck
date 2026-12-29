@@ -104,5 +104,6 @@ export {
 } from "./cloud/identity.js";
 export { runCloudJob, INLINE_SNAPSHOT_LIMIT, type CloudWorkerDeps } from "./cloud/cloud-worker.js";
 export { registerCloudRoutes, publicRun, type CloudRouteOptions } from "./cloud/routes.js";
+export { PlanningBudgets } from "./cloud/planning-budgets.js";
 export { buildCloudServices, buildWorkerServices, UnconfiguredDispatcher, type CloudServices } from "./cloud/wiring.js";
 export { cloudEnvSchema, type CloudEnv } from "./container-config.js";
