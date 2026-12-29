@@ -291,9 +291,34 @@ Measured in this build's Linux container, natively (Node 22.24.0, 4 vCPU,
 | One two-case job, no provider keys | 1,572 ms |
 | Worker exit after SIGTERM mid-run | 82 ms |
 
-Not measured, because no container runtime was reachable in this environment:
-image sizes, image build duration, in-image startup, and peak memory inside a
-container. Those figures are deliberately absent rather than estimated.
+Measured **inside the built images** (29 Dec 2026, Docker 29.10.2, overlayfs
+driver, `--platform=linux/amd64`, `MODEL_SOURCE=local`):
+
+| Measurement | Service | Worker |
+| --- | --- | --- |
+| Image size, as the daemon reports it | 5.08 GB | 5.08 GB |
+| Production modules import | 391 ms | 306 ms |
+| Ranking model load (`semantic` mode) | 221 ms | 259 ms |
+| Service start to `/readyz` 200, in-image | 1,141 ms | — |
+| Chromium launch, own sandbox, as `pwuser` (uid 1001) | — | 473 ms |
+
+Most of those 5.08 GB is the Playwright base image and its browsers; the
+application, its production dependencies and the 23 MB model are a small part
+of it. The figure is the uncompressed size the daemon reports, not the
+compressed size Artifact Registry stores.
+
+Still not measured: build duration on Cloud Build's own workers, and peak
+memory inside a container under a real run. Those figures are deliberately
+absent rather than estimated.
+
+**Chromium's own sandbox needs more than the image to be right.** Under
+Docker's default seccomp profile the browser does not launch at all — its
+zygote needs `clone`/`unshare` for a user namespace, and the default profile
+blocks them. Measured both ways here: default profile, launch fails; with
+`--security-opt seccomp=unconfined`, the same image launches sandboxed as uid
+1001. So any container that runs the browser must allow those calls, and a
+launch failure in a build container is not evidence about the image. The
+published image disables nothing.
 
 Recommended Cloud Run settings, **estimated** from the figures above and from
 the engine's own limits (25 cases, 60 s a case, 900 s a run), not measured on

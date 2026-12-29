@@ -195,14 +195,31 @@ if (target === "worker") {
     // checked below.
     const require_ = createRequire(`${ROOT}/package.json`);
     const { chromium } = require_("playwright");
-    const browser = await chromium.launch({
-      ...(process.env["SHIPCHECK_BROWSER_CHANNEL"] === undefined
-        ? {}
-        : { channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] }),
-      headless: true,
-      chromiumSandbox: true,
-      ...(chosen.args.length === 0 ? {} : { args: [...chosen.args] }),
-    });
+    let browser;
+    try {
+      browser = await chromium.launch({
+        ...(process.env["SHIPCHECK_BROWSER_CHANNEL"] === undefined
+          ? {}
+          : { channel: process.env["SHIPCHECK_BROWSER_CHANNEL"] }),
+        headless: true,
+        chromiumSandbox: true,
+        ...(chosen.args.length === 0 ? {} : { args: [...chosen.args] }),
+      });
+    } catch (error) {
+      // Two different failures, and they must not be confused. Measured:
+      // under Docker's default seccomp profile Chromium cannot launch at all,
+      // because its zygote needs clone/unshare for a user namespace; with
+      // seccomp=unconfined the same image launches sandboxed. So a failure
+      // here is about the container this check runs in at least as often as
+      // it is about the image.
+      throw new Error(
+        `Chromium would not launch with its own sandbox: ${
+          error instanceof Error ? error.message.split("\n")[0] : String(error)
+        }. If this container has Docker's default seccomp profile, that is the cause — ` +
+          "run the verification container with --security-opt seccomp=unconfined. " +
+          "Do not answer this by disabling the browser's sandbox in the image.",
+      );
+    }
     try {
       const page = await browser.newPage();
       await page.setContent("<!doctype html><h1>Harbour</h1><button type=button>Add to cart</button>");

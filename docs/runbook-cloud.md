@@ -224,9 +224,16 @@ named `ShipCheck`, and `gcloud builds submit` must be run **from inside that
 directory**, because `cloudbuild.yaml` and `.gcloudignore` sit at its root:
 
 ```bash
-tar -xzf ShipCheck-gcp-build-$REVISION.tar.gz     # creates ./ShipCheck
-cd ShipCheck
-sha256sum -c ../ShipCheck-$REVISION-SHA256SUMS.txt   # before building anything
+# In the directory the files were downloaded to, BEFORE extracting anything.
+# `sha256sum -c` resolves each path against the current directory, not against
+# the manifest's own location, so this must be run where the files are;
+# running it from inside the extracted tree with `../manifest` looks for the
+# bundle inside that tree and fails. --ignore-missing lets a partial download
+# check what is actually there.
+sha256sum -c --ignore-missing "ShipCheck-$REVISION-SHA256SUMS.txt"
+
+tar -xzf "ShipCheck-gcp-build-$REVISION.tar.gz"   # creates ./ShipCheck
+cd ShipCheck                                      # the build context root
 
 gcloud builds submit --region="$REGION" \
   --config=cloudbuild.yaml \
@@ -245,12 +252,30 @@ The person submitting needs `roles/cloudbuild.builds.editor` and
 config logs to Cloud Logging only. The build publishes `service:$REVISION` and
 `worker:$REVISION`, and deploys nothing.
 
-Two of the build's own checks run **inside the build**, where a container runs
-under Cloud Build's own sandbox: that the model files are complete, and that
-Chromium launches as `pwuser`. They are not a statement about Cloud Run. The
-runtime checks — that Chromium launches on Cloud Run itself, with its own
-sandbox, and that the service can reach Firestore and the bucket — are in step
-11 and can only be made there.
+**Both images have now actually been built and verified**, which earlier
+revisions of this runbook could only describe. Measured, on a Docker 29.10.2
+daemon with the overlayfs driver: each image is 5.08 GB; inside the service
+image the production modules import, the three Google Cloud SDKs are present
+under `npm ci --omit=dev`, an incomplete cloud configuration is refused rather
+than served from memory, the model is complete, semantic embedding really runs,
+and the backend starts, answers `/readyz` and refuses an unauthenticated call;
+inside the worker image the same, plus Chromium starting **with its own
+sandbox** as uid 1001 and the destination policy refusing a `data:` URL, the
+metadata address, loopback and an unapproved origin. Neither image contains a
+`.git` directory, an `.env`, a key or a private PDF.
+
+One thing that only a real build could have shown: **under Docker's default
+seccomp profile Chromium cannot launch at all**, because its zygote needs
+`clone`/`unshare` for a user namespace. The verification container is therefore
+run with `--security-opt seccomp=unconfined`, which is what makes that check
+exercise the browser's sandbox instead of being stopped by the build
+container's. That applies to the verification container only; nothing about the
+published image changes, and the Cloud Run job is not run that way.
+
+These checks run **inside the build**, under Cloud Build's own sandbox, and
+they are not a statement about Cloud Run. The runtime checks — Chromium under
+Cloud Run's sandbox, the service's own identity, and real Firestore and bucket
+access — are in step 11 and can only be made there.
 
 ## 7. The production worker job
 

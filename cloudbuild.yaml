@@ -99,11 +99,25 @@ steps:
         set -euo pipefail
         for target in service worker; do
           echo "--- verifying $$target"
+          # Every docker option comes before the image name. Anything after it
+          # is the container's own command, so an --env there would be passed
+          # to node and the step would fail with "--env: not found".
+          #
+          # --security-opt seccomp=unconfined is for the verification container
+          # only, and it is what makes the sandbox check mean something.
+          # Docker's default seccomp profile blocks the clone/unshare that
+          # Chromium's own sandbox needs for its zygote, so under the default
+          # profile the browser cannot start at all and the check would fail
+          # for a reason that has nothing to do with the image. Measured here:
+          # default profile, Chromium refuses to launch; unconfined, it
+          # launches with chromiumSandbox: true. Nothing about the published
+          # image changes, and Cloud Run's own job is not run this way.
           docker run --rm --read-only \
             --tmpfs /tmp --tmpfs /home/pwuser \
+            --security-opt seccomp=unconfined \
             --volume /workspace/scripts:/verify:ro \
-            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
             --env SHIPCHECK_IMAGE_ROOT=/app \
+            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
             node /verify/image-verify.mjs "$$target"
         done
 
