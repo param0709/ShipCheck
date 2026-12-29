@@ -12,6 +12,7 @@ import {
   CSRF_HEADER,
   SESSION_COOKIE,
   buildServer,
+  InMemorySessionRevocations,
   createLogger,
   inviteCodeVerifier,
   InMemoryEvidenceStore,
@@ -19,6 +20,7 @@ import {
   Orchestrator,
   RecordingDispatcher,
 } from "@shipcheck/agent";
+
 
 import { writeAnswer } from "../apps/web/src/assistant/writer.js";
 
@@ -52,6 +54,7 @@ function service(provider: (body: unknown) => Response) {
       }),
       identity: inviteCodeVerifier([createHash("sha256").update(CODE, "utf8").digest("hex")]),
       sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
       sessionHours: 2,
       cookieSecure: false,
       log: quiet,

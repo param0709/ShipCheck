@@ -117,6 +117,7 @@ export function WorkspaceFrame({
   error,
   assistant,
   onExit,
+  signOut,
   children,
 }: {
   readonly projectName: string;
@@ -127,6 +128,8 @@ export function WorkspaceFrame({
   readonly assistant?: ReactNode;
   /** When given, leaving is confirmed first instead of following the link. */
   readonly onExit?: () => void;
+  /** The hosted service's sign-out control. Absent in demo and local modes, which have no session. */
+  readonly signOut?: ReactNode;
   readonly children: ReactNode;
 }): JSX.Element {
   return (
@@ -144,6 +147,7 @@ export function WorkspaceFrame({
           </div>
           <div className="flex items-center gap-4 text-sm">
             {assistant}
+            {signOut}
             {onExit === undefined ? (
               <a href={localHref("/")} className="text-muted hover:text-ink">
                 Exit

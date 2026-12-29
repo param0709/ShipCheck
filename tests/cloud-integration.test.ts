@@ -10,12 +10,14 @@ import {
   Orchestrator,
   SESSION_COOKIE,
   buildServer,
+  InMemorySessionRevocations,
   createLogger,
   inviteCodeVerifier,
   runCloudJob,
   type DispatchOutcome,
   type JobDispatcher,
 } from "@shipcheck/agent";
+
 
 /**
  * One whole run, the way a product manager's browser would do it: sign in, post
@@ -118,6 +120,7 @@ const service = buildServer({
     orchestrator,
     identity: inviteCodeVerifier([createHash("sha256").update(CODE, "utf8").digest("hex")]),
     sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
     sessionHours: 2,
     cookieSecure: false,
     log: quiet,

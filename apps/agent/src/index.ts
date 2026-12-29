@@ -52,6 +52,12 @@ export {
 } from "./cloud/run-store.js";
 export { FirestoreRunStore, openFirestore } from "./cloud/firestore-store.js";
 export {
+  FirestoreSessionRevocations,
+  InMemorySessionRevocations,
+  type Revocation,
+  type SessionRevocations,
+} from "./cloud/session-store.js";
+export {
   InMemoryEvidenceStore,
   EvidenceTooLarge,
   EVIDENCE_LIMIT_BYTES,

@@ -17,6 +17,14 @@ export const CSRF_HEADER = "x-shipcheck-csrf";
 export const CSRF_COOKIE = "shipcheck_csrf";
 
 export interface Session {
+  /**
+   * This one session, as distinct from every other session this person holds.
+   * Signing out revokes this id and nothing else, so a sign-out on a phone
+   * leaves a laptop signed in, and one person's sign-out never reaches another
+   * person's session. It is random and opaque: it names a session without
+   * being a credential for it, so a revocation record can hold it in the clear.
+   */
+  readonly sid: string;
   /** Stable, opaque identity of the person. Everything they own hangs off it. */
   readonly userId: string;
   readonly issuedAt: number;
@@ -54,6 +62,12 @@ export function verifySession(secret: string, cookie: string | undefined, now = 
     if (typeof session.userId !== "string" || session.userId === "") return null;
     if (typeof session.expiresAt !== "number" || session.expiresAt <= now) return null;
     if (typeof session.csrf !== "string" || session.csrf.length < 16) return null;
+    // A cookie with no session id cannot be revoked, so it is refused rather
+    // than trusted. That is deliberate: a signature alone is not enough once
+    // revocation exists, because an unrevocable session could outlive a
+    // sign-out. In practice this only affects a cookie issued before this
+    // change, and the holder signs in again.
+    if (typeof session.sid !== "string" || session.sid.length < 16) return null;
     return session;
   } catch {
     return null;
@@ -62,6 +76,7 @@ export function verifySession(secret: string, cookie: string | undefined, now = 
 
 export function newSession(userId: string, lifetimeMs: number, now = Date.now()): Session {
   return {
+    sid: randomBytes(24).toString("base64url"),
     userId,
     issuedAt: now,
     expiresAt: now + lifetimeMs,

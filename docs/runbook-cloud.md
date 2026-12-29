@@ -122,7 +122,14 @@ gcloud firestore fields ttls update expiresAt \
   --collection-group=idempotency --enable-ttl --database='(default)'
 gcloud firestore fields ttls update purgeAt \
   --collection-group=runs --enable-ttl --database='(default)'
+gcloud firestore fields ttls update expiresAt \
+  --collection-group=sessions --enable-ttl --database='(default)'
 ```
+
+The third is new, and the service will not revoke a session without it being
+safe to grow: `sessions/{sid}` holds one small document per sign-out, named by
+the session's own random id and holding no credential. Without this policy the
+collection is correct but never pruned. See `docs/firestore.md`.
 
 TTL deletes only the document its field sits on, so a run's events and its
 objects are removed by `scripts/firestore-retention.mjs`, which is safe to run

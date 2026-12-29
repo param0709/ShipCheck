@@ -23,6 +23,7 @@ import {
   SESSION_COOKIE,
   cookieHeader,
   newSession,
+  type Session,
   readCookie,
   signSession,
   verifySession,
@@ -30,6 +31,7 @@ import {
   noMachineVerifier,
   type MachineVerifier,
 } from "./identity.js";
+import type { SessionRevocations } from "./session-store.js";
 import { describeState, isTerminal } from "./lifecycle.js";
 import { idleProgress, type Orchestrator } from "./orchestrator.js";
 import type { RunRecord } from "./run-store.js";
@@ -55,6 +57,11 @@ export interface CloudRouteOptions {
    */
   readonly signInUrl?: string;
   readonly sessionSecret: string | undefined;
+  /**
+   * Where sign-outs are recorded. Without it a signed cookie stays usable until
+   * it expires, however many times the person signs out.
+   */
+  readonly sessions: SessionRevocations;
   readonly sessionHours: number;
   readonly cookieSecure: boolean;
   readonly log: Logger;
@@ -101,6 +108,25 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
     return verifySession(options.sessionSecret, readCookie(cookieHeaderValue, SESSION_COOKIE));
   };
 
+  /** Both cookies, expired. Used by every sign-out answer so they cannot drift apart. */
+  const clearedSessionCookies = (): string[] => [
+    cookieHeader(SESSION_COOKIE, "", { maxAgeSeconds: 0, httpOnly: true, secure: options.cookieSecure }),
+    cookieHeader(CSRF_COOKIE, "", { maxAgeSeconds: 0, httpOnly: false, secure: options.cookieSecure }),
+  ];
+
+  /**
+   * The signature says the cookie is ours and unexpired; the store says whether
+   * it has since been signed out. Both must pass, and the order matters: an
+   * unsigned cookie is rejected without touching the store, so an unauthenticated
+   * caller cannot make us do a database read per request.
+   */
+  const liveSessionOf = async (cookieHeaderValue: string | undefined): Promise<Session | null> => {
+    const session = sessionOf(cookieHeaderValue);
+    if (session === null) return null;
+    if (await options.sessions.isRevoked(session.sid)) return null;
+    return session;
+  };
+
   // Signing in. The credential is checked by the configured verifier; only an
   // opaque user id is kept, and the cookie that comes back is HttpOnly.
   app.post("/api/auth/session", async (request, reply) => {
@@ -141,17 +167,43 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
     log.info("a person signed in");
   });
 
-  app.delete("/api/auth/session", async (_request, reply) => {
-    await reply
-      .header("set-cookie", [
-        cookieHeader(SESSION_COOKIE, "", { maxAgeSeconds: 0, httpOnly: true, secure: options.cookieSecure }),
-        cookieHeader(CSRF_COOKIE, "", { maxAgeSeconds: 0, httpOnly: false, secure: options.cookieSecure }),
-      ])
-      .send({ signedIn: false });
+  /**
+   * Signing out. Clearing the cookies is the small half; revoking the session
+   * server-side is the half that makes it true, because the cookie is a signed
+   * token that would otherwise stay valid until it expired.
+   *
+   * It is a write, so it carries the same CSRF requirement as every other
+   * write: without it a cross-site page could sign a person out, which is a
+   * denial of service rather than a disclosure, but it is still something
+   * another site should not be able to do on their behalf.
+   */
+  app.delete("/api/auth/session", async (request, reply) => {
+    const session = sessionOf(request.headers.cookie);
+    if (session === null) {
+      // No valid cookie: there is nothing to revoke. The cookies are cleared
+      // anyway, so a stale or already-revoked cookie still leaves the browser
+      // in a signed-out state, and the answer says nothing about which it was.
+      await reply.header("set-cookie", clearedSessionCookies()).send({ signedIn: false });
+      return;
+    }
+    const presented = request.headers[CSRF_HEADER];
+    if (typeof presented !== "string" || presented !== session.csrf) {
+      // Deliberately no cookie clearing here: answering a forged sign-out by
+      // signing the person out would be doing the forgery's work.
+      await reply.code(403).send({ error: "csrf_token_required" });
+      return;
+    }
+    await options.sessions.revoke({
+      sid: session.sid,
+      userId: session.userId,
+      expiresAt: session.expiresAt,
+    });
+    await reply.header("set-cookie", clearedSessionCookies()).send({ signedIn: false });
+    log.info("a person signed out and their session was revoked");
   });
 
   app.get("/api/auth/me", async (request, reply) => {
-    const session = sessionOf(request.headers.cookie);
+    const session = await liveSessionOf(request.headers.cookie);
     if (session === null) {
       await reply.code(401).send({
         error: "sign_in_required",
@@ -173,7 +225,7 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
     reply: { code: (status: number) => { send: (body: unknown) => Promise<unknown> } },
     write: boolean,
   ): Promise<string | null> => {
-    const session = sessionOf(request.headers["cookie"] as string | undefined);
+    const session = await liveSessionOf(request.headers["cookie"] as string | undefined);
     if (session === null) {
       await reply.code(401).send({ error: "sign_in_required" });
       return null;

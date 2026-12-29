@@ -5,6 +5,11 @@ import { CloudStorageEvidenceStore, openBucket } from "./storage-store.js";
 import { FirestoreRunStore, openFirestore } from "./firestore-store.js";
 import { InMemoryEvidenceStore, type EvidenceStore } from "./evidence-store.js";
 import { InMemoryRunStore, type RunStore } from "./run-store.js";
+import {
+  FirestoreSessionRevocations,
+  InMemorySessionRevocations,
+  type SessionRevocations,
+} from "./session-store.js";
 
 /**
  * Which implementations this process will use.
@@ -20,6 +25,12 @@ export interface CloudServices {
   readonly runs: RunStore;
   readonly evidence: EvidenceStore;
   readonly dispatcher: JobDispatcher;
+  /**
+   * Where a sign-out is recorded. In cloud mode it is Firestore, so a
+   * revocation written by one instance is honoured by every instance and
+   * survives a restart.
+   */
+  readonly sessions: SessionRevocations;
   readonly describe: () => Record<string, unknown>;
 }
 
@@ -86,13 +97,20 @@ export async function buildCloudServices(
     const runs = new InMemoryRunStore();
     const evidence = new InMemoryEvidenceStore();
     const dispatcher = new UnconfiguredDispatcher();
+    const sessions = new InMemorySessionRevocations();
     log.warn("no Google Cloud project is configured, so runs are kept in memory and none can be dispatched");
     return {
       mode: "local",
       runs,
       evidence,
       dispatcher,
-      describe: () => ({ runStore: "memory", evidenceStore: "memory", dispatcher: dispatcher.describe() }),
+      sessions,
+      describe: () => ({
+        runStore: "memory",
+        evidenceStore: "memory",
+        dispatcher: dispatcher.describe(),
+        sessionRevocations: sessions.describe(),
+      }),
     };
   }
 
@@ -104,6 +122,7 @@ export async function buildCloudServices(
 
   const firestore = await openFirestore(project, env.SHIPCHECK_FIRESTORE_DATABASE);
   const runs = new FirestoreRunStore(firestore);
+  const sessions = new FirestoreSessionRevocations(firestore);
   const evidence = new CloudStorageEvidenceStore(
     await openBucket(bucket),
     bucket,
@@ -120,7 +139,9 @@ export async function buildCloudServices(
     runs,
     evidence,
     dispatcher,
+    sessions,
     describe: () => ({
+      sessionRevocations: sessions.describe(),
       runStore: `firestore ${env.SHIPCHECK_FIRESTORE_DATABASE} in project ${project}`,
       evidenceStore: `gs://${bucket}`,
       dispatcher: dispatcher.describe(),

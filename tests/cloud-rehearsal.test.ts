@@ -10,12 +10,14 @@ import {
   InMemoryRunStore,
   Orchestrator,
   buildServer,
+  InMemorySessionRevocations,
   createLogger,
   inviteCodeVerifier,
   type DispatchOutcome,
   type JobDispatcher,
   type LocalServer,
 } from "@shipcheck/agent";
+
 
 import { forwardToBackend, type TokenMinter } from "../api/_gateway.js";
 
@@ -135,6 +137,7 @@ function freshRecordingService(): RecordingDispatcher {
         createHash("sha256").update(CODE_B, "utf8").digest("hex"),
       ]),
       sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
       sessionHours: 2,
       cookieSecure: false,
       log: quiet,
@@ -348,6 +351,7 @@ describe("two people share the hosted product through the gateway, and never eac
           createHash("sha256").update(CODE_B, "utf8").digest("hex"),
         ]),
         sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
         sessionHours: 2,
         cookieSecure: false,
         log: quiet,

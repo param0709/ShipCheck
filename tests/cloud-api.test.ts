@@ -8,6 +8,7 @@ import {
   RecordingDispatcher,
   SESSION_COOKIE,
   buildServer,
+  InMemorySessionRevocations,
   createLogger,
   inviteCodeVerifier,
   newSession,
@@ -15,6 +16,7 @@ import {
   signSession,
   verifySession,
 } from "@shipcheck/agent";
+
 import { createHash } from "node:crypto";
 
 /**
@@ -102,6 +104,7 @@ function service(options: { readonly signIn?: "invite" | "none" } = {}) {
       orchestrator,
       identity: options.signIn === "none" ? noIdentityVerifier() : inviteCodeVerifier([DIGEST]),
       sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
       sessionHours: 2,
       cookieSecure: true,
       log: quiet,

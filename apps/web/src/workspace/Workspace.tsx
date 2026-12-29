@@ -3,6 +3,8 @@ import { useLayoutEffect, useState } from "react";
 import { AssistantDrawer } from "../assistant/AssistantDrawer.js";
 import { Step7Report } from "../report/Step7Report.js";
 import { ExitGuard } from "./ExitGuard.js";
+import { SignOut } from "./SignOut.js";
+import { useRuntime } from "../local/runtime.js";
 
 import { Samples } from "../site/Samples.js";
 import { Step1Details } from "./Step1Details.js";
@@ -41,6 +43,9 @@ function ShopPreview(): JSX.Element {
 
 export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX.Element | null {
   const session = useSession();
+  // Only the hosted service holds a session, so only it can be signed out of.
+  // Read before any early return: hooks must not sit behind a condition.
+  const runtime = useRuntime();
   const { enter } = session;
   const [leaving, setLeaving] = useState(false);
 
@@ -79,6 +84,7 @@ export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX
       step={session.step}
       completed={completed}
       {...(session.error === null ? {} : { error: session.error })}
+      {...(runtime === "cloud" ? { signOut: <SignOut /> } : {})}
       {...(session.requirements.length === 0 && session.report === null
         ? {}
         : {
