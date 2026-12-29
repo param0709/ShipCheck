@@ -48,6 +48,12 @@ import type { RunRecord } from "./run-store.js";
 export interface CloudRouteOptions {
   readonly orchestrator: Orchestrator;
   readonly identity: IdentityVerifier;
+  /**
+   * Where a person is sent to sign in, where the deployment uses an identity
+   * provider. ShipCheck does not run one; the deployment's own sign-in page
+   * issues the token and returns the person here.
+   */
+  readonly signInUrl?: string;
   readonly sessionSecret: string | undefined;
   readonly sessionHours: number;
   readonly cookieSecure: boolean;
@@ -147,7 +153,15 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   app.get("/api/auth/me", async (request, reply) => {
     const session = sessionOf(request.headers.cookie);
     if (session === null) {
-      await reply.code(401).send({ error: "sign_in_required", signIn: options.identity.describe() });
+      await reply.code(401).send({
+        error: "sign_in_required",
+        signIn: options.identity.describe(),
+        // Which kind of sign-in this deployment uses, so the page can put the
+        // right thing in front of a person rather than a box to paste a token
+        // into.
+        signInMethod: options.identity.method,
+        ...(options.signInUrl === undefined ? {} : { signInUrl: options.signInUrl }),
+      });
       return;
     }
     return { signedIn: true, expiresAt: new Date(session.expiresAt).toISOString(), csrf: session.csrf };

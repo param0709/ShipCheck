@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { LIMITS, parsePdf } from "../prd/parse-pdf.js";
 import { useSession } from "./session.js";
+import { assessCapability } from "./capability.js";
+import { dataStatement } from "../site/data-handling.js";
+import { useRuntime } from "../local/runtime.js";
 
 const STAGES = [
   "Reading the file",
@@ -12,6 +15,12 @@ const STAGES = [
 
 export function Step2Upload(): JSX.Element {
   const session = useSession();
+  const runtime = useRuntime();
+  // What happens to this document depends on where the run will happen, so the
+  // statement is read from the same assessment the first screen used.
+  const statement = dataStatement(
+    assessCapability({ runtime, mode: session.mode, url: session.url }).place,
+  );
   const input = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -53,9 +62,36 @@ export function Step2Upload(): JSX.Element {
     <div className="max-w-2xl">
       <h1 className="text-3xl font-bold tracking-tight">Upload the requirements</h1>
       <p className="mt-3 text-muted">
-        One English PDF with selectable text, up to {LIMITS.maxPages} pages and 5 MB. It is read in
-        this browser and never uploaded.
+        One English PDF with selectable text, up to {LIMITS.maxPages} pages and 5 MB. You can paste
+        the requirements instead.
       </p>
+      <details className="mt-3 rounded-card border border-hairline p-4 text-sm">
+        <summary className="cursor-pointer font-semibold">{statement.summary}</summary>
+        <dl className="mt-3 space-y-2 text-muted">
+          <div>
+            <dt className="font-medium text-ink">What leaves this browser</dt>
+            <dd>
+              <ul className="list-disc pl-5">
+                {statement.leavesBrowser.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">Who can read it</dt>
+            <dd>{statement.whoCanRead}</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">How long it is kept</dt>
+            <dd>{statement.retention}</dd>
+          </div>
+          <div>
+            <dt className="font-medium text-ink">Getting rid of it</dt>
+            <dd>{statement.deletion}</dd>
+          </div>
+        </dl>
+      </details>
 
       {session.file === null ? (
         <>

@@ -78,7 +78,10 @@ export function Install(): JSX.Element {
 
       <Section title="What runs locally">
         <ul className="max-w-3xl list-disc space-y-2 pl-5 text-muted">
-          <li>Your PDF is read on your machine. It is never uploaded anywhere.</li>
+          <li>
+            Your PDF is read on your machine and never uploaded. A run with the local runner keeps
+            the screenshots and the report there too, and nothing is written to a database.
+          </li>
           <li>Chrome opens in a fresh, isolated profile, never your own.</li>
           <li>Testing stays inside the origin you authorised. Redirects away from it stop the run.</li>
           <li>Nothing is written to a database, to persistent browser storage or to analytics.</li>

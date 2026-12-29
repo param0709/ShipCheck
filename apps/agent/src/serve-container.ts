@@ -95,6 +95,9 @@ async function main(): Promise<void> {
     cloud: {
       orchestrator,
       identity,
+      ...(env.SHIPCHECK_SIGNIN_URL === undefined
+        ? {}
+        : { signInUrl: env.SHIPCHECK_SIGNIN_URL }),
       sessionSecret: env.SHIPCHECK_SESSION_SECRET,
       sessionHours: env.SHIPCHECK_SESSION_HOURS,
       cookieSecure: env.SHIPCHECK_COOKIE_SECURE !== "false",

@@ -102,6 +102,14 @@ export const serviceEnvSchema = z.object({
   /** The audience those tokens must carry. Defaults to the sign-in audience. */
   SHIPCHECK_RECONCILE_AUDIENCE: z.string().min(1).optional(),
   SHIPCHECK_IDENTITY_AUDIENCE: z.string().min(1).optional(),
+  /**
+   * Where a person is sent to sign in, for a deployment that uses Google
+   * identity. ShipCheck does not run an identity provider: the deployment's own
+   * sign-in page issues the token and returns the person here. Without it the
+   * page says plainly that sign-in is not finished being set up, rather than
+   * asking a product manager to paste an identity token.
+   */
+  SHIPCHECK_SIGNIN_URL: z.string().url().optional(),
   /** SHA-256 digests of the accepted invite codes, comma separated. */
   SHIPCHECK_INVITE_DIGESTS: z.string().default(""),
   /** Session lifetime in hours. */

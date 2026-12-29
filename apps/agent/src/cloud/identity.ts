@@ -94,11 +94,21 @@ export function readCookie(header: string | undefined, name: string): string | u
   return undefined;
 }
 
+/**
+ * How a deployment establishes who someone is. The page needs this to put the
+ * right thing in front of a person: an invitation code is something they were
+ * given and can type, a Google sign-in is a button, and neither is a raw
+ * identity token to paste into a box.
+ */
+export type SignInMethod = "google" | "invite" | "none";
+
 /** Proof of identity, however the deployment establishes it. */
 export interface IdentityVerifier {
   /** Returns a stable user id, or null when the credential is not accepted. */
   verify(credential: string): Promise<string | null>;
   describe(): string;
+  /** Which kind of sign-in this is, for the page to present. */
+  readonly method: SignInMethod;
 }
 
 /**
@@ -111,6 +121,7 @@ export function googleIdentityVerifier(options: {
   readonly verify?: (credential: string, audience: string) => Promise<string | null>;
 }): IdentityVerifier {
   return {
+    method: "google",
     describe: () => `google identity tokens for audience ${options.audience}`,
     verify: async (credential) => {
       if (options.verify !== undefined) return options.verify(credential, options.audience);
@@ -138,6 +149,7 @@ export function googleIdentityVerifier(options: {
 export function inviteCodeVerifier(digests: readonly string[]): IdentityVerifier {
   const allowed = digests.map((digest) => digest.trim().toLowerCase()).filter((digest) => digest !== "");
   return {
+    method: "invite",
     describe: () => `${String(allowed.length)} invite code${allowed.length === 1 ? "" : "s"}`,
     verify: async (credential) => {
       const digest = createHash("sha256").update(credential, "utf8").digest("hex");
@@ -153,6 +165,7 @@ export function inviteCodeVerifier(digests: readonly string[]): IdentityVerifier
 /** Nobody may sign in. The closed default, until a deployment configures one. */
 export function noIdentityVerifier(): IdentityVerifier {
   return {
+    method: "none",
     describe: () => "no sign-in is configured",
     verify: async () => null,
   };
