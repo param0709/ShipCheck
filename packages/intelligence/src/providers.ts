@@ -207,10 +207,15 @@ export function createProviderTextChain(
         };
       }
       const reasons: string[] = [];
+      // The prompt is estimated before dispatch (exact tokenisation is not
+      // available here); the output is the hard cap the request sends to the
+      // provider. Their sum is the worst case the budget reserves up front.
+      const promptEstimate = estimateTokens(task.instruction) + estimateTokens(task.prompt);
+      const maxOutput = task.maxOutputTokens ?? MAX_OUTPUT_TOKENS;
       // Tokens a provider did not report are estimated from the prompt it was
       // sent and the answer it gave, and marked as estimated, not measured.
       const estimateFor = (text: string | null): TokenReading => ({
-        promptTokens: estimateTokens(task.instruction) + estimateTokens(task.prompt),
+        promptTokens: promptEstimate,
         outputTokens: text === null ? 0 : estimateTokens(text),
         measured: false,
       });
@@ -222,7 +227,7 @@ export function createProviderTextChain(
         // The budget is checked before the request leaves the machine. Every
         // attempt is counted — a success, a fallback, a failure or a timeout —
         // so a reservation is settled on every path out of the try.
-        const reservation = budget?.reserve();
+        const reservation = budget?.reserve({ promptTokens: promptEstimate, maxOutputTokens: maxOutput });
         if (reservation !== undefined && reservation.ok === false) {
           reasons.push(reservation.reason);
           // A spent budget is not transient: no later provider would fare

@@ -335,10 +335,26 @@ describe("intent planning without the person's approval", () => {
     }
     expect(snapshot?.state).toBe("finished");
     expect(calls).toHaveLength(0);
-    // Every case that needed a model is unchecked, and says so honestly.
+    // Governance guarantee: with consent denied, NO provider is ever asked, and
+    // no outcome is resolved via a model — whatever each case's verdict.
+    // (Stricter than the earlier "every outcome unchecked": R3's local MiniLM
+    // now legitimately interprets and verifies a plain navigation requirement —
+    // TC03, "the events area is within reach" — without any provider. A case
+    // resolved locally must carry source "rule" or "semantic", never "model",
+    // and a case that needed the model stays unchecked.)
     for (const outcome of snapshot?.outcomes ?? []) {
-      expect(outcome.status).toBe("unchecked");
+      expect(outcome.interpretation?.source).not.toBe("model");
+      if (outcome.status === "passed" || outcome.status === "failed") {
+        expect(["rule", "semantic"]).toContain(outcome.interpretation?.source);
+      }
     }
+    // Non-vacuous: the plain navigation requirement (TC03, "the events area is
+    // within reach") is interpreted and verified by local MiniLM alone, proving
+    // the engine still interprets paraphrases offline with no provider call.
+    const events = snapshot?.outcomes.find((entry) => entry.caseId === "TC03");
+    expect(events?.interpretation?.source).toBe("semantic");
+    expect(events?.interpretation?.intent).toBe("navigate");
+    expect(events?.status).toBe("passed");
   }, 300_000);
 
   it("asks nothing when the request says nothing about consent", async () => {

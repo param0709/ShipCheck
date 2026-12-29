@@ -357,7 +357,11 @@ through the metadata server, so there is no key file to leak.
 The source for the build is the archive this cycle produced, which contains the
 repository at one commit plus the local model. It unpacks into a directory
 named `ShipCheck`, and `gcloud builds submit` must be run **from inside that
-directory**, because `cloudbuild.yaml` and `.gcloudignore` sit at its root:
+directory**, because `cloudbuild.yaml` and `.gcloudignore` sit at its root. The
+archive already holds exactly the files `gcloud` would upload (it was built from
+`gcloud meta list-files-for-upload`) and ships its `.gcloudignore`, so running
+`gcloud builds submit` from inside `ShipCheck` re-filters to the identical set —
+the model is kept, tests and `node_modules` are absent:
 
 ```bash
 # In the directory the files were downloaded to, BEFORE extracting anything.

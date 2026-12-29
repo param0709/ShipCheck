@@ -56,6 +56,18 @@ export interface TokenReading {
 }
 
 
+/**
+ * What an attempt will cost at worst, declared before it is dispatched. The
+ * prompt is estimated when exact tokenisation is unavailable; the output is the
+ * hard cap the request itself sends to the provider, so the provider cannot
+ * exceed it. The budget reserves `promptTokens + maxOutputTokens` up front and
+ * reconciles against the actual usage when the attempt settles.
+ */
+export interface ReservationRequest {
+  readonly promptTokens: number;
+  readonly maxOutputTokens: number;
+}
+
 /** A reserved slot. Settle it exactly once, with what the attempt did. */
 export interface Reservation {
   readonly ok: true;
@@ -76,6 +88,7 @@ export class ModelBudget {
   readonly #limits: ModelBudgetLimits;
   #calls = 0;
   #inFlight = 0;
+  #reservedTokens = 0;
   #promptTokens = 0;
   #outputTokens = 0;
   #measuredTokens = 0;
@@ -96,21 +109,31 @@ export class ModelBudget {
     return this.#limits;
   }
 
-  /** True when no further external attempt is allowed: calls or tokens spent. */
+  /**
+   * True when no further external attempt is allowed: calls spent, or the
+   * tokens already booked plus those reserved for in-flight attempts have
+   * reached the ceiling.
+   */
   get exhausted(): boolean {
     return (
       this.#calls + this.#inFlight >= this.#limits.maxExternalCalls ||
-      this.#promptTokens + this.#outputTokens >= this.#limits.maxExternalTokens
+      this.#promptTokens + this.#outputTokens + this.#reservedTokens >= this.#limits.maxExternalTokens
     );
   }
 
   /**
-   * Take a slot for one provider attempt, or refuse. The check and the
-   * increment happen together and synchronously, so a second caller that has
-   * not yet settled still counts against the ceiling: the budget can never be
-   * oversubscribed by concurrency.
+   * Take a slot for one provider attempt, or refuse. The check and both
+   * increments happen together and synchronously, so a second caller that has
+   * not yet settled still counts against the ceiling — neither the call count
+   * nor the token total can be oversubscribed by concurrency.
+   *
+   * The caller declares the attempt's worst-case cost (estimated prompt plus
+   * the request's own maximum output). That whole cost is reserved before the
+   * request is dispatched, so the budget can never commit to a request whose
+   * worst case would carry it past the ceiling. When the attempt settles, the
+   * reservation is released and the actual usage is booked in its place.
    */
-  reserve(): Reservation | BudgetRefusal {
+  reserve(request: ReservationRequest): Reservation | BudgetRefusal {
     if (this.#calls + this.#inFlight >= this.#limits.maxExternalCalls) {
       this.#refusals += 1;
       return {
@@ -118,14 +141,16 @@ export class ModelBudget {
         reason: `The run's model-call budget is spent (${String(this.#limits.maxExternalCalls)} calls), so nothing was sent and planning stayed deterministic.`,
       };
     }
-    if (this.#promptTokens + this.#outputTokens >= this.#limits.maxExternalTokens) {
+    const cost = Math.max(0, request.promptTokens) + Math.max(0, request.maxOutputTokens);
+    if (this.#promptTokens + this.#outputTokens + this.#reservedTokens + cost > this.#limits.maxExternalTokens) {
       this.#refusals += 1;
       return {
         ok: false,
-        reason: `The run's model-token budget is spent (${String(this.#limits.maxExternalTokens)} tokens), so nothing was sent and planning stayed deterministic.`,
+        reason: `The run's model-token budget (${String(this.#limits.maxExternalTokens)} tokens) cannot cover this request's worst case, so nothing was sent and planning stayed deterministic.`,
       };
     }
     this.#inFlight += 1;
+    this.#reservedTokens += cost;
     let settled = false;
     return {
       ok: true,
@@ -133,6 +158,7 @@ export class ModelBudget {
         if (settled) return;
         settled = true;
         this.#inFlight -= 1;
+        this.#reservedTokens -= cost;
         this.#calls += 1;
         this.#byProvider.set(outcome.provider, (this.#byProvider.get(outcome.provider) ?? 0) + 1);
         this.#byOutcome[outcome.kind] += 1;

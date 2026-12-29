@@ -41,7 +41,7 @@ import {
 } from "./catalogue.js";
 import {
   GENERIC_INTENTS,
-  GENERIC_INTENT_MEANINGS,
+  GENERIC_INTENT_EXEMPLARS,
   proposalRequestFor,
   validateProposal,
   type IntentProposer,
@@ -145,30 +145,109 @@ export const SEMANTIC_INTENT_THRESHOLD = 0.3;
 export const SEMANTIC_INTENT_MARGIN = 0.1;
 
 /**
- * Resolve a requirement to a generic capability by meaning, when no rule fired.
- * It ranks the requirement's words against a plain-language gloss of each
- * capability using the same ranker that chooses controls — MiniLM where it is
- * present, a lexical overlap where it is not. Refuses on a weak match or a tie,
- * so an ambiguous requirement is never forced into an action.
+ * How much a capability's lexical agreement with the requirement adds to its
+ * semantic score when the two are combined. Kept small, so meaning leads and
+ * shared wording only sharpens the choice between competing capabilities — it
+ * can never carry a capability the semantic floor has already rejected.
  */
-async function classifyIntentSemantically(rank: RankFn, text: string): Promise<Intent | null> {
-  const candidates = GENERIC_INTENTS.filter(
-    (intent): intent is Intent => GENERIC_INTENT_MEANINGS[intent] !== undefined,
+export const SEMANTIC_INTENT_LEXICAL_WEIGHT = 0.2;
+
+const SEMANTIC_STOP_WORDS = new Set([
+  "the", "a", "an", "and", "or", "but", "to", "of", "in", "on", "at", "by", "for", "with", "from",
+  "that", "this", "these", "those", "it", "its", "is", "are", "be", "been", "being", "can", "could",
+  "should", "would", "will", "shall", "may", "might", "must", "do", "does", "did", "done", "has",
+  "have", "had", "so", "as", "into", "only", "any", "each", "every", "their", "they", "them", "he",
+  "she", "his", "her", "you", "your", "user", "users", "page", "when", "then", "than", "which",
+  "what", "who", "whom", "where", "while", "all", "some", "one", "up", "out", "off", "over",
+]);
+
+/** Content tokens of a phrase: lowercased words of 3+ letters, stop words dropped. */
+function semanticTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^a-z]+/)) {
+    if (raw.length >= 3 && !SEMANTIC_STOP_WORDS.has(raw)) tokens.add(raw);
+  }
+  return tokens;
+}
+
+// The content tokens each capability's exemplars use, built once. A secondary,
+// low-weight signal: how much of a requirement's own wording a capability also
+// speaks in — never a keyword list the rules consult, only an agreement check.
+const EXEMPLAR_TOKENS: Partial<Record<Intent, Set<string>>> = {};
+for (const intent of GENERIC_INTENTS) {
+  const phrases = GENERIC_INTENT_EXEMPLARS[intent];
+  if (phrases === undefined) continue;
+  const bag = new Set<string>();
+  for (const phrase of phrases) for (const token of semanticTokens(phrase)) bag.add(token);
+  EXEMPLAR_TOKENS[intent] = bag;
+}
+
+interface IntentSignal {
+  readonly intent: Intent;
+  /** The best cosine (or lexical-overlap) across the capability's exemplars. */
+  readonly semantic: number;
+  /** Semantic score lifted a little where the requirement's own words agree. */
+  readonly combined: number;
+}
+
+/**
+ * Resolve a requirement to a generic capability by meaning, when no rule fired.
+ *
+ * Each capability is described by several plain-language phrasings, not one
+ * gloss. The requirement is ranked against every phrasing with the same ranker
+ * that chooses controls — MiniLM where present, a lexical overlap where not —
+ * and a capability's semantic score is the best of its phrasings (the closest
+ * way of saying the same thing). A small lexical-agreement term then lifts the
+ * score where the requirement and the capability share real words, which
+ * sharpens the choice between near-neighbours like navigate and locate.
+ *
+ * A match is trusted only when the best capability clears the semantic floor
+ * AND leads the runner-up by the margin; otherwise nothing is chosen and the
+ * requirement stays honestly unsupported. The floor is on the pure semantic
+ * score, so lexical agreement can never rescue a capability meaning has
+ * rejected, and the floor itself is unchanged from the single-gloss classifier.
+ */
+export async function classifyIntentSemantically(rank: RankFn, text: string): Promise<Intent | null> {
+  const intents = GENERIC_INTENTS.filter(
+    (intent): intent is Intent => GENERIC_INTENT_EXEMPLARS[intent] !== undefined,
   );
-  if (candidates.length === 0) return null;
-  // Sort here rather than trust the ranker's order: the contract is best-first,
-  // but a conservative classifier should not depend on it.
-  const ranked = [...(await rank(text, candidates, (intent) => GENERIC_INTENT_MEANINGS[intent] ?? intent))].sort(
-    (a, b) => b.score - a.score,
+  if (intents.length === 0) return null;
+
+  const entries = intents.flatMap((intent) =>
+    (GENERIC_INTENT_EXEMPLARS[intent] ?? []).map((phrase) => ({ intent, phrase })),
   );
-  const best = ranked[0];
-  if (best === undefined || best.tied || best.score < SEMANTIC_INTENT_THRESHOLD) return null;
+  const ranked = await rank(text, entries, (entry) => entry.phrase);
+
+  // Best exemplar score per capability (max pooling over its phrasings).
+  const bestSemantic = new Map<Intent, number>();
+  for (const row of ranked) {
+    const current = bestSemantic.get(row.item.intent);
+    if (current === undefined || row.score > current) bestSemantic.set(row.item.intent, row.score);
+  }
+
+  const textTokens = semanticTokens(text);
+  const signals: IntentSignal[] = [];
+  for (const intent of intents) {
+    const semantic = bestSemantic.get(intent) ?? 0;
+    const bag = EXEMPLAR_TOKENS[intent];
+    let shared = 0;
+    if (bag !== undefined) for (const token of textTokens) if (bag.has(token)) shared += 1;
+    const lexical = textTokens.size === 0 ? 0 : shared / textTokens.size;
+    signals.push({ intent, semantic, combined: semantic + SEMANTIC_INTENT_LEXICAL_WEIGHT * lexical });
+  }
+  signals.sort((a, b) => b.combined - a.combined);
+
+  const best = signals[0];
+  // The semantic floor is on meaning alone — lexical agreement cannot lift a
+  // capability past it. Unchanged from the single-gloss classifier, so this is
+  // better representation, not a lowered bar.
+  if (best === undefined || best.semantic < SEMANTIC_INTENT_THRESHOLD) return null;
+  const second = signals[1];
   // The best must clearly lead the rest. A requirement that matches several
   // capabilities equally is ambiguous and stays unresolved — honestly
   // unsupported rather than forced into the first of a set of equals.
-  const second = ranked[1];
-  if (second !== undefined && best.score - second.score < SEMANTIC_INTENT_MARGIN) return null;
-  return best.item;
+  if (second !== undefined && best.combined - second.combined < SEMANTIC_INTENT_MARGIN) return null;
+  return best.intent;
 }
 
 export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
@@ -277,19 +356,6 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       probe.stage = "intent_derivation";
       let intent = deriveIntent(requirement, testCase, text);
       let interpretationSource: Interpretation["source"] = intent === null ? "none" : "rule";
-      // When no deterministic rule fired, rank the generic capabilities against
-      // the requirement's own words by meaning. It is gated by a score and a
-      // tie: an ambiguous requirement resolves to nothing and stays honestly
-      // unsupported rather than being forced into a guess. This reuses the same
-      // ranker that chooses controls, so it is MiniLM where the model is
-      // present and a lexical overlap where it is not — never a keyword list.
-      if (intent === null && strategy.kind !== "reinterpret_intent") {
-        const semantic = await classifyIntentSemantically(options.rank, text);
-        if (semantic !== null) {
-          intent = semantic;
-          interpretationSource = "semantic";
-        }
-      }
       if (intent === null || strategy.kind === "reinterpret_intent") {
         const proposed = await proposeIntent({
           proposer: options.proposer,
@@ -309,8 +375,25 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           accepted = proposed.detail;
         } else if (proposed?.refusal !== undefined) {
           // A refused proposal is part of the record: it says a model was asked
-          // and what was wrong with its answer, without acting on any of it.
+          // and what was wrong with its answer, without acting on any of it. A
+          // refusal is NOT fallen through to a local guess — the model gave an
+          // answer and it was rejected, so the requirement stays unresolved.
           proposalNote = proposed.refusal;
+        } else if (strategy.kind !== "reinterpret_intent") {
+          // The model could not be consulted at all (no consent, no provider,
+          // or it was unavailable). Fall back to local meaning: rank the generic
+          // capabilities against the requirement's own words with the same
+          // ranker that chooses controls — MiniLM where present, a lexical
+          // overlap where not, never a keyword list. Gated by a score and a
+          // margin over several phrasings per capability, so an ambiguous or
+          // out-of-scope requirement resolves to nothing and stays honestly
+          // unsupported rather than being forced into a guess. This is how the
+          // engine still interprets plain paraphrases when it runs offline.
+          const semantic = await classifyIntentSemantically(options.rank, text);
+          if (semantic !== null) {
+            intent = semantic;
+            interpretationSource = "semantic";
+          }
         }
       }
       if (intent === null) {

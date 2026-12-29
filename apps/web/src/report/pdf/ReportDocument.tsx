@@ -328,10 +328,14 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
             {report.coverage.documentTotal}).
           </Text>
           <Text style={{ marginTop: 2, color: MUTED }}>
-            {report.coverage.unsupported} unsupported · {report.coverage.unchecked} unchecked. Every
-            ratio is over all {report.coverage.documentTotal} requirements the document holds;
-            unsupported requirements are counted, never dropped. A requirement is conclusive only when
-            every one of its cases reached a verdict.
+            {report.coverage.partiallyVerified} partially verified · {report.coverage.inconclusive}{" "}
+            inconclusive · {report.coverage.notExecuted} not executed · {report.coverage.unsupported}{" "}
+            unsupported. Every ratio is over all {report.coverage.documentTotal} requirements the
+            document holds; unsupported requirements are counted, never dropped. A requirement is
+            conclusive only when every one of its cases reached a verdict.
+            {report.coverage.manuallyAdded > 0
+              ? ` ${String(report.coverage.manuallyAdded)} manually added requirement(s) are counted separately.`
+              : ""}
           </Text>
         </View>
 

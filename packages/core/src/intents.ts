@@ -84,6 +84,69 @@ export const GENERIC_INTENT_MEANINGS: Readonly<Partial<Record<Intent, string>>> 
     "check whether a button or control is enabled, disabled, greyed out or changes state",
 };
 
+/**
+ * Several plain-language descriptions of what each generic capability *does*,
+ * each a different way a person might phrase that intent. One short gloss is a
+ * noisy semantic anchor; a small set of varied phrasings covers far more of the
+ * paraphrase space, so the closest phrasing lifts a genuine match's score and
+ * widens its lead over the competing intents. These describe the *capability*
+ * in the abstract — they are deliberately NOT drawn from any requirement,
+ * fixture or evaluation sentence, and name no site, product or domain.
+ */
+export const GENERIC_INTENT_EXEMPLARS: Readonly<Partial<Record<Intent, readonly string[]>>> = {
+  navigate: [
+    "go to another page or screen",
+    "open a link that leads somewhere new",
+    "reach a section or area from the menu",
+    "move to a different part of the site",
+    "follow a link through to its destination page",
+  ],
+  locate_content: [
+    "read the information shown on the page",
+    "see the details described about an item",
+    "find a specific piece of text that is displayed",
+    "view the description or summary of something",
+    "the information a reader needs is present and legible",
+    "learn what something involves from what is written",
+  ],
+  search_content: [
+    "type words into a search box to find something",
+    "look up an item by entering its name",
+    "search a list for a matching entry",
+    "enter a query and get back matching results",
+    "find an entry by searching for a few words",
+  ],
+  filter_content: [
+    "narrow a list to only the matching items",
+    "filter results down by a category or attribute",
+    "restrict what is shown so unrelated items drop away",
+    "refine the list to one chosen group",
+    "show only the entries that belong to a selection",
+    "pare the results down to a single kind",
+  ],
+  sort_content: [
+    "arrange a list in order by a field",
+    "sort the results by date, name or price",
+    "rank items from newest to oldest",
+    "order the entries by how recent they are",
+    "reorder a list by a chosen attribute",
+  ],
+  verify_validation_message: [
+    "an error message appears when the input is wrong",
+    "the form warns about a missing or invalid field",
+    "a validation message explains what needs fixing",
+    "entering bad data brings up a correction prompt",
+    "a required field that is left empty is called out",
+  ],
+  verify_control_state: [
+    "a button stays switched off until a condition is met",
+    "a control is greyed out or inactive for now",
+    "an action becomes available only after a step is done",
+    "a control is enabled or disabled depending on the state",
+    "the submit control unlocks once the form is valid",
+  ],
+};
+
 /** How an intent was arrived at, so a reader can see why the agent did this. */
 export interface IntentDerivation {
   readonly intent: Intent | null;

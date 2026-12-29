@@ -194,9 +194,13 @@ export function OverviewTab({ report }: { readonly report: ReportSnapshot }): JS
           </div>
         </div>
         <p className="mt-3 text-xs text-muted">
-          {String(report.coverage.unsupported)} unsupported · {String(report.coverage.unchecked)}{" "}
-          unchecked. Unsupported requirements are kept in the total, never dropped, so coverage is
-          never inflated by excluding them.
+          {String(report.coverage.partiallyVerified)} partially verified ·{" "}
+          {String(report.coverage.inconclusive)} inconclusive · {String(report.coverage.notExecuted)}{" "}
+          not executed · {String(report.coverage.unsupported)} unsupported. Unsupported requirements are
+          kept in the total, never dropped, so coverage is never inflated by excluding them.
+          {report.coverage.manuallyAdded > 0
+            ? ` ${String(report.coverage.manuallyAdded)} manually added requirement${report.coverage.manuallyAdded === 1 ? " is" : "s are"} counted separately and do not affect these document ratios.`
+            : ""}
         </p>
       </section>
 

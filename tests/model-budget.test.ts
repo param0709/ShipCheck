@@ -110,22 +110,44 @@ describe("model governance — per-run budget (R1)", () => {
     expect(budget.usage().refusals).toBeGreaterThanOrEqual(1);
   });
 
-  it("A3: stops once the token budget is spent, even with calls to spare", async () => {
-    const budget = new ModelBudget({ maxExternalCalls: 10, maxExternalTokens: 30 });
+  it("A3: a call is refused before dispatch when its worst case cannot fit, and a fitting call is allowed", async () => {
+    // Reproduction of the original defect: the old budget checked tokens only
+    // against what had already settled, so a single call that would consume 45
+    // tokens (prompt 25 + output 20) against a 30-token ceiling was dispatched
+    // and booked 45 — a 50% overshoot. The corrected budget reserves the worst
+    // case (estimated prompt + the request's own max output) BEFORE dispatch.
+    const tight = new ModelBudget({ maxExternalCalls: 10, maxExternalTokens: 30 });
+    // prompt "do"+"the thing" ≈ 4 tokens; max output 41 → worst case 45 > 30.
+    const bigTask = { instruction: "do", prompt: "the thing", json: true, maxOutputTokens: 41 } as const;
+    // The provider honours the output cap it is sent (measured output ≤ cap);
+    // its reported prompt may exceed our pre-dispatch estimate — that is the
+    // estimated side of the accounting, reconciled on settle.
     const { impl, calls } = fakeFetch(async (provider) =>
-      provider === "gemini" ? geminiOk('{"a":1}', { prompt: 25, output: 20 }) : groqOk("{}"),
+      provider === "gemini" ? geminiOk('{"a":1}', { prompt: 25, output: 5 }) : groqOk("{}"),
     );
-    const chain = createProviderTextChain({ ...bothKeys, fetchImpl: impl }, { consent: true }, budget);
+    const chain = createProviderTextChain({ ...bothKeys, fetchImpl: impl }, { consent: true }, tight);
 
-    const first = await chain.ask(task); // gemini answers, spends 45 tokens > 30
+    const refused = await chain.ask(bigTask); // worst case 45 > 30 → nothing is sent
+    expect(refused.kind).toBe("unavailable");
+    expect(refused.kind === "unavailable" ? refused.reason : "").toMatch(/token budget/i);
+    expect(calls).toHaveLength(0); // the overshoot never leaves the machine
+    expect(tight.usage().externalCalls).toBe(0);
+    expect(tight.usage().totalTokens).toBe(0); // never booked 45 against 30
+    expect(tight.usage().refusals).toBeGreaterThanOrEqual(1);
+
+    // A call whose worst case fits is allowed; the one after it is refused
+    // because its worst case would carry the booked total past the ceiling.
+    const roomy = new ModelBudget({ maxExternalCalls: 10, maxExternalTokens: 30 });
+    const smallTask = { instruction: "do", prompt: "the thing", json: true, maxOutputTokens: 10 } as const;
+    const chain2 = createProviderTextChain({ ...bothKeys, fetchImpl: impl }, { consent: true }, roomy);
+    const first = await chain2.ask(smallTask); // worst case ≈ 14 ≤ 30 → dispatched
     expect(first.kind).toBe("text");
-    expect(budget.exhausted).toBe(true);
+    expect(roomy.usage().totalTokens).toBe(30); // gemini reported 25 prompt + 5 output
     const callsAfterFirst = calls.length;
-
-    const second = await chain.ask(task); // token budget spent → refused before fetch
+    const second = await chain2.ask(smallTask); // 30 booked + 14 worst case > 30 → refused
     expect(second.kind).toBe("unavailable");
-    expect(second.kind === "unavailable" ? second.reason : "").toMatch(/token budget is spent/i);
-    expect(calls).toHaveLength(callsAfterFirst);
+    expect(calls).toHaveLength(callsAfterFirst); // no new fetch
+    expect(roomy.exhausted).toBe(true);
   });
 
   it("A4: a timed-out provider is still counted as an attempt", async () => {
@@ -190,6 +212,41 @@ describe("model governance — per-run budget (R1)", () => {
     expect(kinds).toEqual(["text", "unavailable"]);
     expect(budget.usage().externalCalls).toBe(1);
     expect(budget.usage().refusals).toBe(1);
+  });
+
+  it("A12: concurrency cannot oversubscribe the TOKEN budget", async () => {
+    // Direct reproduction of the reported defect: a 30-token budget accepted two
+    // concurrent reservations that together consumed 40 tokens, because the old
+    // token check looked only at settled tokens and two overlapping asks both saw
+    // zero. The corrected budget reserves each attempt's worst case up front, so
+    // the second concurrent ask cannot be admitted once the first holds its slice.
+    const budget = new ModelBudget({ maxExternalCalls: 10, maxExternalTokens: 30 });
+    // Each ask: prompt ≈ 4 + max output 16 = 20 worst case. Two at once = 40 > 30.
+    const concTask = { instruction: "do", prompt: "the thing", json: true, maxOutputTokens: 16 } as const;
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { impl, calls } = fakeFetch(async () => {
+      await gate; // hold the first request open so both asks overlap in flight
+      return geminiOk('{"a":1}', { prompt: 18, output: 2 });
+    });
+    const chain = createProviderTextChain({ geminiKey: "g", fetchImpl: impl }, { consent: true }, budget);
+
+    const inFlight = [chain.ask(concTask), chain.ask(concTask)];
+    await Promise.resolve(); // let both reach the reservation before the fetch resolves
+    release?.();
+    const [one, two] = await Promise.all(inFlight);
+
+    // Only one attempt was dispatched; the other was refused by the token budget.
+    expect(calls).toHaveLength(1);
+    const kinds = [one.kind, two.kind].sort();
+    expect(kinds).toEqual(["text", "unavailable"]);
+    expect(budget.usage().externalCalls).toBe(1);
+    expect(budget.usage().refusals).toBe(1);
+    // Never more than the ceiling was booked (the old defect booked 40 of 30).
+    expect(budget.usage().totalTokens).toBeLessThanOrEqual(30);
+    expect(budget.usage().totalTokens).toBe(20); // the one attempt: 18 + 2
   });
 
   it("A8: one run's budget is its own — spending it does not touch another's", async () => {

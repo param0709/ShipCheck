@@ -163,10 +163,35 @@ export function formatPercent(value: number | null, decimals = 0): string {
   return `${(value * 100).toFixed(decimals)}%`;
 }
 
+/**
+ * A requirement's coverage verdict, drawn finer than its score status so that
+ * each honest state is its own:
+ * - `satisfied`      — every case reached an evidence-backed pass, none failed.
+ * - `failed`         — at least one case is a confirmed failure.
+ * - `partially_verified` — some cases passed, others could not be completed
+ *                      (so it is NOT fully verified), none failed.
+ * - `inconclusive`   — a case ran but none reached a verdict.
+ * - `not_executed`   — a capability applies and a case was scheduled or could
+ *                      be, but none actually ran within the budget.
+ * - `unsupported`    — no capability applies: decomposition said so, or a case
+ *                      interpreted the wording into no action.
+ * - `excluded`       — the reviewer deselected it.
+ */
+export type RequirementVerdict =
+  | "satisfied"
+  | "failed"
+  | "partially_verified"
+  | "inconclusive"
+  | "not_executed"
+  | "unsupported"
+  | "excluded";
+
 /** One requirement's journey through the pipeline, for the coverage view. */
 export interface RequirementCoverageRow {
   readonly requirementId: string;
   readonly text: string;
+  /** True when the requirement came from the PRD (has a source span), not a manual edit. */
+  readonly fromDocument: boolean;
   /** Whether a capability was judged to apply at decomposition time. */
   readonly supported: boolean;
   /** How the requirement was interpreted into an action, across its cases. */
@@ -180,7 +205,7 @@ export interface RequirementCoverageRow {
   readonly unchecked: number;
   readonly recoveryAttempts: number;
   readonly status: RequirementStatus;
-  readonly verdict: "satisfied" | "failed" | "unchecked" | "unsupported" | "excluded";
+  readonly verdict: RequirementVerdict;
   readonly incompleteReason: string | null;
 }
 
@@ -192,13 +217,22 @@ export interface RequirementCoverageRow {
  * verdict — a partly-verified requirement is never counted as fully verified.
  */
 export interface CoverageSummary {
-  /** The denominator for every ratio: every requirement the document holds. */
+  /** The denominator for every ratio: the PRD document's own requirement total. */
   readonly documentTotal: number;
   readonly interpreted: number;
   readonly executed: number;
   readonly conclusive: number;
+  readonly satisfied: number;
+  readonly failed: number;
+  readonly partiallyVerified: number;
+  readonly inconclusive: number;
+  readonly notExecuted: number;
   readonly unsupported: number;
+  readonly excluded: number;
+  /** Supported, selected document requirements that did not reach a conclusive verdict. */
   readonly unchecked: number;
+  /** Requirements added by hand (no source span); reported apart from document coverage. */
+  readonly manuallyAdded: number;
   readonly interpretationCoverage: number | null;
   readonly executionCoverage: number | null;
   readonly conclusiveCoverage: number | null;
@@ -253,37 +287,50 @@ export function requirementCoverage(
     }
 
     const supported = requirement.support !== "unsupported";
+    const ranAny = executed > 0;
+    // "none" is recorded only when a case genuinely interpreted the wording into
+    // no action. A scheduled case that never ran leaves bestSource null, and
+    // that is "not_run" — never conflated with "no capability applies".
     const interpretationSource: RequirementCoverageRow["interpretationSource"] =
-      bestSource ?? (linked.length === 0 ? "not_run" : "none");
+      bestSource ?? (ranAny ? "none" : "not_run");
     // Unsupported means no capability applies: either decomposition said so, or
-    // every case that ran could not interpret the requirement into an action.
-    const unsupported =
-      !supported || (linked.length > 0 && interpretationSource === "none");
+    // a case interpreted the requirement and resolved to no action at all. A
+    // case that was merely never executed does NOT make a requirement unsupported.
+    const unsupported = !supported || bestSource === "none";
+    const fromDocument = requirement.sourceSpans.length > 0;
 
-    const verdict: RequirementCoverageRow["verdict"] = !requirement.selected
-      ? "excluded"
-      : unsupported
-        ? "unsupported"
-        : score.status === "excluded"
-          ? "unchecked"
-          : score.status;
-
-    const incompleteReason =
-      verdict === "unsupported"
-        ? supported
-          ? "No capability matched this requirement's wording, so no action was attempted."
-          : requirement.supportReason
-        : verdict === "unchecked"
-          ? score.unchecked > 0 && (score.passed > 0 || score.failed > 0)
-            ? `Only ${String(score.passed + score.failed)} of ${String(linked.length)} cases reached a verdict; the rest could not be completed.`
-            : linked.length === 0
-              ? "No case was planned for this requirement within the run's budget."
-              : "No case reached an evidence-backed verdict."
-          : null;
+    let verdict: RequirementVerdict;
+    let incompleteReason: string | null = null;
+    if (!requirement.selected || score.status === "excluded") {
+      verdict = "excluded";
+    } else if (unsupported) {
+      verdict = "unsupported";
+      incompleteReason = supported
+        ? "No capability matched this requirement's wording, so no action was attempted."
+        : requirement.supportReason;
+    } else if (score.failed > 0) {
+      verdict = "failed";
+    } else if (score.passed > 0 && score.unchecked === 0) {
+      verdict = "satisfied";
+    } else if (score.passed > 0) {
+      // Some cases passed, others could not be completed: not fully verified.
+      verdict = "partially_verified";
+      incompleteReason = `Only ${String(score.passed)} of ${String(linked.length)} cases reached a verdict; the rest could not be completed.`;
+    } else if (ranAny) {
+      verdict = "inconclusive";
+      incompleteReason = "A case ran but no evidence-backed verdict was reached.";
+    } else {
+      verdict = "not_executed";
+      incompleteReason =
+        linked.length === 0
+          ? "No case was planned for this requirement within the run's budget."
+          : "A case was scheduled for this requirement but did not run.";
+    }
 
     rows.push({
       requirementId: requirement.id,
       text: requirement.text,
+      fromDocument,
       supported,
       interpretationSource,
       resolvedIntent,
@@ -299,24 +346,53 @@ export function requirementCoverage(
     });
   }
 
+  // The denominator is the PRD's own total, fixed at extraction and never moved
+  // by a manual add, remove, deselect or edit. It falls back to the count of
+  // requirements that still carry a source span only when no document total was
+  // recorded. Manually added requirements are reported separately and never
+  // enlarge this denominator.
   const originals = requirements.filter((requirement) => requirement.sourceSpans.length > 0);
-  const documentTotal = Math.max(coverage?.total ?? originals.length, originals.length, rows.length);
+  const documentTotal = coverage?.total ?? originals.length;
 
-  const interpreted = rows.filter(
-    (row) => row.interpretationSource === "rule" || row.interpretationSource === "semantic" || row.interpretationSource === "model",
-  ).length;
-  const executed = rows.filter((row) => row.executed > 0).length;
-  const conclusive = rows.filter((row) => row.verdict === "satisfied" || row.verdict === "failed").length;
-  const unsupported = rows.filter((row) => row.verdict === "unsupported").length;
-  const uncheckedReqs = rows.filter((row) => row.verdict === "unchecked").length;
+  // Coverage ratios are over the PRD document only; manually added requirements
+  // are counted apart so they can neither inflate nor dilute document coverage.
+  const documentRows = rows.filter((row) => row.fromDocument);
+  const count = (predicate: (row: RequirementCoverageRow) => boolean): number =>
+    documentRows.filter(predicate).length;
+
+  const interpreted = count(
+    (row) =>
+      row.interpretationSource === "rule" ||
+      row.interpretationSource === "semantic" ||
+      row.interpretationSource === "model",
+  );
+  const executed = count((row) => row.executed > 0);
+  const satisfied = count((row) => row.verdict === "satisfied");
+  const failed = count((row) => row.verdict === "failed");
+  const partiallyVerified = count((row) => row.verdict === "partially_verified");
+  const inconclusive = count((row) => row.verdict === "inconclusive");
+  const notExecuted = count((row) => row.verdict === "not_executed");
+  const unsupportedCount = count((row) => row.verdict === "unsupported");
+  const excluded = count((row) => row.verdict === "excluded");
+  const conclusive = satisfied + failed;
+  const manuallyAdded = rows.length - documentRows.length;
 
   return {
     documentTotal,
     interpreted,
     executed,
     conclusive,
-    unsupported,
-    unchecked: uncheckedReqs,
+    satisfied,
+    failed,
+    partiallyVerified,
+    inconclusive,
+    notExecuted,
+    unsupported: unsupportedCount,
+    excluded,
+    // Legacy roll-up for the summary line: supported, selected requirements that
+    // did not reach a conclusive verdict.
+    unchecked: partiallyVerified + inconclusive + notExecuted,
+    manuallyAdded,
     interpretationCoverage: ratio(interpreted, documentTotal),
     executionCoverage: ratio(executed, documentTotal),
     conclusiveCoverage: ratio(conclusive, documentTotal),
