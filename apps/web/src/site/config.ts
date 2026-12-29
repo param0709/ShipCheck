@@ -8,8 +8,13 @@
  */
 const DEFAULT_REPO_URL = "https://github.com/param0709/ShipCheck";
 
-/** Remove once the tested code is on the default branch. */
-const DEFAULT_REPO_BRANCH = "build/mvp";
+/**
+ * The branch the tested code is on. `main` holds the planning documents and
+ * `build/mvp` stopped at an earlier release, so checking either of them out
+ * gives a visitor a build that is not the one this page describes. Remove once
+ * the tested code is on the default branch.
+ */
+const DEFAULT_REPO_BRANCH = "fix/verified-execution";
 
 const configured = import.meta.env["VITE_SHIPCHECK_REPO_URL"] ?? DEFAULT_REPO_URL;
 

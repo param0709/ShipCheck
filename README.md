@@ -26,7 +26,7 @@ another site.
 ```bash
 git clone https://github.com/param0709/ShipCheck.git
 cd ShipCheck
-git checkout build/mvp   # until this is merged into main
+git checkout fix/verified-execution   # until this is merged into main
 npm ci
 npm run start:local
 ```

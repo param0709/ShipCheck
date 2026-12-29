@@ -30,7 +30,7 @@ export function Install(): JSX.Element {
     <main>
       <div className="mx-auto max-w-shell px-6 py-16">
         <h1 className="max-w-3xl text-4xl font-bold tracking-tight sm:text-5xl">
-          Run ShipCheck on your own Mac
+          Run ShipCheck on your own computer
         </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted">
           Testing your own site drives a real Chrome window, so it runs on your machine rather than
@@ -44,7 +44,11 @@ export function Install(): JSX.Element {
 
       <Section title="Before you start">
         <ul className="max-w-3xl list-disc space-y-2 pl-5 text-muted">
-          <li>macOS with Google Chrome already installed. Nothing downloads another browser.</li>
+          <li>
+            macOS, Windows or Linux, with Google Chrome already installed. Nothing downloads
+            another browser. ShipCheck has been tested on Linux; the commands are the same
+            everywhere, and anything macOS-specific is noted where it applies.
+          </li>
           <li>Node.js 24.x with npm, and Git.</li>
           <li>
             About 750 MB of disk once installed, measured on a clean checkout: 21 MB of source and

@@ -12,6 +12,7 @@ import {
   type PageText,
   type ReportSnapshot,
   type DocumentDomain,
+  type PortablePlan,
   type Requirement,
   type RunSnapshot,
   type TestCase,
@@ -108,6 +109,13 @@ export interface SessionState {
   toggleAssistant: (open?: boolean) => void;
   setFocus: (focus: SessionState["focus"]) => void;
   setAiConsent: (allowed: boolean) => void;
+  /**
+   * Loads a plan reviewed elsewhere: the requirements, the cases and the
+   * preferences, with the document's own totals. It deliberately does not load
+   * an approval — permission is about a site and a moment, so the person gives
+   * it again here — and it clears anything a previous session had open.
+   */
+  importPlan: (plan: PortablePlan) => void;
   approve: () => void;
   /** Picks up a run that is already going in the cloud, with its own plan. */
   resumeCloudRun: (input: {
@@ -502,6 +510,45 @@ export const useSession = create<SessionState>((set, get) => ({
 
   setAiConsent: (allowed) => {
     set({ aiConsent: allowed });
+  },
+
+  importPlan: (plan) => {
+    set({
+      ...base("external"),
+      projectName: plan.project.name,
+      url: plan.project.url,
+      description: plan.project.description,
+      domain: plan.project.domain,
+      // Nobody has authorised anything in this session yet.
+      authorised: false,
+      requirements: plan.requirements,
+      cases: plan.cases,
+      categories: plan.preferences.categories,
+      viewports: plan.preferences.viewports,
+      // The document is not carried, only what it held, so fulfilment keeps
+      // the denominator it was reviewed against.
+      file:
+        plan.document.fileName === ""
+          ? null
+          : { name: plan.document.fileName, pageCount: plan.document.pageCount, bytes: 0 },
+      extraction: {
+        requirements: plan.requirements,
+        overflow: [],
+        documentTotal: plan.document.total,
+        suggestedDomain: plan.project.domain,
+        ambiguousText: [],
+        notes:
+          plan.document.unplanned > 0
+            ? [
+                `${String(plan.document.unplanned)} of this document's ${String(
+                  plan.document.total,
+                )} requirements are not in the plan, and they still count against the document's fulfilment.`,
+              ]
+            : [],
+      },
+      // Straight to the approval, which is the one thing that did not travel.
+      step: 5,
+    });
   },
 
   reset: () => {

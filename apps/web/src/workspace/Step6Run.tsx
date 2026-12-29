@@ -13,6 +13,7 @@ import { CLONE_COMMANDS, REPO_URL } from "../site/config.js";
 import { startRun, watchCloudRun, type RunSession } from "../run/run-session.js";
 import { approvalKey, executionAttempt } from "../run/attempt.js";
 import { useSession } from "./session.js";
+import { downloadPlan } from "./plan-file.js";
 
 const IDLE: Progress = {
   processed: 0,
@@ -95,9 +96,10 @@ function Counter({
  * the run is handed over rather than faked here.
  */
 function HandOver({ cases, site }: { readonly cases: number; readonly site: string }): JSX.Element {
+  const session = useSession();
   return (
     <div className="max-w-3xl">
-      <h1 className="text-3xl font-bold tracking-tight">Finish this run on your Mac</h1>
+      <h1 className="text-3xl font-bold tracking-tight">Finish this run on your computer</h1>
       <p className="mt-3 text-muted">
         Your plan is approved: {cases} {cases === 1 ? "test" : "tests"} against{" "}
         <span className="font-semibold">{site === "" ? "your site" : site}</span>. ShipCheck drives
@@ -105,6 +107,24 @@ function HandOver({ cases, site }: { readonly cases: number; readonly site: stri
         page, so the run itself happens on your own machine. Nothing is tested here, and no result
         is invented in the meantime.
       </p>
+      <div className="mt-6 rounded-card border border-hairline p-5">
+        <p className="text-sm font-semibold">Take this plan with you</p>
+        <p className="mt-2 text-sm text-muted">
+          Download the plan you just reviewed and open it in the local runner. It carries your
+          requirements, your {cases === 1 ? "test" : "tests"} and your preferences, so there is no
+          second upload and no second review. It carries no approval: you confirm your permission
+          to test the site again, there, before anything runs.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            downloadPlan(session);
+          }}
+          className="mt-3 rounded-card bg-action px-4 py-2 text-sm font-semibold text-white"
+        >
+          Download the reviewed plan
+        </button>
+      </div>
       {REPO_URL === null ? (
         <p className="mt-6 text-muted">
           This build was given no repository address, so there is no command to copy here.
@@ -118,8 +138,8 @@ function HandOver({ cases, site }: { readonly cases: number; readonly site: stri
         </>
       )}
       <p className="mt-6 text-sm text-muted">
-        The local app opens this same workspace, where you upload the document again and approve
-        the plan before anything runs.{" "}
+        The local app opens this same workspace. Choose &ldquo;Open a reviewed plan&rdquo; there,
+        pick the file you just downloaded, and confirm your permission to test the site.{" "}
         <a href={localHref("/install")} className="text-action underline">
           Full installation notes
         </a>{" "}

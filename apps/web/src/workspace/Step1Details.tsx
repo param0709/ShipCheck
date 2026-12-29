@@ -1,7 +1,64 @@
+import { useState } from "react";
 import { CloudRuns } from "./CloudRuns.js";
 import { readSiteUrl } from "./site-url.js";
+import { assessCapability, reviewAddress } from "./capability.js";
+import { readPlanFile } from "./plan-file.js";
 import { useRuntime } from "../local/runtime.js";
 import { useSession } from "./session.js";
+
+/**
+ * Picks up a plan reviewed somewhere this page could not run it. The hosted
+ * site can read a document and plan a run but cannot drive another website, so
+ * without this the person had to upload the same document again here and
+ * review the same requirements a second time.
+ */
+function OpenReviewedPlan(): JSX.Element {
+  const session = useSession();
+  const [problem, setProblem] = useState<string | null>(null);
+  const [notes, setNotes] = useState<readonly string[]>([]);
+
+  return (
+    <section className="mt-10 rounded-card border border-hairline p-5">
+      <h2 className="text-lg font-bold">Open a reviewed plan</h2>
+      <p className="mt-2 text-sm text-muted">
+        Already reviewed this document somewhere else? Open the plan file instead of starting
+        again. Your requirements, tests and preferences come with it. Your permission to test the
+        site does not: you confirm that here, before anything runs.
+      </p>
+      <input
+        type="file"
+        accept=".json,application/json"
+        aria-label="Plan file"
+        className="mt-3 block w-full text-sm"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file === undefined) return;
+          setProblem(null);
+          setNotes([]);
+          void readPlanFile(file).then((result) => {
+            if (!result.ok) {
+              setProblem(result.remedy);
+              return;
+            }
+            setNotes(result.notes);
+            session.importPlan(result.plan);
+          });
+        }}
+      />
+      {problem === null ? null : (
+        <p role="alert" className="mt-3 text-sm text-[#B42318]">
+          {problem}
+        </p>
+      )}
+      {notes.map((note) => (
+        <p key={note} role="status" className="mt-2 text-sm text-[#B54708]">
+          {note}
+        </p>
+      ))}
+    </section>
+  );
+}
 
 function hostOf(url: string): string {
   try {
@@ -17,6 +74,15 @@ export function Step1Details(): JSX.Element {
   // The address is all this step needs. Permission is confirmed once, inside
   // the plan approval, so there is no second screen and no registration.
   const ready = session.url.trim() !== "";
+  // What can actually happen with this address, decided here rather than after
+  // the person has uploaded a document and approved a plan.
+  const normalised = session.mode === "external" ? readSiteUrl(session.url) : null;
+  const address = reviewAddress(normalised?.ok === true ? normalised.url : session.url);
+  const capability = assessCapability({
+    runtime,
+    mode: session.mode,
+    url: normalised?.ok === true ? normalised.url : "",
+  });
 
   return (
     <div className="max-w-2xl">
@@ -42,8 +108,12 @@ export function Step1Details(): JSX.Element {
             }
             // A name is a convenience, not a question worth asking: the host
             // the person typed is the obvious one.
+            // The path, fragment and ordinary query parameters the person
+            // typed are kept exactly: a run that starts at the front page when
+            // the requirement is about /careers tests the wrong page.
+            const reviewed = reviewAddress(site.url);
             session.setField({
-              url: site.url,
+              url: reviewed.url,
               ...(session.projectName.trim() === "" ? { projectName: hostOf(site.url) } : {}),
             });
           }
@@ -97,16 +167,29 @@ export function Step1Details(): JSX.Element {
         </div>
 
         {session.mode === "external" ? (
-          <p className="rounded-card border border-hairline p-4 text-sm text-muted">
-            Testing this shop needs your permission to test it, not an account on it. You confirm
-            that once, when you approve the plan.
-            {runtime === "hosted"
-              ? " You can prepare the whole run here. The run itself drives a real Chrome window, so it happens on your own Mac."
-              : ""}
-            {runtime === "cloud"
-              ? " ShipCheck runs this test in its own isolated browser in the cloud, so you need nothing installed. The site has to be reachable from the internet."
-              : ""}
-          </p>
+          <div
+            className={`rounded-card border p-4 text-sm ${
+              capability.place === "blocked"
+                ? "border-[#FDA29B] bg-[#FEF3F2] text-[#B42318]"
+                : "border-hairline text-muted"
+            }`}
+            role={capability.place === "blocked" ? "alert" : "status"}
+          >
+            <p className="font-semibold">{capability.summary}</p>
+            {capability.action === null ? null : <p className="mt-1">{capability.action}</p>}
+            {capability.detail === null ? null : <p className="mt-1">{capability.detail}</p>}
+            <p className="mt-2">
+              Testing a site needs your permission to test it, not an account on it. You confirm
+              that once, when you approve the plan.
+            </p>
+            {address.removedParameters.length > 0 ? (
+              <p className="mt-2 text-[#B54708]">
+                {address.removedParameters.join(", ")} looks like a credential, so it was taken out
+                of the address. The run opens{" "}
+                <span className="font-mono">{address.url}</span>.
+              </p>
+            ) : null}
+          </div>
         ) : null}
 
         <button
@@ -117,6 +200,7 @@ export function Step1Details(): JSX.Element {
           Continue to the document <span aria-hidden="true">→</span>
         </button>
       </form>
+      {session.mode === "external" ? <OpenReviewedPlan /> : null}
       {runtime === "cloud" ? <CloudRuns /> : null}
     </div>
   );
