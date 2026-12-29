@@ -43,11 +43,35 @@ export function scoreRequirement(
   return { requirementId: requirement.id, status, passed, failed, unchecked };
 }
 
+/**
+ * What the document itself held, recorded at extraction and carried with the
+ * plan from then on. It is the denominator for document fulfilment, and it
+ * does not move when the reviewer edits, merges, deselects or deletes a
+ * requirement, or when the execution budget leaves some of them unplanned.
+ */
+export interface DocumentCoverage {
+  /** Every requirement the document holds, read or not. */
+  readonly total: number;
+  /** Requirements the document holds that the budget did not plan. */
+  readonly unplanned: number;
+}
+
 export interface RunScores {
   /** Satisfied approved requirements over approved requirements. */
   readonly approvedScope: number | null;
-  /** Satisfied original requirements over every requirement extracted from the PRD. */
+  /**
+   * Satisfied original requirements over every requirement the document holds.
+   * Three requirements left out of an eighteen-item document can never read as
+   * complete fulfilment, however many of the other fifteen passed.
+   */
   readonly prdFulfilment: number | null;
+  /** Every requirement the document holds. The fulfilment denominator. */
+  readonly documentTotal: number;
+  /**
+   * Requirements the document holds that are not in the plan at all, because
+   * the budget did not reach them or the reviewer removed them.
+   */
+  readonly documentUnaddressed: number;
   /** Satisfied requirements that came from the PDF rather than from an edit. */
   readonly satisfiedOriginals: number;
   readonly approvedCount: number;
@@ -76,6 +100,7 @@ export function scoreRun(
   requirements: readonly Requirement[],
   cases: readonly TestCase[],
   outcomes: readonly Outcome[],
+  coverage?: DocumentCoverage,
 ): RunScores {
   const byCase = new Map(outcomes.map((outcome) => [outcome.caseId, outcome]));
   const scores = requirements.map((requirement) => scoreRequirement(requirement, cases, byCase));
@@ -87,6 +112,12 @@ export function scoreRun(
   const satisfiedOriginals = originals.filter(
     (requirement) => byRequirement.get(requirement.id)?.status === "satisfied",
   ).length;
+  // The document's own total, where extraction recorded it. Without it the
+  // denominator would be whatever survived editing, so deleting the three
+  // requirements that could not be checked would read as full fulfilment.
+  // `max` guards a record whose total predates this field or was written
+  // before a reviewer added requirements of their own.
+  const documentTotal = Math.max(coverage?.total ?? originals.length, originals.length);
 
   const approved = scores.filter((score) => score.status !== "excluded");
   const satisfied = approved.filter((score) => score.status === "satisfied").length;
@@ -106,7 +137,9 @@ export function scoreRun(
 
   return {
     approvedScope: ratio(satisfied, approved.length),
-    prdFulfilment: ratio(satisfiedOriginals, originals.length),
+    prdFulfilment: ratio(satisfiedOriginals, documentTotal),
+    documentTotal,
+    documentUnaddressed: documentTotal - originals.length,
     approvedCount: approved.length,
     originalCount: originals.length,
     excludedCount: requirements.length - approved.length,

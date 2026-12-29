@@ -8,7 +8,13 @@ import type {
   Viewport,
 } from "./contracts.js";
 import { accountAttempts, describeAttemptCounts, type AttemptAccounting } from "./diagnostics.js";
-import { scoreRequirement, scoreRun, type RequirementStatus, type RunScores } from "./scoring.js";
+import {
+  scoreRequirement,
+  scoreRun,
+  type DocumentCoverage,
+  type RequirementStatus,
+  type RunScores,
+} from "./scoring.js";
 
 /**
  * One report snapshot, built once from measured data and shared by the screen,
@@ -156,6 +162,12 @@ export interface ReportInput {
   readonly cases: readonly TestCase[];
   readonly outcomes: readonly Outcome[];
   readonly events: readonly RunEvent[];
+  /**
+   * What the source document itself held. Carried from extraction so that
+   * document fulfilment keeps its own denominator whatever the reviewer did to
+   * the plan afterwards.
+   */
+  readonly documentCoverage?: DocumentCoverage;
   readonly previous?: ReportSnapshot | null;
   /** Cases this run did not re-test, whose results come from the earlier run. */
   readonly staleCaseIds?: readonly string[];
@@ -476,7 +488,12 @@ function accountingFor(outcome: Outcome | undefined): AttemptAccounting {
 export function buildReport(input: ReportInput): ReportSnapshot {
   const byCase = new Map(input.outcomes.map((outcome) => [outcome.caseId, outcome]));
   const scheduled = input.cases.filter((testCase) => testCase.selected);
-  const scores = scoreRun(input.requirements, input.cases, input.outcomes);
+  const scores = scoreRun(
+    input.requirements,
+    input.cases,
+    input.outcomes,
+    input.documentCoverage,
+  );
   const defects = groupDefects(input.cases, input.outcomes, input.events, input.origin);
   const defectsByCase = new Map<string, string[]>();
   for (const defect of defects) {

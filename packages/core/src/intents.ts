@@ -77,8 +77,20 @@ interface Rule {
   readonly when: RegExp;
   /** A rule only applies when these words are absent. */
   readonly unless?: RegExp;
+  /** A rule only applies when these words are present. */
+  readonly requires?: RegExp;
   readonly confidence: number;
 }
+
+/**
+ * Wording that shows the list on the page is a list of goods for sale. The
+ * commerce capabilities check things only a shop has — a catalogue, a cart, a
+ * price — so they ask for this before claiming a requirement. Without it,
+ * "search jobs by title" was read as a catalogue check and the engine looked
+ * for products on a jobs board.
+ */
+const COMMERCE_CONTEXT =
+  /\b(?:product|products|catalogue|catalog|shop|store|storefront|cart|basket|bag|checkout|price|priced|pricing|sku|merchandise|stock|item for sale)\b/u;
 
 /**
  * Commerce first, in the order the engine has always used them, so an
@@ -91,10 +103,15 @@ const RULES: readonly Rule[] = [
   { intent: "field_validation", when: /(delivery|shipping).*(pincode|postcode)|(pincode|postcode).*(delivery|shipping)/u, confidence: 0.85 },
   { intent: "delivery_charge", when: /delivery charge|delivery costs|delivery is free|free delivery|shipping is free/u, confidence: 0.9 },
   { intent: "duplicate_line", when: /already in the cart|twice|one line/u, confidence: 0.85 },
-  { intent: "cart_quantity", when: /quantity/u, confidence: 0.8 },
-  { intent: "catalogue_search", when: /search/u, unless: /library|article|booking|timetable|recipe/u, confidence: 0.75 },
-  { intent: "sort_results", when: /sort|cheapest|low to high|order by price/u, confidence: 0.8 },
-  { intent: "filter_category", when: /categor/u, confidence: 0.75 },
+  { intent: "cart_quantity", when: /quantity/u, requires: COMMERCE_CONTEXT, confidence: 0.8 },
+  { intent: "catalogue_search", when: /search/u, requires: COMMERCE_CONTEXT, confidence: 0.75 },
+  {
+    intent: "sort_results",
+    when: /sort|cheapest|low to high|order by price/u,
+    requires: COMMERCE_CONTEXT,
+    confidence: 0.8,
+  },
+  { intent: "filter_category", when: /categor/u, requires: COMMERCE_CONTEXT, confidence: 0.75 },
   { intent: "field_validation", when: /email|pincode|postcode|valid|rejected|required/u, confidence: 0.7 },
   // Generic capabilities.
   { intent: "verify_validation_message", when: /error message|validation message|warns|shows an error|is rejected/u, confidence: 0.8 },
@@ -123,7 +140,11 @@ export function deriveIntentFrom(
   text: string,
 ): IntentDerivation {
   const lower = text.toLowerCase();
-  if (requirement.category === "responsive" || testCase.viewport === "mobile") {
+  // What a case checks and the screen size it is checked at are two different
+  // things. A search requirement run at a phone's width is still a search
+  // requirement: running it on a narrow screen must not turn it into a
+  // measurement of the layout, or the search is never actually exercised.
+  if (requirement.category === "responsive") {
     return {
       intent: "responsive_layout",
       confidence: 0.9,
@@ -134,6 +155,7 @@ export function deriveIntentFrom(
   for (const rule of RULES) {
     if (!rule.when.test(lower)) continue;
     if (rule.unless?.test(lower) === true) continue;
+    if (rule.requires !== undefined && !rule.requires.test(lower)) continue;
     if (rule.intent === "coupon_drop" && !/no longer|removed|stops being met|drop/u.test(lower)) continue;
     if (rule.intent === "coupon_cap" && /no longer|removed|stops being met|drop/u.test(lower)) continue;
     return {

@@ -305,9 +305,16 @@ export function ReportDocument({ report }: { readonly report: ReportSnapshot }):
           <Text>
             {report.scores.satisfied} satisfied · {report.scores.failed} failed ·{" "}
             {report.scores.uncheckedRequirements} unchecked · {report.scores.excludedCount} excluded.
-            Approved scope {formatPercent(report.scores.approvedScope)}, overall PRD{" "}
-            {formatPercent(report.scores.prdFulfilment)}.
+            Approved scope {formatPercent(report.scores.approvedScope)}, document{" "}
+            {formatPercent(report.scores.prdFulfilment)} ({report.scores.satisfiedOriginals} of{" "}
+            {report.scores.documentTotal} requirements in the document).
           </Text>
+          {report.scores.documentUnaddressed > 0 ? (
+            <Text>
+              {report.scores.documentUnaddressed} of the document&apos;s requirements are not in this
+              plan at all, so this run cannot satisfy the document in full.
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.section}>

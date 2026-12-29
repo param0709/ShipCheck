@@ -232,8 +232,13 @@ export const useSession = create<SessionState>((set, get) => ({
         ...existing,
         {
           id,
-          // No source span: this one came from you, not from the PDF.
+          // No source span: this one came from you, not from the PDF, so it
+          // counts towards the approved scope and never towards the
+          // document's own fulfilment.
           sourceSpans: [],
+          originalNumber: "",
+          section: "",
+          confidence: 1,
           text: "New requirement",
           feature: "Unclassified",
           category: "functional",
@@ -418,6 +423,14 @@ export const useSession = create<SessionState>((set, get) => ({
       events: snapshot.events,
       previous: state.report,
       staleCaseIds,
+      ...(state.extraction === null
+        ? {}
+        : {
+            documentCoverage: {
+              total: state.extraction.documentTotal,
+              unplanned: state.extraction.overflow.length,
+            },
+          }),
     });
     set({
       snapshot,

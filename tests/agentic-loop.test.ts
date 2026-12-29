@@ -163,7 +163,7 @@ describe("a requirement becomes one of the capabilities ShipCheck has", () => {
       ["Delivery is free when the subtotal is ₹999 or more", "delivery_charge"],
       ["Searching for a product finds it whatever the capitalisation", "catalogue_search"],
       ["Sorting by price lists the cheapest first", "sort_results"],
-      ["Filtering by category lists only that category", "filter_category"],
+      ["Filtering by category lists only products in that category", "filter_category"],
       ["The cart will not accept a quantity below one", "cart_quantity"],
       ["Adding the same product twice keeps one line", "duplicate_line"],
       ["An invalid email address is refused with a message", "field_validation"],
@@ -172,8 +172,22 @@ describe("a requirement becomes one of the capabilities ShipCheck has", () => {
       const rule = requirement({ id: "R01", text, expected: text });
       expect(deriveIntentFrom(rule, testCase("R01", text), text).intent, text).toBe(expected);
     }
-    // Layout is measured at a viewport, so it is read from the case, not the
-    // wording, exactly as it was before.
+    // The commerce capabilities are about a shop, so they need a shop. The
+    // same sentence with no product, catalogue, cart or price in it narrows a
+    // list like any other list, and reading it as a catalogue check sent the
+    // engine looking for products on a jobs board.
+    const generic: readonly (readonly [string, string])[] = [
+      ["Filtering by category lists only that category", "filter_content"],
+      ["Searching by title finds the matching entry", "search_content"],
+      ["Sorting by date lists the newest first", "filter_content"],
+    ];
+    for (const [text, expected] of generic) {
+      const rule = requirement({ id: "R01", text, expected: text });
+      expect(deriveIntentFrom(rule, testCase("R01", text), text).intent, text).toBe(expected);
+    }
+
+    // Layout is measured at a viewport, so it is read from the requirement's
+    // own category.
     const layout = requirement({
       id: "R01",
       text: "The cart page does not scroll sideways on a phone",
@@ -183,6 +197,26 @@ describe("a requirement becomes one of the capabilities ShipCheck has", () => {
     expect(
       deriveIntentFrom(layout, { ...testCase("R01", "Layout"), viewport: "mobile" }, layout.text).intent,
     ).toBe("responsive_layout");
+  });
+
+  it("runs a functional requirement on a phone instead of measuring the layout", () => {
+    // A search requirement checked at a phone's width is still a search
+    // requirement. Reading the viewport as the intent meant a mobile search
+    // case never searched: it measured the page and reported on scrolling.
+    const search = requirement({
+      id: "R01",
+      text: "The search box returns roles matching the typed title",
+      expected: "Matching roles are listed.",
+      category: "functional",
+    });
+    for (const viewport of ["desktop", "mobile"] as const) {
+      const derived = deriveIntentFrom(
+        search,
+        { ...testCase("R01", "Search"), viewport },
+        search.text,
+      );
+      expect(derived.intent, viewport).toBe("search_content");
+    }
   });
 
   it("reads the generic capabilities from wording that has nothing to do with shops", () => {

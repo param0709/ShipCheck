@@ -82,12 +82,21 @@ export function OverviewTab({ report }: { readonly report: ReportSnapshot }): JS
             />
           </div>
           <p className="mt-4 border-t border-hairline pt-3 text-sm text-muted">
-            Approved scope {formatPercent(scores.approvedScope)} · Overall PRD{" "}
-            {formatPercent(scores.prdFulfilment)}
+            Approved scope {formatPercent(scores.approvedScope)} · Document{" "}
+            {formatPercent(scores.prdFulfilment)} ({String(scores.satisfiedOriginals)} of{" "}
+            {String(scores.documentTotal)} requirements in the document)
             {scores.excludedCount > 0
               ? ` · ${String(scores.excludedCount)} excluded from the scope and counted in neither`
               : ""}
           </p>
+          {scores.documentUnaddressed > 0 ? (
+            <p className="mt-2 text-sm text-[#B54708]">
+              {String(scores.documentUnaddressed)}{" "}
+              {scores.documentUnaddressed === 1 ? "requirement" : "requirements"} from the document{" "}
+              {scores.documentUnaddressed === 1 ? "is" : "are"} not in this plan at all, so the
+              document cannot be fully satisfied by this run.
+            </p>
+          ) : null}
         </section>
 
         <section className="rounded-card border border-hairline p-5">
