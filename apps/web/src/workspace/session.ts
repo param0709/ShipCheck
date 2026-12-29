@@ -4,12 +4,14 @@ import {
   approvedRunEnvelopeSchema,
   buildReport,
   extractRequirements,
+  reclassifyRequirement,
   planTests,
   type ApprovedRunEnvelope,
   type ExtractionResult,
   type Outcome,
   type PageText,
   type ReportSnapshot,
+  type DocumentDomain,
   type Requirement,
   type RunSnapshot,
   type TestCase,
@@ -43,7 +45,8 @@ export interface SessionState {
    * ShipCheck tests e-commerce and nothing else, so the industry is not a
    * question put to the person. It is set here and shown as a fact.
    */
-  readonly domain: "ecommerce";
+  /** What the document looks like. A label for the review screen only. */
+  readonly domain: DocumentDomain;
   readonly error: string | null;
 
   readonly categories: readonly Requirement["category"][];
@@ -141,7 +144,7 @@ function base(mode: "demo" | "external"): SessionData {
     pages: [],
     extraction: null,
     requirements: [],
-    domain: "ecommerce",
+    domain: "general",
     error: null,
     categories: [],
     viewports: ["desktop"],
@@ -196,6 +199,10 @@ export const useSession = create<SessionState>((set, get) => ({
       pages,
       extraction,
       requirements: extraction.requirements,
+      // What the document looks like, which labels the review screen. No
+      // capability depends on it: a travel or jobs document is planned with
+      // the same engine as a shop.
+      domain: extraction.suggestedDomain,
       error: null,
     });
   },
@@ -210,12 +217,29 @@ export const useSession = create<SessionState>((set, get) => ({
     set((state) => ({
       cases: [],
       gaps: [],
-      requirements: state.requirements.map((requirement) =>
-        // Original ID and source spans survive every edit.
-        requirement.id === id
-          ? { ...requirement, ...patch, id: requirement.id, sourceSpans: requirement.sourceSpans }
-          : requirement,
-      ),
+      requirements: state.requirements.map((requirement) => {
+        if (requirement.id !== id) return requirement;
+        // Original ID, source spans, number and section survive every edit.
+        const edited: Requirement = {
+          ...requirement,
+          ...patch,
+          id: requirement.id,
+          sourceSpans: requirement.sourceSpans,
+          originalNumber: requirement.originalNumber,
+          section: requirement.section,
+        };
+        // Changing the wording changes what the wording says. Without this,
+        // rewriting "issue a refund" as "show the refund policy" left the
+        // requirement flagged as something ShipCheck refuses to do, and the
+        // reviewer could not get past it.
+        const rewritten =
+          patch.text !== undefined || patch.expected !== undefined || patch.precondition !== undefined;
+        if (!rewritten) return edited;
+        const reread = reclassifyRequirement(edited);
+        // The reviewer's own choice to include or exclude stands, unless the
+        // new wording is something ShipCheck refuses outright.
+        return reread.support === "unsupported" ? { ...reread, selected: false } : reread;
+      }),
     }));
   },
 
@@ -486,9 +510,24 @@ export const useSession = create<SessionState>((set, get) => ({
   },
 }));
 
-/** A mandatory capability ShipCheck cannot drive blocks the whole document. */
+/**
+ * A mandatory capability ShipCheck cannot drive, which the reviewer has chosen
+ * to keep in scope. An unsupported requirement that is out of scope does not
+ * block anything: it is reported as excluded, with its reason, and it still
+ * counts against the document's fulfilment. Blocking on an excluded item meant
+ * one false match — a help article that mentioned refunds — stopped the whole
+ * plan with nothing the reviewer could do but delete the requirement.
+ */
 export function blockingRequirements(requirements: readonly Requirement[]): readonly Requirement[] {
   return requirements.filter(
-    (requirement) => requirement.mandatory && requirement.support === "unsupported",
+    (requirement) =>
+      requirement.selected && requirement.mandatory && requirement.support === "unsupported",
   );
+}
+
+/** Requirements that are in the document but deliberately out of this run. */
+export function excludedRequirements(
+  requirements: readonly Requirement[],
+): readonly Requirement[] {
+  return requirements.filter((requirement) => !requirement.selected);
 }

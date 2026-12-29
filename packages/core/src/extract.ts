@@ -565,6 +565,49 @@ function conventionsOf(pages: readonly PageText[]): {
 }
 
 /**
+ * Re-reads the classification of a requirement whose wording the reviewer has
+ * changed. Editing the text used to leave `support`, `supportReason`,
+ * `mandatory`, `feature`, `category` and the thresholds as extraction first
+ * read them, so turning "issue a refund" into "show the refund policy" left
+ * the requirement flagged as something ShipCheck refuses to do, and adding
+ * "must" to a line did not make it mandatory.
+ *
+ * The identifier, the source spans, the original number and the reviewer's own
+ * selection are never touched: those record where the requirement came from and
+ * what the reviewer decided, not what the words say.
+ */
+export function reclassifyRequirement(requirement: Requirement): Requirement {
+  const wording = [requirement.text, requirement.expected, requirement.precondition]
+    .filter((part) => part.trim() !== "")
+    .join(" ");
+  const reread = toRequirement(
+    {
+      marker: requirement.originalNumber,
+      kind: requirement.originalNumber === "" ? "prose" : "numbered",
+      title: requirement.text,
+      body: requirement.expected === requirement.text ? "" : requirement.expected,
+      page: requirement.sourceSpans[0]?.page ?? 1,
+      section: requirement.section,
+      raw: wording,
+    },
+    requirement.id,
+  );
+  // An assumption the reviewer wrote themselves is theirs to keep; the ones
+  // extraction derived from thresholds are re-derived with the new wording.
+  return {
+    ...requirement,
+    feature: reread.feature,
+    category: reread.category,
+    constraints: reread.constraints,
+    assumptions: reread.assumptions,
+    support: reread.support,
+    supportReason: reread.supportReason,
+    mandatory: reread.mandatory,
+    confidence: reread.confidence,
+  };
+}
+
+/**
  * A stable identifier. The document's own number is kept wherever it gave one,
  * and a repeated number is suffixed rather than overwritten, so two items
  * numbered "1" remain two requirements.

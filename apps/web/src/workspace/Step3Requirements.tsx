@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { Requirement } from "@shipcheck/core";
-import { blockingRequirements, useSession } from "./session.js";
+import type { DocumentDomain, Requirement } from "@shipcheck/core";
+import { blockingRequirements, excludedRequirements, useSession } from "./session.js";
 
 const CATEGORY_LABELS: Record<Requirement["category"], string> = {
   functional: "Functional",
@@ -264,11 +264,25 @@ function Row({
   );
 }
 
+/**
+ * What the document looks like, in the reviewer's words. It labels this screen
+ * and nothing else: every capability is available whatever the label says.
+ */
+const DOMAIN_LABEL: Readonly<Record<DocumentDomain, string>> = {
+  ecommerce: "Online shop",
+  jobs: "Jobs and recruitment",
+  support: "Help and support",
+  content: "Content and catalogue",
+  booking: "Booking and travel",
+  general: "General website",
+};
+
 export function Step3Requirements(): JSX.Element {
   const session = useSession();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const blocked = blockingRequirements(session.requirements);
+  const excluded = excludedRequirements(session.requirements);
   const editingRequirement = session.requirements.find((item) => item.id === editing) ?? null;
 
   return (
@@ -286,7 +300,9 @@ export function Step3Requirements(): JSX.Element {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="rounded-card border border-hairline px-3 py-2 text-sm">E-commerce</span>
+          <span className="rounded-card border border-hairline px-3 py-2 text-sm">
+            {DOMAIN_LABEL[session.domain]}
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -302,9 +318,27 @@ export function Step3Requirements(): JSX.Element {
       {blocked.length > 0 ? (
         <p role="alert" className="mt-6 rounded-card border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-[#B42318]">
           {blocked.map((item) => item.id).join(", ")} asks for something ShipCheck cannot do:{" "}
-          {blocked[0]?.supportReason} Edit or remove it before going on. Nothing is approved until
-          then.
+          {blocked[0]?.supportReason} Take it out of scope, or edit the wording to say what should be
+          visible when it works. Nothing is approved until then.
         </p>
+      ) : null}
+
+      {excluded.length > 0 ? (
+        <div className="mt-4 rounded-card border border-hairline bg-[#FFFAEB] px-4 py-3 text-sm text-[#B54708]">
+          <p>
+            {excluded.length === 1 ? "1 requirement is" : `${String(excluded.length)} requirements are`}{" "}
+            out of scope for this run and will not be checked. They stay in the report and count
+            against the document&apos;s fulfilment, so nothing is quietly dropped.
+          </p>
+          <ul className="mt-2 list-disc pl-5">
+            {excluded.map((item) => (
+              <li key={item.id}>
+                <span className="font-semibold">{item.id}</span> {item.text}
+                {item.supportReason === "" ? "" : ` — ${item.supportReason}`}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
 
       {session.extraction?.notes.map((note) => (
