@@ -174,22 +174,63 @@ the doorbell.
 `roles/run.invoker` contains `run.jobs.run` but **not** `run.executions.cancel`,
 so a service holding only the invoker role could start a run and never stop one.
 Hence a small custom role rather than `roles/run.developer`, which carries
-dozens of unrelated permissions:
+dozens of unrelated permissions.
+
+**The role below is derived from the calls the code actually makes, not from a
+guess.** The whole system touches the Cloud Run Admin API in exactly two places,
+both in `apps/agent/src/cloud/dispatcher.ts`:
+
+| Call | Code | Permission required |
+|------|------|---------------------|
+| `POST .../jobs/{job}:run` with an `overrides` body | `dispatch()`, dispatcher.ts:133-147 | `run.jobs.run` **and** `run.jobs.runWithOverrides` |
+| `POST .../v2/{executionName}:cancel` | `cancel()`, dispatcher.ts:185-187 | `run.executions.cancel` |
+
+`run.jobs.runWithOverrides` ("Override job configuration for a job execution")
+is the one that an earlier draft of this runbook missed. **Every** dispatch this
+service makes carries `overrides.containerOverrides` — that is how the run id
+reaches the worker, and it is the only thing in the override — so without that
+permission every single run would be refused. A role with `run.jobs.run` alone
+is not enough.
+
+Reconciliation needs **nothing** from the Cloud Run API. `Orchestrator.reconcile`
+decides everything from Firestore state and timestamps (`orchestrator.ts:361`
+onward); it re-dispatches through the same `dispatch()` and never reads an
+execution or an operation. So `run.jobs.get`, `run.executions.get` and
+`run.operations.get` were in the earlier draft and are **not used by any code
+path** — they are removed here rather than granted for a call that is never made.
+If a future change resolves an ambiguous (5xx) dispatch by polling the operation
+it returned, `run.operations.get` becomes necessary and goes back in, with the
+call that needs it.
 
 ```bash
 cat > /tmp/job-runner.yaml <<'YAML'
 title: ShipCheck job runner
-description: Start, watch and cancel one worker execution.
+description: Start one worker execution with an override, and cancel it.
 stage: GA
 includedPermissions:
   - run.jobs.run
-  - run.jobs.get
-  - run.executions.get
+  - run.jobs.runWithOverrides
   - run.executions.cancel
-  - run.operations.get
 YAML
 gcloud iam roles create shipcheck.jobRunner --project="$PROJECT" --file=/tmp/job-runner.yaml
 ```
+
+The role is bound on the **job** (step 7), not the project, so it reaches that
+one job and its executions and nothing else.
+
+**The other grants, audited the same way.**
+
+| Grant | Calls that need it | Verdict |
+|-------|--------------------|---------|
+| `roles/storage.objectAdmin` on the bucket | `file().save()`, `file().download()`, `file().getMetadata()`, `file().delete()` — `storage-store.ts:62,89-91,103` | Justified: create, read and delete are all used. A custom role with exactly `storage.objects.{create,get,delete,list}` is tighter still and is the next refinement; `objectAdmin` is already bucket-scoped, so it reaches no other bucket. |
+| `roles/datastore.user` on the project | every Firestore read, write and transaction in `firestore-store.ts` | Needed, but **not resource-scoped**: Firestore IAM does not scope below a database, and this project uses the default database, so project-level is the narrowest grant available. Recorded as an accepted limitation, not an oversight. |
+| `roles/secretmanager.secretAccessor` on two named secrets | the service reading `shipcheck-service-token` and `shipcheck-session-secret` at start-up | Justified and scoped to those two secret resources. |
+| `roles/iam.serviceAccountUser` on `$WORKER_SA` only | required to create or update a job that runs as that identity | Justified and scoped to one service account. **To verify at staging**: whether `jobs.run` *with overrides* also demands `actAs` at execution time. If it does not, this grant can be dropped after the job exists and re-added only for updates. |
+| `roles/run.invoker` on the service, for `$SCHEDULER_SA` | Cloud Scheduler's OIDC call to the reconcile route | Justified; the scheduler holds nothing else. |
+| `roles/run.invoker` on the service, for the gateway invoker SA | the Vercel gateway minting a token for this audience | Justified; that account reads nothing and writes nothing. |
+
+Nobody is granted `roles/owner`, `roles/editor`, `roles/run.developer`, or any
+project-wide Cloud Run or Storage role.
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT" \
@@ -461,15 +502,9 @@ gcloud compute networks subnets create "shipcheck-egress-$REGION" \
   --network=shipcheck-egress --region="$REGION" --range=10.8.0.0/28 \
   --enable-private-ip-google-access
 
-gcloud compute routers create shipcheck-router \
-  --network=shipcheck-egress --region="$REGION"
-gcloud compute routers nats create shipcheck-nat \
-  --router=shipcheck-router --region="$REGION" \
-  --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
-
 gcloud run jobs update shipcheck-worker --region="$REGION" \
   --network=shipcheck-egress --subnet="shipcheck-egress-$REGION" \
-  --vpc-egress=all-traffic
+  --vpc-egress=private-ranges-only
 
 # Egress rules on that subnet. These bound where the worker may reach, not
 # where a page may ask it to look: a page's own fetches go through the same
@@ -477,6 +512,45 @@ gcloud run jobs update shipcheck-worker --region="$REGION" \
 gcloud compute firewall-rules create shipcheck-deny-private \
   --network=shipcheck-egress --direction=EGRESS --action=DENY \
   --destination-ranges=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 --priority=110
+```
+
+**Why `private-ranges-only` and not `all-traffic`.** This is a cost decision as
+much as a design one, and it was wrong in the first draft.
+
+With `--vpc-egress=all-traffic`, *everything* the worker does leaves through the
+VPC — including loading the customer's own public page. A VPC subnet has no path
+to the internet on its own, so that configuration **requires Cloud NAT**, and
+Cloud NAT bills **$0.005/hour for each external IP it holds, around the clock**:
+~$3.65 (~₹310) a month whether or not a single test ever runs, plus $0.045 per
+GiB processed. On a product whose entire compute bill is zero inside the free
+tier, that one flag was about 93% of an idle month's spend (§14).
+
+With `--vpc-egress=private-ranges-only` the protection is the same and the NAT is
+unnecessary:
+
+- Traffic to `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16` **is** routed
+  into the VPC, where the deny rule below refuses it. That is the property worth
+  having, and it is unchanged.
+- Public traffic — the customer's page, and nothing else the worker needs —
+  leaves by Cloud Run's own egress and never touches the VPC, so there is no
+  NAT gateway, no NAT external IP, and no per-GiB NAT data charge.
+
+What is given up is a single predictable source IP for outbound requests. This
+product does not need one: it is not calling an allowlisted partner API, it is
+loading pages its own customer authorised. If a stable egress IP is ever needed,
+add the router and NAT back and accept the ~₹310/month — deliberately, and
+recorded here:
+
+```bash
+# ONLY if a stable egress IP is required. ~$3.65/month for the IP alone,
+# charged while it exists, runs or no runs.
+# gcloud compute routers create shipcheck-router \
+#   --network=shipcheck-egress --region="$REGION"
+# gcloud compute routers nats create shipcheck-nat \
+#   --router=shipcheck-router --region="$REGION" \
+#   --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
+# gcloud run jobs update shipcheck-worker --region="$REGION" \
+#   --vpc-egress=all-traffic
 ```
 
 **What a VPC firewall rule does not do.** `169.254.169.254` is the metadata
@@ -492,8 +566,10 @@ read no secret and start no job.
 
 **What still needs verifying on a live deployment**, and cannot be settled here:
 
-1. that `--vpc-egress=all-traffic` is in fact applied to the job's tasks, read
-   back with `gcloud run jobs describe shipcheck-worker --region="$REGION"`;
+1. that `--vpc-egress=private-ranges-only` is in fact applied to the job's
+   tasks, read back with
+   `gcloud run jobs describe shipcheck-worker --region="$REGION"`, and that a
+   public page still loads from inside it (the whole point of not using NAT);
 2. that a page served from an authorised fixture cannot reach
    `http://169.254.169.254/computeMetadata/v1/` — test it with a fixture page
    that tries, and read the worker's log;
@@ -603,21 +679,115 @@ command at a time, reading the output of each:
 
 ## 14. What actually costs money
 
-- **Cloud Run Jobs**: 2 vCPU and 4 GiB for the length of a run. A run of a
-  dozen cases is minutes, so a few rupees each; the 20-minute task timeout is
-  the ceiling per run and one active run at a time is the ceiling overall.
-- **Cloud Run service**: scales to zero, `--max-instances=2`. Idle costs
-  nothing; the reconciler wakes it every five minutes for a few milliseconds.
-- **Firestore**: a handful of writes per run plus one document per event.
-  Reads are driven by the page's cursor, which stops when a run ends.
-- **Cloud Storage**: screenshots and snapshots, deleted after 30 days.
-- **Artifact Registry**: two images per revision, around 2 GiB together. Delete
-  old revisions, they are the quiet cost.
-- **Model providers**: only with the person's consent, and only if keys are set.
+Rates below are the published `asia-south1` (Cloud Run **Tier 1**) rates. The
+one conclusion that matters: **Cloud NAT, not compute, is the bill.** Compute is
+free at every volume this product will see for a long while.
+
+- **Cloud Run Jobs** — $0.000018/vCPU-s and $0.000002/GiB-s, billed for the
+  whole instance lifetime with a **1-minute minimum**, rounded up to 100 ms. The
+  always-free allowance is **240,000 vCPU-s and 450,000 GiB-s per billing
+  account per month**. At 2 vCPU / 4 GiB and a generous 5-minute run that is
+  **~375 runs a month before a single paisa of compute**. 100 runs/month uses
+  about a quarter of the allowance.
+- **Cloud Run service** — same instance-based rates, scales to zero,
+  `--max-instances=2`. The reconciler's 8,760 wake-ups a month are a rounding
+  error inside the same allowance.
+- **Artifact Registry** — $0.000136986 per GiB-**hour** (≈$0.10/GiB-month),
+  first **0.5 GiB free per billing account**. The real figure for this project
+  is **1.34 GiB for both images together**, measured by pushing them to a
+  registry and weighing the blob store — not 10 GB. See the note below.
+- **Firestore** — $0.09/100k writes, $0.03/100k reads, $0.01/100k deletes,
+  ≈$0.15/GiB-month stored. Free **per day**: 50,000 reads, 20,000 writes,
+  20,000 deletes, 1 GiB stored — and only for the **default** database, one per
+  project. At ~40 writes and ~300 reads a run, 100 runs/month is about 2% of a
+  single day's free writes. Effectively free.
+- **Cloud Storage** — ≈$0.02/GiB-month Standard, Class A $0.005/1k ops, Class B
+  $0.0004/1k ops. **The Always Free 5 GB does *not* apply in asia-south1** — it
+  covers only us-west1, us-central1 and us-east1. So storage here is billed from
+  the first byte. It is still pennies (a 30-day lifecycle on ~20 MB of evidence
+  a run), but it is not zero and an earlier draft of this runbook wrongly said
+  it was.
+- **Cloud Scheduler** — $0.10 per job per 31 days, **3 free jobs per billing
+  account**. This project defines one. Free.
+- **Cloud Logging** — $0.50/GiB ingested, first **50 GiB per project per month**
+  free. Nothing here approaches it. Note that `CLOUD_LOGGING_ONLY` in
+  `cloudbuild.yaml` sends build logs here too, still far inside the allowance.
+- **Cloud Build** — 2,500 build-minutes/month free, but **only on
+  `e2-standard-2` in the default pool**. See the warning below.
+- **Internet egress** — Asia Premium tier: first 1 GiB/month free, then
+  $0.12/GiB. A browser *downloads* pages, which is ingress and free; what leaves
+  is small.
+- **Cloud NAT** — $0.0014/hour per assigned instance, **$0.045 per GiB
+  processed**, and **$0.005/hour for each external IP the gateway holds**. That
+  last one is ~**$3.65 a month that is charged whether or not a single run ever
+  happens**. See §11 and the warning below.
+- **Model providers** — only with the person's consent, and only if keys are set.
+
+### Reconciling 5.08 GB images with 1.34 GiB of registry storage
+
+`docker images` reports **5.08 GB** for each image. That is the *uncompressed,
+extracted* size on a local disk and it is the wrong basis for a registry bill. A
+registry stores **compressed layer blobs, deduplicated by digest**, and the two
+images share their base. Measured directly, by pushing both to a registry and
+weighing its blob store:
+
+| What | Size |
+|------|------|
+| `shipcheck/service` alone, compressed | 1,422,031,009 B (1.324 GiB) |
+| **both images in one repository** | **1,438,135,644 B (1.339 GiB)** |
+| what the worker adds on top of the service | ~16 MiB (19 of its 20 layers are already there) |
+
+The bulky layers are the Playwright base and the browsers (387, 322, 271, 119,
+113 MiB). Those do not change between revisions. The application layers are
+**2.1 MiB and 15.1 MiB**, so **each extra revision kept costs ~0.03 GiB for both
+images**, or ~$0.003/month — unless the lockfile changes, which rebuilds the
+~113 MiB dependency layer too. Keeping ten revisions is still under $0.15/month.
+The earlier "around 2 GiB together" was a guess; this is a measurement.
+
+### Two cost traps in the current configuration
+
+1. **`cloudbuild.yaml` sets `machineType: E2_HIGHCPU_8`.** The free 2,500
+   build-minutes apply only to `e2-standard-2` in the default pool, so that line
+   puts every build at **$0.0156/minute from the first minute** — roughly $0.31
+   for a 20-minute build, where the default machine would be free. The config's
+   own comment already says "the default machine works, a larger one is simply
+   faster." It is now a `_MACHINE` substitution that defaults to the free-tier
+   machine; pass the fast one deliberately when a build is urgent.
+
+2. **Cloud NAT's external IP is billed around the clock.** With the VPC design
+   in §11 as first written, an idle month still costs ~$3.65 (~₹310) for the IP
+   alone — about **93% of an idle bill and roughly 70% of a 100-run bill**.
+   §11 now explains how to get the same protection without it.
+
+### Monthly totals, asia-south1
+
+5-minute runs, 2 vCPU / 4 GiB, ~20 MB evidence a run, one revision kept.
+Converted at an indicative ₹85/USD; Google bills Indian accounts against its own
+INR SKU rates and adds **18% GST**, so treat rupees as indicative and the USD
+column as the arithmetic.
+
+| Runs/month | With Cloud NAT (§11 as first written) | Without NAT (`private-ranges-only`) |
+|-----------:|--------------------------------------:|------------------------------------:|
+| 0 (idle)   | $3.73 → ₹317 (₹375 incl GST)          | $0.08 → ₹7 (₹8 incl GST)            |
+| 10         | $3.88 → ₹330 (₹389 incl GST)          | — |
+| 50         | $4.45 → ₹378 (₹446 incl GST)          | — |
+| 100        | $5.29 → ₹449 (₹530 incl GST)          | $0.28 → ₹23 (₹28 incl GST)          |
+
+**Charged even at zero runs**: the Artifact Registry above 0.5 GiB (~₹7/month),
+and — only if §11's NAT is provisioned — the NAT external IP (~₹310/month).
+Everything else in this product genuinely falls to zero when nobody runs a test.
+
+**Trial credit is not a free tier.** The ~$300 Google Cloud trial credit is a
+one-off balance with an expiry; the allowances listed above (Cloud Run's
+240k vCPU-s, Firestore's daily quotas, Scheduler's 3 jobs, Logging's 50 GiB,
+Artifact Registry's 0.5 GiB) are *permanent* and keep applying after the credit
+is gone. Cloud Storage in asia-south1 has **no** permanent free allowance. Plan
+on the permanent allowances; treat the credit as a buffer, not as the budget.
 
 A budget alert does not stop spending. The limits that do are
 `SHIPCHECK_MAX_ACTIVE_RUNS`, the run deadline, the job's `--task-timeout`,
-`--max-retries=0`, and the bucket's lifecycle rule.
+`--max-retries=0`, the bucket's lifecycle rule, and — the largest single lever —
+not provisioning Cloud NAT.
 
 ## 15. How the Vercel frontend reaches a private backend
 
