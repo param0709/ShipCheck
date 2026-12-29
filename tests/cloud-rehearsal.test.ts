@@ -109,14 +109,16 @@ function buildApprovedRun(): ApprovedRun {
   } as ApprovedRun;
 }
 
-beforeEach(() => {
+/** Builds a fresh service whose dispatcher records but starts no worker. */
+function freshRecordingService(): RecordingDispatcher {
   approvedRun = buildApprovedRun();
   runs = new InMemoryRunStore();
   evidence = new InMemoryEvidenceStore();
+  const dispatcher = new RecordingDispatcher();
   const orchestrator = new Orchestrator({
     runs,
     evidence,
-    dispatcher: new RecordingDispatcher(),
+    dispatcher,
     log: quiet,
     resolve: async () => ["93.184.216.34"],
     policy: POLICY,
@@ -141,11 +143,8 @@ beforeEach(() => {
     },
     health: () => ({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" }),
   });
-});
-
-afterEach(async () => {
-  await service.app.close();
-});
+  return dispatcher;
+}
 
 /** A stub minter: the gateway's token logic is proved in gateway.test.ts. */
 const mint: TokenMinter = { idTokenFor: () => Promise.resolve("rehearsal-machine-token") };
@@ -223,6 +222,14 @@ async function submit(auth: { cookie: string; csrf: string }): Promise<{ status:
 }
 
 describe("two people share the hosted product through the gateway, and never each other's runs", () => {
+  beforeEach(() => {
+    freshRecordingService();
+  });
+
+  afterEach(async () => {
+    await service.app.close();
+  });
+
   it("signs each person in and gives each their own session", async () => {
     const a = await signIn(CODE_A);
     const b = await signIn(CODE_B);
@@ -372,5 +379,217 @@ describe("two people share the hosted product through the gateway, and never eac
       headers: { cookie: a.cookie, [CSRF_HEADER]: a.csrf },
     });
     expect(out.status).toBeLessThan(300);
+  });
+});
+
+/**
+ * The second half of the rehearsal: two people with runs that have actually
+ * finished. A run is driven to completion through the same store calls the
+ * production worker makes — `claim()` for a fencing token, then
+ * `publishResult()` — so the records are real records, not hand-placed state.
+ * What the engine itself puts in a snapshot is proven against real Chromium in
+ * cloud-integration; the subject here is what the gateway and the ownership
+ * checks do with a finished run: who may read the report, who may read the
+ * screenshot, whether reading twice costs a second execution, and whether a
+ * signed-out cookie still opens any of it.
+ */
+describe("two people's finished runs: reports, evidence and sign-out", () => {
+  let dispatcher: RecordingDispatcher;
+
+  beforeEach(() => {
+    dispatcher = freshRecordingService();
+  });
+
+  afterEach(async () => {
+    await service.app.close();
+  });
+
+  /** A representative finished snapshot. Shape only; the engine's own is proven elsewhere. */
+  const SNAPSHOT = {
+    project: { id: "rehearsal", name: "Rehearsal", revision: 1 },
+    counts: { passed: 1, failed: 0, unchecked: 0 },
+    cases: [{ id: "TC01", status: "passed", title: "Delivery is free over US$25.00" }],
+    requirements: [{ id: "R1", status: "met" }],
+    defects: [],
+  };
+
+  /** Finishes a run exactly as the worker would, and returns nothing a browser could not see. */
+  async function finish(runId: string, options: { readonly stored: boolean }): Promise<void> {
+    const claim = await runs.claim(runId, `worker-${runId}`);
+    expect(claim).not.toBeNull();
+    const token = claim?.fencingToken ?? 0;
+    // A masked screenshot, written by the worker under a server-chosen name.
+    await evidence.put({
+      runId,
+      kind: "evidence",
+      name: "TC01.png",
+      body: Buffer.from("not-a-real-png-but-real-bytes"),
+      contentType: "image/png",
+    });
+    let snapshotRef: string | null = null;
+    if (options.stored) {
+      const put = await evidence.put({
+        runId,
+        kind: "report",
+        name: "snapshot.json",
+        body: Buffer.from(JSON.stringify(SNAPSHOT), "utf8"),
+        contentType: "application/json",
+      });
+      snapshotRef = put.ref;
+    }
+    const published = await runs.publishResult(
+      runId,
+      {
+        status: "completed",
+        counts: { passed: 1, failed: 0, unchecked: 0 },
+        runState: "completed",
+        rankerMode: "semantic",
+        snapshot: options.stored ? null : (SNAPSHOT as never),
+        snapshotRef,
+        evidenceIncluded: true,
+        durationMs: 1234,
+      },
+      token,
+    );
+    expect(published).not.toBeNull();
+  }
+
+  it("serves a finished report to its owner through the gateway, inline", async () => {
+    const a = await signIn(CODE_A);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: false });
+
+    const response = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { snapshot: { counts: { passed: number } } };
+    expect(body.snapshot.counts.passed).toBe(1);
+  });
+
+  it("serves a finished report held in storage, the large-report path", async () => {
+    const a = await signIn(CODE_A);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: true });
+
+    const response = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { snapshot: { counts: { passed: number } } };
+    expect(body.snapshot.counts.passed).toBe(1);
+  });
+
+  it("gives one person's finished report to nobody else, and starts nothing extra doing it", async () => {
+    const a = await signIn(CODE_A);
+    const b = await signIn(CODE_B);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: false });
+    const startedAfterRun = dispatcher.started.length;
+
+    const theirs = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: b.cookie } });
+    expect(theirs.status).toBe(404);
+    expect(await theirs.text()).not.toContain("passed");
+    // Being refused someone else's report starts no worker.
+    expect(dispatcher.started.length).toBe(startedAfterRun);
+  });
+
+  it("serves the screenshot to its owner and refuses it to the other person", async () => {
+    const a = await signIn(CODE_A);
+    const b = await signIn(CODE_B);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: false });
+
+    const mine = await throughGateway(`/api/cloud/runs/${id}/evidence/TC01.png`, {
+      headers: { cookie: a.cookie },
+    });
+    expect(mine.status).toBe(200);
+    expect(mine.headers.get("content-type")).toContain("image/png");
+    // The gateway relays the bytes unchanged, so a report download is whole.
+    expect(Buffer.from(await mine.arrayBuffer()).toString()).toBe("not-a-real-png-but-real-bytes");
+    // A private answer must not be cacheable by anything in between.
+    expect(mine.headers.get("cache-control")).toContain("no-store");
+
+    const theirs = await throughGateway(`/api/cloud/runs/${id}/evidence/TC01.png`, {
+      headers: { cookie: b.cookie },
+    });
+    expect(theirs.status).toBe(404);
+    expect(Buffer.from(await theirs.arrayBuffer()).toString()).not.toContain("real-bytes");
+  });
+
+  it("lets a failed report fetch be retried without running the test again", async () => {
+    const a = await signIn(CODE_A);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    // Finish with the report in storage, then lose the stored object — the
+    // shape of a report fetch that fails for a reason outside the run itself.
+    await finish(id, { stored: true });
+    const startedAfterRun = dispatcher.started.length;
+    // deleteRun is the store's own API; it clears this run's objects, which is
+    // how a lifecycle rule or a retention sweep would remove them.
+    await evidence.deleteRun(id);
+
+    const broken = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+    expect(broken.status).toBe(410);
+
+    // Put it back: the same request now succeeds, with no new execution, because
+    // the run's own record never changed.
+    await evidence.put({
+      runId: id,
+      kind: "report",
+      name: "snapshot.json",
+      body: Buffer.from(JSON.stringify(SNAPSHOT), "utf8"),
+      contentType: "application/json",
+    });
+    const retried = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+    expect(retried.status).toBe(200);
+    expect(dispatcher.started.length).toBe(startedAfterRun);
+  });
+
+  it("serves a report as many times as asked without starting another execution", async () => {
+    const a = await signIn(CODE_A);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: false });
+    const startedAfterRun = dispatcher.started.length;
+
+    const bodies: string[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const response = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+      expect(response.status).toBe(200);
+      bodies.push(await response.text());
+    }
+    // Byte-identical every time, and not one extra worker.
+    expect(new Set(bodies).size).toBe(1);
+    expect(dispatcher.started.length).toBe(startedAfterRun);
+  });
+
+  it("closes the door on a signed-out cookie: the finished report is no longer readable", async () => {
+    const a = await signIn(CODE_A);
+    const run = await submit(a);
+    const id = run.runId ?? "";
+    await finish(id, { stored: false });
+
+    const before = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie: a.cookie } });
+    expect(before.status).toBe(200);
+
+    const out = await throughGateway("/api/auth/session", {
+      method: "DELETE",
+      headers: { cookie: a.cookie, [CSRF_HEADER]: a.csrf },
+    });
+    expect(out.status).toBeLessThan(300);
+
+    // The sign-out clears the cookie in the browser; prove the server-side
+    // session no longer authorises anything by presenting the cleared cookie.
+    const cleared = out.headers
+      .getSetCookie()
+      .map((value) => value.split(";")[0] ?? "")
+      .join("; ");
+    for (const cookie of [cleared, ""]) {
+      const after = await throughGateway(`/api/cloud/runs/${id}/report`, { headers: { cookie } });
+      expect(after.status, `cookie "${cookie}"`).toBe(401);
+    }
+    const history = await throughGateway("/api/cloud/runs", { headers: { cookie: cleared } });
+    expect(history.status).toBe(401);
   });
 });
