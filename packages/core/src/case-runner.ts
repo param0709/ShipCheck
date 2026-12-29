@@ -260,15 +260,20 @@ export async function classifyIntentSemantically(rank: RankFn, text: string): Pr
   return best.intent;
 }
 
-/** Which capability a kind of control lets the engine test. */
+/**
+ * Which capability a kind of control lets the engine test. Only specific,
+ * interactive controls map to an intent: a bare landmark or a block of repeated
+ * content is too generic to decide how a requirement should be tested (every
+ * page has headings), and letting it do so picked a heading over the filter the
+ * requirement actually named. Those kinds still enrich the map and relevance
+ * ranking; they just never settle an interpretation on their own.
+ */
 const CAPABILITY_INTENT: Partial<Record<CapabilityKind, Intent>> = {
   search: "search_content",
   filter: "filter_content",
   sort: "sort_content",
   navigation: "navigate",
   pagination: "navigate",
-  landmark: "locate_content",
-  repeated_content: "locate_content",
 };
 
 /**

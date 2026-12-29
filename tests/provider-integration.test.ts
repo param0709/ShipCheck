@@ -45,7 +45,7 @@ function reply(call: ProposalCall): ProposalReply | "hang" {
     };
   }
   if (objective.includes("malformed")) return { kind: "text", text: "I think you should filter it." };
-  if (objective.includes("concern the requirement")) {
+  if (objective.includes("stay with the requirement")) {
     // Valid, and about something else that is visible on the page.
     return { kind: "text", text: '{"intent":"filter_content","controls":["Format"],"subject":"Audiobooks"}' };
   }
@@ -128,8 +128,8 @@ const requirements = [
   ),
   requirement(
     "R03",
-    "The planner's answer must concern the requirement it was asked about",
-    "A suggestion about an unrelated part of the page is not acted upon.",
+    "The planner's reply must stay with the requirement it was given",
+    "A reply naming an unrelated widget is not acted upon.",
   ),
   requirement(
     "R04",
@@ -138,8 +138,8 @@ const requirements = [
   ),
   requirement(
     "R05",
-    "When the provider is down the listing must still be judged honestly",
-    "Nothing is claimed about the listing.",
+    "When the provider is down the results must still be judged honestly",
+    "Nothing is claimed of the page.",
   ),
   requirement(
     "R06",

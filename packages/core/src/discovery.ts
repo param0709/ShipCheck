@@ -474,20 +474,34 @@ export class Discovery {
     for (const cap of this.capabilities(options.kind)) {
       const labelWords = contentWords(cap.label);
       let overlap = 0;
-      for (const word of labelWords) if (wanted.has(word)) overlap += 1;
+      let distinctive = 0;
+      for (const word of labelWords) {
+        if (wanted.has(word)) {
+          overlap += 1;
+          // A distinctive word is a specific one — a named section, filter or
+          // control ("City", "Category", "Engineering") — not a short generic
+          // token. Length is a cheap, honest proxy for specificity.
+          if (word.length >= 4) distinctive += 1;
+        }
+      }
       // An option value can also carry the match (a "City" filter offering the
       // requirement's city), so a filter whose options name the subject counts.
       let optionOverlap = 0;
       for (const option of cap.options ?? []) {
         for (const word of contentWords(option)) if (wanted.has(word)) optionOverlap += 1;
       }
-      // Strict relevance (used to pick an interpretation, not just to rank): a
-      // single incidental shared word is not enough to say a requirement is
-      // about a capability. It must share at least two words with the label, or
-      // one label word AND an option value (the "City" filter whose options name
-      // the requirement's city). Loose relevance (ranking, progress) keeps any
-      // positive overlap.
-      if (options.strict === true && !(overlap >= 2 || (overlap >= 1 && optionOverlap >= 1))) continue;
+      // Strict relevance (used to pick an interpretation, not just to rank): an
+      // incidental shared word is not enough to say a requirement is about a
+      // capability. It must share a distinctive word with the label (a named
+      // section or control), or two words, or one label word AND an option value
+      // (the "City" filter whose options name the requirement's city). Loose
+      // relevance (ranking, progress) keeps any positive overlap.
+      if (
+        options.strict === true &&
+        !(distinctive >= 1 || overlap >= 2 || (overlap >= 1 && optionOverlap >= 1))
+      ) {
+        continue;
+      }
       const score = overlap + Math.min(1, optionOverlap) * 0.5;
       if (score > 0) scored.push({ cap, score: score * (0.5 + cap.confidence) });
     }

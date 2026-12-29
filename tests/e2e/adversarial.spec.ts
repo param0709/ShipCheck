@@ -211,13 +211,17 @@ test("H7: a provider that proposes a valid but irrelevant control changes nothin
       },
     },
   });
+  // The wording is deliberately meta/out-of-scope so neither the rules nor the
+  // local semantic classifier resolve it (local-first ordering) — the external
+  // proposer is the only way the case can proceed, which is what lets this test
+  // exercise the proposer-refusal path.
   const result = await runOn(
     page,
     broken("nav-same"),
     requirement({
       id: "R307",
-      text: "Visitors need the events area within reach of the front page",
-      expected: "The events area has its own heading on the front page.",
+      text: "The planner's reply must stay with the requirement it was given",
+      expected: "A reply naming an unrelated widget is not acted upon.",
     }),
     { proposer },
   );
@@ -242,10 +246,12 @@ test("H8: a provider that proposes an action outside the approval changes nothin
   const ranker = await createRanker({ modelPath: "models" });
   const adapter = new PlaywrightAdapter({ approvedOrigin: url, allowedActions: ["observe"] });
   adapter.attach(page);
+  // Meta/out-of-scope wording again: it does not resolve locally, so the
+  // proposer is consulted and its unapproved proposal is the thing under test.
   const rule = requirement({
     id: "R308",
-    text: "Visitors need the events area within reach of the front page",
-    expected: "The events area has its own heading on the front page.",
+    text: "A planner suggestion that needs a capability outside this run's approval must be refused",
+    expected: "Nothing outside the approved actions is performed.",
   });
   const runner = createCaseRunner({
     adapter,
