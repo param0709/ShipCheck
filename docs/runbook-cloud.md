@@ -659,3 +659,47 @@ When the frontend does move to Vercel, the backend stays private
 
 The full dashboard this frontend will carry is Task 6's work and is deliberately
 not implemented here.
+
+### 15.1 The gateway, as implemented
+
+The gateway described above is now in the repository, under `api/`, ready for
+the day the frontend moves to Vercel in front of a private backend. It is off
+until its environment variables are set, so it changes nothing about today's
+single-service deployment.
+
+- **Routes.** `api/cloud/[...path].ts` forwards `/api/cloud/*` and
+  `api/auth/[...path].ts` forwards `/api/auth/*` to the backend. The assistant
+  and intent routes keep their own Vercel functions (`api/assistant.ts`,
+  `api/intent.ts`) and are not forwarded. `/api/internal/*` is never forwarded
+  and the gateway refuses it outright, so the scheduler and admin routes stay
+  private.
+- **What travels.** The person's Cookie and `x-shipcheck-csrf` header pass
+  through unchanged; the gateway adds `Authorization: Bearer <id-token>` for
+  the backend's audience. The backend's status, content type,
+  content-disposition, body bytes (a report PDF included) and every Set-Cookie
+  are relayed back untouched. Hop-by-hop headers are dropped. The minted token
+  is never echoed to the browser.
+- **Minting the token.** `tokenMinterFromEnv` prefers Workload Identity
+  Federation: Vercel's OIDC token (`x-vercel-oidc-token`) is exchanged at
+  Google STS and a read-nothing invoker service account mints the ID token. The
+  fallback is a service-account key in `SHIPCHECK_INVOKER_KEY`, recorded as a
+  known weakness. With neither configured the gateway answers 503 rather than
+  pretend.
+- **Limits.** A request body over 4.5 MB is refused (the backend enforces its
+  own 400 KB inline-plan limit below that); the backend call times out at 30 s,
+  answering 504.
+- **Environment (set on Vercel, never in the browser bundle, never `VITE_`):**
+  `SHIPCHECK_BACKEND_URL` (the private Cloud Run service URL, also the token
+  audience), and either `SHIPCHECK_WIF_AUDIENCE` + `SHIPCHECK_INVOKER_SA` for
+  federation, or `SHIPCHECK_INVOKER_KEY` for the key fallback. Staging and
+  production each carry their own values, so a staging frontend reaches only the
+  staging backend. `apps/web/.env.gateway.example` lists them.
+- **Cookies.** With the frontend and the gateway on one Vercel origin the
+  cookie stays first-party and `SameSite=Lax` is kept. Two real origins would
+  need `SameSite=None; Secure` and make the CSRF check matter more, not less.
+- **Proof.** `tests/gateway.test.ts` drives the gateway against a controlled
+  local backend with a stub minter: route allowlist, token added, cookie and
+  CSRF forwarded, status and body and both cookies relayed, a PDF passed through
+  as bytes, the query string carried, oversize refused, and an unreachable
+  backend or a failed mint turned into a clean 5xx that leaks no detail. The
+  live federation path is exercised only where Google is actually configured.

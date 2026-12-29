@@ -12,6 +12,7 @@ coverage/
 .env.*
 !.env.example
 !.env.container.example
+!.env.gateway.example
 *.gguf
 *.onnx
 *.log
