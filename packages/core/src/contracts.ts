@@ -159,6 +159,46 @@ export const productCardSchema = z.object({
   source: z.enum(["jsonld", "microdata", "container", "card"]),
 });
 
+const factText = z.string().max(700);
+const pageFieldSchema = z.object({ entity: factText, label: factText, value: factText });
+/** The shape `readPageFacts` returns, bounded so no page can grow a record without end. */
+export const pageFactsSchema = z.object({
+  fields: z.array(pageFieldSchema).max(300),
+  statements: z.array(z.object({ entity: factText, text: factText })).max(300),
+  items: z
+    .array(
+      z.object({
+        group: z.number().int().nonnegative(),
+        under: factText,
+        title: factText,
+        text: factText,
+        controls: z.array(z.object({ role: factText, name: factText, nth: z.number().int().nonnegative() })).max(8),
+        fields: z.array(pageFieldSchema).max(24),
+      }),
+    )
+    .max(200),
+  inputs: z
+    .array(
+      z.object({
+        role: factText,
+        name: factText,
+        group: factText,
+        form: z.number().int(),
+        type: factText,
+        nth: z.number().int().nonnegative(),
+        value: factText,
+        checked: z.boolean(),
+        disabled: z.boolean(),
+        required: z.boolean(),
+        complaint: factText,
+        options: z.array(factText).max(80),
+      }),
+    )
+    .max(100),
+  menu: z.array(factText).max(80),
+  titles: z.array(factText).max(4),
+});
+
 export const observationSchema = z.object({
   origin: z.string().url(),
   viewport: viewportSchema,
@@ -192,6 +232,12 @@ export const observationSchema = z.object({
    * which holds the query that was just typed.
    */
   repeatedGroups: z.array(z.array(z.string().max(200)).max(60)).max(8).optional(),
+  /**
+   * What the page states, bound: each value under its own label and inside its
+   * own item, with the controls a form offers. Absent where an adapter cannot
+   * read structure, and then a claim about a value cannot be settled.
+   */
+  facts: pageFactsSchema.optional(),
   evidenceRef: z.string().optional(),
   evidenceUnavailableReason: z.string().optional(),
   observedAt: z.string().datetime(),

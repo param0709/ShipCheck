@@ -407,7 +407,7 @@ test("a failed first strategy is followed by a different one that succeeds", asy
   });
   // Longer than a freshly opened page is given, so the first pass genuinely
   // sees nothing. Nothing about the page is made to fail on purpose.
-  await adapter.open(`${JS}?delay=13000`, "desktop");
+  await adapter.open(`${JS}?delay=17500`, "desktop");
 
   const testCase = caseFor("R94", "Find the Ridge Pack", { category: "functional" });
   const first = await runner.attempt(testCase, 0, Date.now() + 20_000);
@@ -729,7 +729,7 @@ test("K: the coordinator's own recovery finds another way, and the case passes",
   });
   // The production decorator, exactly as both runners build it: every attempt
   // starts from a freshly opened page and every signal is handed on.
-  const runner = freshPageRunner({ inner: agent, adapter, origin: `${JS}?delay=12000` });
+  const runner = freshPageRunner({ inner: agent, adapter, origin: `${JS}?delay=17500` });
 
   const testCase = caseFor("R96", "Find the Ridge Pack", { category: "functional" });
   const snapshot = await new Coordinator({

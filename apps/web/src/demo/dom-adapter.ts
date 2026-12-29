@@ -9,7 +9,7 @@ import type {
   SettleReport,
   Viewport,
 } from "@shipcheck/core";
-import { VIEWPORT_SIZES } from "@shipcheck/core";
+import { VIEWPORT_SIZES, readPageFacts } from "@shipcheck/core";
 import { readPageExtras, readinessDigest } from "./page-reading.js";
 
 /** One character stands for one typed character, so a length still reads true. */
@@ -116,6 +116,7 @@ export class DomAdapter implements BrowserAdapter {
       messages: extras.messages,
       disabledControls: extras.disabledControls,
       repeatedGroups: extras.repeatedGroups,
+      facts: readPageFacts(document_),
       origin: this.#origin,
       viewport: this.#frame.clientWidth > 700 ? "desktop" : "mobile",
       roles: namedElements(document_).map((element) => ({

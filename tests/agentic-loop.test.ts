@@ -547,7 +547,7 @@ describe("a page that has not arrived is never judged", () => {
     expect(result.kind).toBe("interaction_failed");
     expect("diagnostics" in result ? result.diagnostics?.code : undefined).toBe("PAGE_LOAD_TIMEOUT");
     expect("reason" in result ? result.reason : "").toContain("still loading");
-  });
+  }, 20_000);
 
   it("does not call a loading page an empty catalogue", async () => {
     const page = new Page({

@@ -39,6 +39,8 @@ const ACTIONS = [
   "add_to_cart",
   "apply_coupon",
   "fill_field",
+  // What the product itself approves for a run. Sending a form now asks for it.
+  "submit_safe_form",
   "measure_layout",
   "capture_evidence",
 ];

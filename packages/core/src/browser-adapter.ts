@@ -34,6 +34,13 @@ export interface BrowserAdapter {
    * rather than after a fixed sleep.
    */
   settle?(options?: SettleOptions): Promise<SettleReport>;
+  /**
+   * Leaves a field, as a person does when moving on to the next one. Many forms
+   * only check an entry then. Optional: without it a form is judged on submit.
+   */
+  leave?(target: SemanticTarget): Promise<ActionResult>;
+  /** Presses Enter in a search field, for a search with no button. Optional. */
+  enter?(target: SemanticTarget): Promise<ActionResult>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }
@@ -69,6 +76,8 @@ export interface SemanticTarget {
   readonly role: string;
   readonly name: string;
   readonly nth?: number;
+  /** The name is the control's whole name, so a longer name that holds it is not meant. */
+  readonly exact?: boolean;
 }
 
 export type ActionResult =

@@ -1,12 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Browser, Page } from "playwright";
+import type { Browser, Locator, Page } from "playwright";
 import { chromium } from "playwright";
 import {
   VIEWPORT_SIZES,
   checkOrigin,
   checkTargetIsSafe,
+  readPageFacts,
   type ActionPolicy,
   type ActionResult,
   type BrowserAdapter,
@@ -288,6 +289,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
 
   async observe(): Promise<Observation> {
     const page = this.page;
+    const facts = await page.evaluate(readPageFacts, undefined);
     const snapshot = await page.evaluate(() => {
       const elements = [
         ...document.querySelectorAll<HTMLElement>("button, a, input, select, textarea, [role]"),
@@ -298,6 +300,14 @@ export class PlaywrightAdapter implements BrowserAdapter {
         if (element.id !== "") {
           const explicit = document.querySelector(`label[for="${element.id}"]`);
           if (explicit !== null) return (explicit.textContent ?? "").trim();
+        }
+        // A label wrapped round its control names it too. The control's own
+        // text is left out: a list is not named after its options.
+        const wrapping = /^(?:INPUT|SELECT|TEXTAREA)$/.test(element.tagName) ? element.closest("label") : null;
+        if (wrapping !== null) {
+          const copy = wrapping.cloneNode(true) as HTMLElement;
+          copy.querySelectorAll("input, select, textarea, script, style").forEach((inner) => inner.remove());
+          return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
         }
         return (element.textContent ?? "").trim();
       };
@@ -624,6 +634,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       messages: snapshot.messages,
       disabledControls: snapshot.disabledControls,
       repeatedGroups: snapshot.repeatedGroups,
+      facts,
     };
   }
 
@@ -682,7 +693,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (unsafe !== null) {
       return { ok: false, refusal: refusalCode(unsafe.reason), detail: unsafe.detail };
     }
-    const locator = this.#locate(target);
+    const locator = await this.#found(target);
     const count = await locator.count();
     if (count === 0) {
       return { ok: false, refusal: "target_not_found", detail: `No ${target.role} named “${target.name}”` };
@@ -693,6 +704,10 @@ export class PlaywrightAdapter implements BrowserAdapter {
         refusal: "ambiguous_target",
         detail: `${String(count)} controls share that name. ShipCheck will not guess.`,
       };
+    }
+    // A disabled control cannot be pressed however long it is waited for.
+    if (await locator.nth(target.nth ?? 0).isDisabled()) {
+      return { ok: false, refusal: "target_not_found", detail: `“${target.name}” is disabled, so it could not be pressed` };
     }
     await locator.nth(target.nth ?? 0).click();
     await this.page.waitForLoadState("domcontentloaded");
@@ -710,7 +725,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (unsafe !== null) {
       return { ok: false, refusal: refusalCode(unsafe.reason), detail: unsafe.detail };
     }
-    const locator = this.#locate(target);
+    const locator = await this.#found(target);
     if ((await locator.count()) === 0) {
       return { ok: false, refusal: "target_not_found", detail: `No field named “${target.name}”` };
     }
@@ -723,6 +738,9 @@ export class PlaywrightAdapter implements BrowserAdapter {
       };
     }
     const field = locator.nth(target.nth ?? 0);
+    if (!(await field.isEditable())) {
+      return { ok: false, refusal: "target_not_found", detail: `“${target.name}” takes no typing at the moment` };
+    }
     await field.fill(value);
     // A real person who types into a field and then acts elsewhere blurs it,
     // which fires "change". Playwright's fill fires "input" but not "change",
@@ -732,8 +750,36 @@ export class PlaywrightAdapter implements BrowserAdapter {
     return { ok: true, observation: await this.observe() };
   }
 
+  /** Moves on from a field, which is when many forms check what was typed. */
+  async leave(target: SemanticTarget): Promise<ActionResult> {
+    const locator = await this.#found(target);
+    if ((await locator.count()) === 0) {
+      return { ok: false, refusal: "target_not_found", detail: `No field named “${target.name}”` };
+    }
+    const field = locator.nth(target.nth ?? 0);
+    await field.focus();
+    await field.blur();
+    return { ok: true, observation: await this.observe() };
+  }
+
+  /** Presses Enter in a search field, for a search that has no button of its own. */
+  async enter(target: SemanticTarget): Promise<ActionResult> {
+    const locator = await this.#found(target);
+    if (target.role !== "searchbox" && target.role !== "textbox" && target.role !== "combobox" || (await locator.count()) === 0) {
+      return { ok: false, refusal: "target_not_found", detail: `No search field named “${target.name}”` };
+    }
+    await locator.nth(target.nth ?? 0).press("Enter");
+    await this.page.waitForLoadState("domcontentloaded");
+    const landed = checkOrigin(this.#policy, this.page.url());
+    if (landed !== null) {
+      await this.page.goBack();
+      return { ok: false, refusal: "out_of_scope_origin", detail: landed.detail };
+    }
+    return { ok: true, observation: await this.observe() };
+  }
+
   async selectOption(target: SemanticTarget, value: string): Promise<ActionResult> {
-    const locator = this.#locate(target);
+    const locator = await this.#found(target);
     if ((await locator.count()) === 0) {
       return { ok: false, refusal: "target_not_found", detail: `No list named “${target.name}”` };
     }
@@ -741,10 +787,10 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // match the label, and falls back to the value for a list that has none.
     const select = locator.nth(target.nth ?? 0);
     try {
-      await select.selectOption({ label: value });
+      await select.selectOption({ label: value }, { timeout: 2_000 });
     } catch {
       try {
-        await select.selectOption(value);
+        await select.selectOption(value, { timeout: 2_000 });
       } catch {
         return { ok: false, refusal: "target_not_found", detail: `No option reads “${value}”` };
       }
@@ -831,8 +877,19 @@ export class PlaywrightAdapter implements BrowserAdapter {
     }
   }
 
+  /**
+   * The controls a target names. A whole name is looked for first where the
+   * caller gave one; a page whose browser names that control a little
+   * differently is then searched the ordinary way.
+   */
+  async #found(target: SemanticTarget): Promise<Locator> {
+    const exact = this.#locate(target);
+    if (target.exact !== true || (await exact.count()) > (target.nth ?? 0)) return exact;
+    return this.#locate({ role: target.role, name: target.name });
+  }
+
   #locate(target: SemanticTarget) {
-    return this.page.getByRole(target.role as "button", { name: target.name, exact: false });
+    return this.page.getByRole(target.role as "button", { name: target.name, exact: target.exact === true });
   }
 }
 

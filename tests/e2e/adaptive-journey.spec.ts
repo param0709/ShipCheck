@@ -81,7 +81,7 @@ async function runCase(
   startOrigin: string,
   requirement: Requirement,
   options: { discovery: boolean; runnerOrigin?: string },
-): Promise<{ status: string | undefined; explanation: string | undefined; evidence: boolean; attempts: AttemptView[] }> {
+): Promise<{ status: string | undefined; explanation: string | undefined; observed: string | undefined; evidence: boolean; attempts: AttemptView[] }> {
   const ranker = await createRanker({ modelPath: "models" });
   try {
     const adapter = new PlaywrightAdapter({ approvedOrigin: SITES, allowedActions: ACTIONS });
@@ -125,6 +125,7 @@ async function runCase(
     return {
       status: outcome?.status,
       explanation: outcome?.explanation,
+      observed: outcome?.observed,
       evidence: outcome?.evidence !== undefined && outcome.evidence !== null,
       attempts: attempts.map((a) => ({ o: a.outcome, c: a.code, s: a.strategy, ms: a.durationMs ?? 0 })),
     };
@@ -150,12 +151,18 @@ test("active discovery drives an unfamiliar homepage to the listing and into a r
   expect(result.attempts.length).toBeGreaterThanOrEqual(1);
 });
 
-test("without a discovery map the same requirement is unchecked, never a false pass", async ({ page }) => {
+test("without a discovery map the same requirement passes only on the salary it read", async ({ page }) => {
+  // The document names the section to browse, so the assertion alone leads there.
+  // What matters is that the pass rests on the salary and not on the journey.
   const result = await runCase(page, `${SITES}/journey-home`, JOURNEY, { discovery: false });
-  // Honest: the homepage lists no roles, the engine cannot act, and recovery
-  // cannot conjure a control that is not there. It is unchecked, not passed.
-  expect(result.status).toBe("unchecked");
-  expect(result.status).not.toBe("passed");
+  expect(result.status, result.explanation).toBe("passed");
+  expect(result.observed).toContain("£95,000 per year");
+  expect(result.attempts.length).toBeLessThanOrEqual(3);
+});
+
+test("without a way to the section the same requirement is unchecked, never a false pass", async ({ page }) => {
+  const result = await runCase(page, `${SITES}/journey-about`, JOURNEY, { discovery: false });
+  expect(result.status, result.explanation).toBe("unchecked");
   // It stopped safely within the bounded passes rather than looping.
   expect(result.attempts.length).toBeGreaterThanOrEqual(1);
   expect(result.attempts.length).toBeLessThanOrEqual(3);
@@ -171,7 +178,7 @@ test("a first action that fails is diagnosed and a different pass recovers and v
     expected: "The “Ridge Pack” is listed in the catalogue.",
     category: "functional",
   });
-  const result = await runCase(page, JS, find, { discovery: true, runnerOrigin: `${JS}?delay=12000` });
+  const result = await runCase(page, JS, find, { discovery: true, runnerOrigin: `${JS}?delay=17500` });
   expect(result.status, result.explanation).toBe("passed");
   expect(result.attempts.length).toBeGreaterThanOrEqual(2);
   expect(result.attempts[0]?.o).toBe("interaction_failed");

@@ -1,3 +1,4 @@
+import { runsOn, sentencesOf } from "./assertion.js";
 import {
   currencyMarks,
   formatMoney,
@@ -407,7 +408,14 @@ function splitIntoBlocks(pages: readonly PageText[]): {
     // the next one. Without this the title would swallow the whole paragraph.
     if (title === "" && lines.length > 1) title = lines.shift() ?? "";
     if (title === "" && lines.length === 1) title = lines[0] ?? "";
-    const body = lines.join(" ").replace(/\s+/gu, " ").trim();
+    let body = lines.join(" ").replace(/\s+/gu, " ").trim();
+    // A long sentence wrapped at the page's edge is one sentence, not a title
+    // and an outcome: "… shows a fee of" and "$85." say nothing apart.
+    if (runsOn(title, body)) {
+      const [first = "", ...others] = sentencesOf(`${title.trim()} ${body}`);
+      title = first;
+      body = others.join(" ");
+    }
     const raw = `${title.trim()} ${body}`.replace(/\s+/gu, " ").trim();
     if (raw === "") return;
     blocks.push({

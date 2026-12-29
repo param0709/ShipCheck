@@ -448,10 +448,9 @@ test("I10: an irrelevant proposed field does not become the search box", async (
   expect(actions.join(" ")).toContain("A model proposed search content");
   // The newsletter field is never typed into, whatever the model said.
   expect(actions.join(" ")).not.toContain("Email me the newsletter");
-  // The page's own search box is what the ranking chose instead, and the
-  // requirement is answered with it.
-  expect(actions.join(" ")).toContain("Search the catalogue");
-  expect(result.kind, detail(result)).toBe("match");
+  // Nobody can say what "the usual arrangement" is, so a proposal does not turn
+  // the rule into one that a search could settle: it stays unchecked.
+  expect(result.kind, detail(result)).toBe("blocked");
 });
 
 test("I11: a proposal cannot rescue a search that does not work", async ({ page }) => {

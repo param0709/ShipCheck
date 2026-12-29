@@ -24,6 +24,8 @@ import {
   type PageOwnership,
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
+import { readAssertion, type Assertion, type Claim } from "./assertion.js";
+import { runAssertion, type Hands } from "./assertion-runner.js";
 import type { Discovery, DiscoveredCapability, CapabilityKind } from "./discovery.js";
 import {
   deriveIntentFrom,
@@ -430,6 +432,14 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           proposalNote = proposed.refusal;
         }
       };
+      // The whole requirement, read into typed claims. The capability above says
+      // how it can be tested; this says what has to be true, and it is what the
+      // verdict is worked out from.
+      const assertion = readAssertion(requirement.text, requirement.expected);
+      if (intent === null && isExact(assertion)) {
+        intent = intentOf(assertion);
+        interpretationSource = "rule";
+      }
       if (strategy.kind === "reinterpret_intent") {
         // Deliberate replanning. The first pass already tried the deterministic
         // rules and the local semantic classifier and neither resolved, so this
@@ -508,7 +518,7 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       if (proposalNote !== null) note(context, proposalNote);
       try {
         if (strategy.kind === "wait_for_content") await waitForContent(context);
-        const result = await RUNNERS[intent](context);
+        const result = await carryOut(context, assertion);
         remember(learned, strategy, probe, result);
         const withActions =
           context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
@@ -2879,6 +2889,79 @@ const RUNNERS: Record<Intent, (context: Context) => Promise<AttemptResult>> = {
   verify_control_state: runControlState,
 };
 
+/** Rules about a cart or a layout, which have runners of their own. */
+const OWN_RUNNERS: ReadonlySet<Intent> = new Set<Intent>(["coupon_cap", "coupon_drop", "delivery_charge", "cart_quantity", "duplicate_line", "responsive_layout"]);
+/** Shop wordings whose runners know a catalogue, used where the rule is not read whole. */
+const CATALOGUE_RUNNERS: ReadonlySet<Intent> = new Set<Intent>(["catalogue_search", "sort_results", "filter_category", "field_validation"]);
+
+/** Whether an assertion says enough on its own to choose how it is tested. */
+function isExact(assertion: Assertion): boolean {
+  if (assertion.claims.length === 0 || assertion.unresolved.length + assertion.introduced.length > 0) return false;
+  return assertion.place !== null || assertion.action.kind !== "none" || assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity !== null && claim.expected !== null);
+}
+
+/** The capability a resolved assertion is an instance of. */
+function intentOf(assertion: Assertion): Intent {
+  const byClaim: Partial<Record<Claim["kind"], Intent>> = {
+    order: "sort_content",
+    state: "verify_control_state",
+    refusal: "verify_validation_message",
+    membership: assertion.action.kind === "search" ? "search_content" : "filter_content",
+    arrival: "navigate",
+  };
+  const first = assertion.claims[0];
+  return (first === undefined ? undefined : byClaim[first.kind]) ?? (assertion.action.kind === "none" && assertion.place === null ? "locate_content" : "navigate");
+}
+
+/**
+ * Carries out the requirement. Where it was read into claims, those claims are
+ * what is judged. Where it was not, only a capability that can be judged on what
+ * the page did may still run: finding a topic word is not evidence for a rule
+ * nobody could read.
+ */
+async function carryOut(context: Context, assertion: Assertion): Promise<AttemptResult> {
+  const { intent } = context;
+  if (OWN_RUNNERS.has(intent)) return RUNNERS[intent](context);
+  if (CATALOGUE_RUNNERS.has(intent) && (assertion.claims.length === 0 || (assertion.unresolved.length > 0 && !assertion.claims.some((claim) => claim.kind === "refusal")))) return RUNNERS[intent](context);
+  if (assertion.claims.length > 0) return runAssertion(handsFor(context), assertion);
+  markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+  return {
+    kind: "blocked",
+    reason:
+      `ShipCheck could not work out exactly what “${context.requirement.text}” says must be true, ` +
+      `so nothing on the page could prove it or disprove it. Say what should be shown, and where.`,
+  };
+}
+
+function handsFor(context: Context): Hands {
+  return {
+    adapter: context.adapter,
+    policy: context.policy,
+    discovery: context.discovery,
+    now: context.now ?? Date.now,
+    observe: () => observeWithProbe(context),
+    async settled() {
+      const begun = (context.now ?? Date.now)();
+      const read = (await settled(context)) ?? (await observeWithProbe(context));
+      return finalObservation(context, read, (seen) => seen.visibleText, begun);
+    },
+    async act(step, run) {
+      const spent = outOfActions(context);
+      if (spent !== null) return spent;
+      beginStep(context, step);
+      return resultToFailure(context, await run());
+    },
+    note: (sentence) => note(context, sentence),
+    about: `${context.requirement.text} ${context.requirement.expected}`,
+    actionsLeft: () => actionsLeft(context.probe),
+    verdict: (expected, observed, matched, evidence) => compare(context, expected, observed, matched, evidence),
+    stop(code, reason, final = false) {
+      markFailure(context, code, { stage: "comparison" });
+      return { kind: final ? "blocked" : "interaction_failed", reason };
+    },
+  };
+}
+
 export function deriveIntent(
   requirement: Requirement,
   testCase: TestCase,
@@ -3772,8 +3855,16 @@ async function chooseOption(
 function stillArriving(observation: Observation): boolean {
   return (
     observation.busy === true ||
+    saysLoading(observation) ||
     (observation.documentState !== undefined && observation.documentState !== "complete")
   );
+}
+
+/** A line that says, in words and on its own, that the content is on its way. */
+const LOADING_LINE =
+  /^(?:loading|please wait|fetching|one moment|just a moment|getting|retrieving|searching)\b[^.!?]{0,50}(?:\.{3}|…)$|^(?:loading|please wait|one moment please)$/iu;
+function saysLoading(observation: Observation): boolean {
+  return observation.visibleText.split("\n").some((line) => LOADING_LINE.test(line.trim()));
 }
 
 /** Below this, there is no time left to wait for anything. */
@@ -3781,6 +3872,9 @@ const READINESS_FLOOR_MS = 400;
 
 /** How long a still-arriving page is given to say it has finished. */
 const READINESS_WAIT_MS = 5_000;
+
+/** A page that says in words that it is loading is given this long in all, the waiting already done included. */
+const READING_LIMIT_MS = 10_000;
 
 /** How often it is asked, while that lasts. */
 const READINESS_POLL_MS = 150;
@@ -3802,6 +3896,7 @@ async function finalObservation(
   context: Context,
   reading: Observation,
   signature: (observation: Observation) => string,
+  begun?: number,
 ): Promise<Observation | null> {
   if (!stillArriving(reading)) return reading;
   const now = context.now ?? Date.now;
@@ -3815,7 +3910,8 @@ async function finalObservation(
   let waited = await waitForContent(context);
   if (!stillArriving(waited)) return waited;
 
-  const until = Math.min(context.gate.deadline - READINESS_FLOOR_MS, now() + READINESS_WAIT_MS);
+  // Time already spent waiting for the same page counts towards the bound.
+  const until = Math.min(context.gate.deadline - READINESS_FLOOR_MS, saysLoading(waited) && begun !== undefined ? begun + READING_LIMIT_MS : now() + READINESS_WAIT_MS);
   while (now() < until) {
     // Cancellation and the case's own deadline still bound every wait.
     if (context.gate.cancelled()) return null;
