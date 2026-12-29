@@ -6,6 +6,7 @@ export * from "./browser-adapter.js";
 export * from "./diagnostics.js";
 export * from "./intents.js";
 export * from "./catalogue.js";
+export * from "./discovery.js";
 export * from "./feasibility.js";
 export * from "./extract.js";
 export * from "./planner.js";

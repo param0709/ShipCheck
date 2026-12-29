@@ -24,6 +24,7 @@ import {
   type PageOwnership,
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
+import type { Discovery, DiscoveredCapability, CapabilityKind } from "./discovery.js";
 import {
   deriveIntentFrom,
   revealedBy,
@@ -102,6 +103,15 @@ export interface CaseRunnerOptions {
    * answers nonsense changes nothing — the deterministic path simply stands.
    */
   readonly proposer?: IntentProposer;
+  /**
+   * The run's website-discovery map. When present, every observation of an
+   * approved, in-context page is fed into it, so the run builds up a structured
+   * picture of the site's capabilities and items as it goes. It is run-scoped —
+   * one per run, never shared between runs — and consuming it never changes a
+   * verdict: it informs interpretation and test-data selection, and the verdict
+   * still rests on what the page actually did.
+   */
+  readonly discovery?: Discovery;
 }
 
 /** The most a provider is given to answer, inside the case's own deadline. */
@@ -248,6 +258,39 @@ export async function classifyIntentSemantically(rank: RankFn, text: string): Pr
   // unsupported rather than forced into the first of a set of equals.
   if (second !== undefined && best.combined - second.combined < SEMANTIC_INTENT_MARGIN) return null;
   return best.intent;
+}
+
+/** Which capability a kind of control lets the engine test. */
+const CAPABILITY_INTENT: Partial<Record<CapabilityKind, Intent>> = {
+  search: "search_content",
+  filter: "filter_content",
+  sort: "sort_content",
+  navigation: "navigate",
+  pagination: "navigate",
+  landmark: "locate_content",
+  repeated_content: "locate_content",
+};
+
+/**
+ * Context-aware interpretation (§4): combine the requirement's words with the
+ * capabilities the run has actually observed on the site. When the rules and
+ * the local semantic classifier have both found nothing, a requirement that
+ * clearly names a capability the site was seen to have — a city filter for
+ * "narrow the opportunities to a city", a search box, a sort control — is read
+ * as a way to test that capability. This determines HOW to test, never what the
+ * expected behaviour is: the capability is a fact about the page, the verdict
+ * still rests on what the page does, and the absence of a capability here simply
+ * leaves the requirement for the next step to resolve, never marks it a defect.
+ */
+export function interpretWithDiscovery(
+  discovery: Discovery,
+  text: string,
+): { readonly intent: Intent; readonly capability: DiscoveredCapability } | null {
+  for (const capability of discovery.relevantTo(text, { strict: true })) {
+    const intent = CAPABILITY_INTENT[capability.kind];
+    if (intent !== undefined) return { intent, capability };
+  }
+  return null;
 }
 
 export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
@@ -405,7 +448,21 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           intent = semantic;
           interpretationSource = "semantic";
         } else {
-          await consultModel();
+          //  2b. context-aware local interpretation: if the run has observed a
+          //  capability the requirement clearly names, read it as a way to test
+          //  that capability. Still local — no provider — so it keeps the
+          //  local-first ordering and runs before any external model.
+          const contextual =
+            options.discovery === undefined ? null : interpretWithDiscovery(options.discovery, text);
+          if (contextual !== null) {
+            intent = contextual.intent;
+            interpretationSource = "semantic";
+            proposalNote =
+              `Interpreted from a capability ShipCheck observed on the site: ` +
+              `${contextual.capability.kind.replace("_", " ")} “${contextual.capability.label}”.`;
+          } else {
+            await consultModel();
+          }
         }
       }
       if (intent === null) {
@@ -970,6 +1027,16 @@ async function withTimeout<T>(work: Promise<T>, budgetMs: number): Promise<T> {
 async function observeWithProbe(context: Context): Promise<Observation> {
   const observation = await context.adapter.observe();
   takeOwnership(context.probe, context.policy, observation);
+  // Feed the run's discovery map, but ONLY from a page this attempt owns — an
+  // approved page in the current context. A sign-in, a payment or an off-origin
+  // page is never recorded, so discovery cannot be contaminated by a page the
+  // run does not stand on. Recording never changes this attempt's verdict.
+  if (context.discovery !== undefined && context.probe.ownership === "owned") {
+    context.discovery.observe(observation, {
+      depth: context.trail.length,
+      url: observation.origin,
+    });
+  }
   return observation;
 }
 

@@ -1,5 +1,6 @@
 import {
   Coordinator,
+  Discovery,
   freshPageRunner,
   EventBuffer,
   approvedRunEnvelopeSchema,
@@ -152,6 +153,10 @@ export class RunService {
           })
         : undefined;
 
+    // One website-discovery map for this run, and only this run. Every observed
+    // approved page feeds it, so later cases interpret against the capabilities
+    // the run has actually seen. It is never shared between runs.
+    const discovery = new Discovery();
     const agent = createCaseRunner({
       adapter,
       // A real site may show an address or an order as ordinary page text,
@@ -162,6 +167,7 @@ export class RunService {
       policy,
       requirements: request.requirements as Requirement[],
       origin: request.origin,
+      discovery,
       ...(proposer === undefined ? {} : { proposer }),
     });
 
