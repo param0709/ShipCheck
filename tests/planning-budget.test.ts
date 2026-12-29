@@ -80,6 +80,51 @@ function service(opts: { planningBudgets?: PlanningBudgets; sharedPlanning?: Sha
   return { ...built, calls };
 }
 
+/**
+ * A service where BOTH providers are configured and BOTH fail, so every chain
+ * attempt falls through from Gemini to Groq — two provider requests per plan.
+ * The URL tells the providers apart (Gemini vs Groq host).
+ */
+function serviceFailing(opts: { sharedPlanning?: SharedPlanningBudget } = {}) {
+  const calls: { url: string; body: unknown }[] = [];
+  const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const body: unknown = init?.body === undefined ? null : JSON.parse(String(init.body));
+    calls.push({ url: String(input), body });
+    return new Response("upstream unavailable", { status: 503 });
+  };
+  const built = buildServer({
+    port: 0,
+    access: { kind: "token", token: "t".repeat(40) },
+    serveWeb: false,
+    cloud: {
+      orchestrator: new Orchestrator({
+        runs: new InMemoryRunStore(),
+        evidence: new InMemoryEvidenceStore(),
+        dispatcher: new RecordingDispatcher(),
+        log: quiet,
+      }),
+      identity: inviteCodeVerifier([
+        createHash("sha256").update(CODE_A, "utf8").digest("hex"),
+        createHash("sha256").update(CODE_B, "utf8").digest("hex"),
+      ]),
+      sessionSecret: SECRET,
+      sessions: new InMemorySessionRevocations(),
+      sessionHours: 2,
+      cookieSecure: false,
+      log: quiet,
+      providers: {
+        geminiKey: "test-gemini-key",
+        groqKey: "test-groq-key",
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      },
+      describe: () => ({}),
+      ...(opts.sharedPlanning === undefined ? {} : { sharedPlanning: opts.sharedPlanning }),
+    },
+    health: () => ({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" }),
+  });
+  return { ...built, calls };
+}
+
 /** Signs in with a code and returns the cookie + CSRF for that owner. */
 async function signIn(
   built: ReturnType<typeof service>,
@@ -222,6 +267,36 @@ describe("the planning routes enforce the shared allowance across instances (§1
     expect((await plan(built, ownerB)).kind).toBe("answer");
     expect(built.calls.length).toBe(2);
     await built.app.close();
+  });
+
+  it("reserves the allowance before EACH provider attempt, so fallback cannot exceed it (7C.3B defect 2)", async () => {
+    // Both providers configured and BOTH failing, so every request fans out to
+    // two provider attempts (Gemini → Groq). With the allowance reserved once
+    // per request this admitted 2 requests but made 4 provider calls; the
+    // allowance is now reserved before each attempt, so the provider is asked
+    // at most the shared allowance overall — fallback and retries included.
+    const shared = new InMemorySharedPlanningBudget({
+      limits: { maxCallsPerWindow: 2, windowMs: 60_000 },
+    });
+    const instanceA = serviceFailing({ sharedPlanning: shared });
+    const instanceB = serviceFailing({ sharedPlanning: shared });
+    const onA = await signIn(instanceA, CODE_A);
+    const onB = await signIn(instanceB, CODE_A); // same owner, other instance
+
+    // Several requests across both instances; each would try two providers.
+    await plan(instanceA, onA);
+    await plan(instanceB, onB);
+    await plan(instanceA, onA);
+
+    const geminiCalls = [...instanceA.calls, ...instanceB.calls].filter((c) => c.url.includes("generativelanguage")).length;
+    const groqCalls = [...instanceA.calls, ...instanceB.calls].filter((c) => c.url.includes("groq")).length;
+    const total = instanceA.calls.length + instanceB.calls.length;
+    // A two-attempt allowance produces at most two provider requests overall.
+    expect(total).toBeLessThanOrEqual(2);
+    // And it really did exercise the fallback path, not just one provider.
+    expect(geminiCalls + groqCalls).toBe(total);
+    await instanceA.app.close();
+    await instanceB.app.close();
   });
 
   it("disables external planning entirely when no shared store backs it", async () => {

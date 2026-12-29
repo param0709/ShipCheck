@@ -30,6 +30,20 @@ const PAGES = new Set([
   "journey-about",
   "journey-help",
   "stuck",
+  // 7C.3B: verdict-integrity fixtures. Each listing opens a role detail that
+  // either shows a salary value, omits it, or shows the label with no value;
+  // plus a listing that opens the wrong page (an About page that happens to
+  // mention a salary) and a navigation-only flow with no required content.
+  "vr-jobs-full",
+  "vr-jobs-missing",
+  "vr-jobs-empty",
+  "vr-jobs-wrong",
+  "vr-role-full",
+  "vr-role-missing",
+  "vr-role-empty",
+  "vr-about",
+  "vr-nav-home",
+  "vr-nav-positions",
 ]);
 
 createServer(async (request, response) => {

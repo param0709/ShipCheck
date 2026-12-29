@@ -351,12 +351,19 @@ export function revealedBy(text: string): string | null {
     break;
   }
   if (found === undefined || found === "") return null;
+  // Where the fields were flattened without sentence breaks, the capture can
+  // run on into the next clause. Cut it at an embedded reveal verb — a new
+  // "shows"/"lists" begins a new clause — and cap it to a short noun phrase,
+  // so "salary A role's detail shows its salary" becomes "salary".
+  found = (found.split(/\b(?:shows?|displays?|lists?|reveals?|contains?|includes?)\b/iu)[0] ?? found).trim();
+  found = found.split(/\s+/u).slice(0, 5).join(" ");
   // Strip a trailing clause that points back at the subject rather than
   // naming something on the page: "the salary range for that role".
-  return found
+  const cleaned = found
     .replace(/\s+(?:for|of|on|in|about) (?:that|this|the) [\w'’ -]+$/iu, "")
     .replace(/[’'][a-z]+$/iu, "")
     .trim();
+  return cleaned === "" ? null : cleaned;
 }
 
 /* ----------------------------------------------------------------------- */

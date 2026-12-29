@@ -193,11 +193,12 @@ never acted on — it is never permission to take an otherwise prohibited action
 **Budget cannot be reset through the HTTP planning paths — authoritative or off.**
 External planning on the stateful service (`/api/intent`, `/api/assistant` in the
 agent routes) runs only when a shared store can enforce the owner's allowance
-across every instance. In a cloud deployment that store is Firestore: before each
-external planning call the route reserves one call in a per-owner document, inside
-a transaction, so a request landing on a second instance draws on the same
-allowance rather than a fresh one, and when the window allowance is spent the route
-degrades to local interpretation. A deployment started without that shared store
+across every instance. In a cloud deployment that store is Firestore: one call is
+reserved in a per-owner document, inside a transaction, before **each** provider
+attempt — the fallback from one provider to the next, and any retry, included — so
+the number of provider requests can never exceed the owner's allowance even when a
+request fans out across providers or lands on a second instance, and when the
+window allowance is spent the route degrades to local interpretation. A deployment started without that shared store
 disables external planning on these routes entirely and stays local-first, because
 a per-instance in-memory counter cannot bound spend across instances. The hosted
 browser-demo functions in `api/` are stateless serverless handlers that cannot

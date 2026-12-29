@@ -1687,6 +1687,60 @@ function discoveredResultControl(context: Context, observation: Observation): st
   return null;
 }
 
+/** A digit or a currency/percent mark — the shape of a figure a value carries. */
+function hasFigure(text: string): boolean {
+  return /[0-9]/u.test(text) || /[$£€₹¥₩₽%]/u.test(text);
+}
+
+/**
+ * Whatever is left of a line once the named thing and the words that join a
+ * label to its value are taken out. "Salary: £95,000" leaves "£95,000";
+ * "Salary" on its own leaves nothing.
+ */
+function remainderAfter(line: string, term: string): string {
+  const wanted = term.toLowerCase().trim();
+  const singular = wanted.endsWith("s") ? wanted.slice(0, -1) : wanted;
+  let rest = line;
+  for (const form of new Set([wanted, singular, `${singular}s`])) {
+    if (form.length < 2) continue;
+    rest = rest.replace(new RegExp(form.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu"), " ");
+  }
+  return rest.replace(/[\s:：.,;–—-]+/gu, " ").trim();
+}
+
+/**
+ * Whether the required destination content is observably present as a VALUE,
+ * not merely as a label. "Opening a role shows its salary" is satisfied only
+ * when a salary figure is on the page — a "Salary" heading or an empty field
+ * does not prove a value exists. The reader is deliberately generic: it reads
+ * the page's own content lines (headings and control names are already
+ * excluded by contentLines), finds where the reveal is named, and asks whether
+ * a value sits with it — on the same line, or on the line that follows it, as a
+ * label/value pair renders. No reveal-specific or fixture-specific knowledge.
+ */
+function revealValuePresent(observation: Observation, reveal: string): boolean {
+  const lines = [
+    ...contentLines(observation),
+    ...(observation.cards ?? []).flatMap((card) =>
+      [card.name, card.priceText ?? ""].filter((part) => part.trim() !== ""),
+    ),
+    ...(observation.repeatedGroups ?? []).flat(),
+    ...(observation.messages ?? []),
+  ].map((line) => line.trim());
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line === undefined || !mentions(line, reveal)) continue;
+    const remainder = remainderAfter(line, reveal);
+    // Same line: a figure, or any substantive value beside the label.
+    if (remainder !== "" && (hasFigure(remainder) || /[a-z0-9]{2,}/iu.test(remainder))) return true;
+    // Label on its own line: the value renders on the next line. Require a
+    // figure there so the next field's label is not mistaken for the value.
+    const next = lines[index + 1];
+    if (remainder === "" && next !== undefined && hasFigure(next)) return true;
+  }
+  return false;
+}
+
 async function runNavigate(context: Context): Promise<AttemptResult> {
   const subject = subjectFor(context);
   if (subject === null) {
@@ -1726,13 +1780,19 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   // taken. "Opening a role shows the salary range" names two things, and a
   // panel that opens in place shows the second without the address moving at
   // all, so arrival is judged on either.
-  const reveals = revealedBy(context.text) ?? revealedBy(context.requirement.expected);
+  // Read the reveal from the requirement's own clauses, not the flattened
+  // concatenation of every field, so the object cannot run on across a
+  // sentence boundary that the join erased.
+  const reveals = revealedBy(context.requirement.text) ?? revealedBy(context.requirement.expected);
   // Where a specific result was opened, "arrived" is judged against that
   // item's own name — the generic word "course" is on every row — and the
   // thing the requirement says the detail should show.
   const opensSubject = opened ?? subject;
-  const matches = (text: string): boolean =>
-    mentions(text, opensSubject) || (reveals !== null && mentions(text, reveals));
+  // Arrival is about reaching the destination the requirement names, judged on
+  // the subject ALONE. The content the requirement says the destination should
+  // then show is verified separately below: a page that happens to mention a
+  // salary is not the role page, and a figure cannot stand in for arriving.
+  const matches = (text: string): boolean => mentions(text, opensSubject);
   const movedAddress = after.origin !== before.origin;
   // An address that moved is not an arrival: the destination has to be the one
   // the requirement names. A query parameter the site added to the same page,
@@ -1744,10 +1804,27 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
   );
   const newContent = contentLines(after).filter((line) => !beforeItems.includes(line));
   const contentAbout = newContent.some((line) => matches(line));
+  // Opening a listed result in place (no address change) reveals its detail
+  // region on the same page. Its title often already showed in the list, so
+  // the honest arrival signal is structural: pressing the opener brought a
+  // detail's worth of new content onto the page. This says nothing about WHAT
+  // the detail shows, so it is allowed only where the requirement also names
+  // the content to show — the value is then checked independently below, and
+  // must be present for the verdict to pass. It never helps a plain
+  // navigation-only requirement, which must reach its page by other evidence.
+  const detailOpenedInPlace = reveals !== null && after.origin === before.origin && newContent.length > 0;
   // Same-page and single-page sites arrive without the address moving at all,
   // so a title, a heading or content about the destination counts as much as
   // an address does.
-  const arrived = addressAbout || movedTitle || newHeading || contentAbout;
+  const arrived = addressAbout || movedTitle || newHeading || contentAbout || detailOpenedInPlace;
+  // Where the requirement also names content the destination must show, that
+  // content is established independently, from the destination's own observed
+  // value — never inferred from arriving. A label or heading alone is not a
+  // value (contentLines already drops headings and control names).
+  const contentVerified = reveals === null || revealValuePresent(after, reveals);
+  // The verdict needs BOTH when both are required: reaching the page AND the
+  // page showing the required value. Either one alone is not the requirement.
+  const satisfied = arrived && contentVerified;
   // A moved address that did not arrive is a non-arrival, fragment or not: the
   // engine now presses the control that best matches the subject, so pressing
   // the wrong thing is no longer the likely cause. Where the fragment did
@@ -1776,16 +1853,21 @@ async function runNavigate(context: Context): Promise<AttemptResult> {
       : `opening “${opensSubject}” arrives at that page`,
     wentElsewhere
       ? `the address moved to ${sanitiseUrl(after.origin)}, which is not “${opensSubject}”`
-      : addressAbout
-        ? `the address moved to ${sanitiseUrl(after.origin)}`
-        : movedTitle
-          ? `the page is now titled “${after.pageState}”`
-          : newHeading
-            ? `a detail for “${opensSubject}” appeared`
-            : arrived
-              ? `content about “${opensSubject}”${reveal} appeared`
-              : `the page did not change`,
-    arrived,
+      : // Reached the destination, but the required value is not shown there:
+        // the arrival is real, the content is missing, so the requirement is
+        // not met. Said plainly so a clean-state replay can confirm it.
+        arrived && !contentVerified
+        ? `“${opensSubject}” opened but no ${reveals ?? "required detail"} value was shown there`
+        : addressAbout
+          ? `the address moved to ${sanitiseUrl(after.origin)}${reveal}`
+          : movedTitle
+            ? `the page is now titled “${after.pageState}”${reveal}`
+            : newHeading
+              ? `a detail for “${opensSubject}” appeared${reveal}`
+              : satisfied
+                ? `content about “${opensSubject}”${reveal} appeared`
+                : `the page did not change`,
+    satisfied,
     after,
   );
 }

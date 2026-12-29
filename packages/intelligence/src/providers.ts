@@ -77,6 +77,15 @@ export interface ProviderConsent {
    * well as wherever the proposer is built.
    */
   readonly consent?: boolean;
+  /**
+   * An authoritative, cross-instance allowance consulted before EVERY provider
+   * attempt — each fallback and each retry included, not once per request.
+   * It returns true when this attempt may be made, false when the account's
+   * shared allowance is spent, in which case the chain stops without sending.
+   * Absent means no shared ceiling is enforced on this path (the local
+   * per-request budget still applies).
+   */
+  readonly reserveExternalCall?: () => Promise<boolean>;
 }
 
 /** Any bounded piece of work for a provider: what it is told, and what it is given. */
@@ -224,6 +233,16 @@ export function createProviderTextChain(
         [groqKey, "groq", askGroq],
       ] as const) {
         if (key === "") continue;
+        // The authoritative shared allowance is reserved before EACH attempt —
+        // this provider, the next one on fallback, and any retry — so the
+        // number of provider requests can never exceed the account's allowance,
+        // even across separate service instances. A spent allowance is not
+        // transient, so the chain stops deterministically, exactly as a spent
+        // local budget does below.
+        if (consent.reserveExternalCall !== undefined && !(await consent.reserveExternalCall())) {
+          reasons.push("The shared planning allowance for this account is spent, so nothing further was sent.");
+          break;
+        }
         // The budget is checked before the request leaves the machine. Every
         // attempt is counted — a success, a fallback, a failure or a timeout —
         // so a reservation is settled on every path out of the try.

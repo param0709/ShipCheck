@@ -125,23 +125,14 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   const planningBudgets = options.planningBudgets ?? new PlanningBudgets();
   // External planning on the HTTP paths is authoritative-or-off: it runs only
   // when a shared store (Firestore in production) can enforce the owner's
-  // allowance across every instance. Reserves one call against that store and
-  // reports whether the route may make an external call now.
-  const mayPlanExternally = async (ownerId: string): Promise<boolean> => {
-    if (options.sharedPlanning === undefined) return false;
-    return options.sharedPlanning.reserveCall(ownerId);
-  };
+  // allowance across every instance. The allowance is reserved before each
+  // provider attempt inside the chain, so the provider-request count can never
+  // exceed it, even across instances and through Gemini/Groq fallback.
   const planningDisabled: ModelAnswer = {
     kind: "unavailable",
     reason:
       "External planning is not enabled on this path because a shared allowance cannot be enforced here, " +
       "so interpretation stays local. ShipCheck interprets the requirement from its own rules and local model.",
-  };
-  const planningSpent: ModelAnswer = {
-    kind: "unavailable",
-    reason:
-      "This owner's external-planning allowance for the current window is spent, so interpretation stays local. " +
-      "Issuing more requests does not restore it.",
   };
 
   /** The session on this request, or null. Never trusts a header alone. */
@@ -500,21 +491,23 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       });
       return;
     }
-    // Authoritative, shared allowance first: reserve one external call against a
-    // store every instance shares. When no such store backs this deployment the
-    // call is refused and interpretation stays local; when the owner's window
-    // allowance is spent it is refused too — and issuing more requests, from any
-    // instance, cannot reset it.
-    if (options.sharedPlanning === undefined) {
+    // When no shared store backs this deployment, external planning cannot be
+    // enforced across instances, so it is disabled and interpretation stays
+    // local. Where a store does back it, the allowance is reserved before EACH
+    // provider attempt inside the chain (fallback and retries included), so the
+    // number of provider requests can never exceed the owner's allowance,
+    // across instances; issuing more requests cannot reset it.
+    const sharedForIntent = options.sharedPlanning;
+    if (sharedForIntent === undefined) {
       await reply.send(planningDisabled);
       return;
     }
-    if (!(await mayPlanExternally(ownerId))) {
-      await reply.send(planningSpent);
-      return;
-    }
     // The owner's per-request token ceiling is still applied to the call itself.
-    const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
+    const chain = createProviderTextChain(
+      options.providers,
+      { consent: true, reserveExternalCall: () => sharedForIntent.reserveCall(ownerId) },
+      planningBudgets.for(ownerId),
+    );
     const answer = await chain.ask({
       instruction: PROPOSAL_INSTRUCTION,
       prompt: buildIntentPrompt(parsed),
@@ -546,19 +539,20 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       return;
     }
     // Same owner, same shared allowance as /api/intent: the assistant and the
-    // planner draw on one authoritative store, so neither route can be used to
-    // top the other back up, and neither runs externally where the allowance
-    // cannot be enforced across instances. A refused call falls back to the
-    // records alone.
-    if (options.sharedPlanning === undefined) {
+    // planner draw on one authoritative store, reserved before each provider
+    // attempt, so neither route can be used to top the other back up, and
+    // neither runs externally where the allowance cannot be enforced across
+    // instances. A refused call falls back to the records alone.
+    const sharedForAssistant = options.sharedPlanning;
+    if (sharedForAssistant === undefined) {
       await reply.send(planningDisabled);
       return;
     }
-    if (!(await mayPlanExternally(ownerId))) {
-      await reply.send(planningSpent);
-      return;
-    }
-    const chain = createProviderTextChain(options.providers, { consent: true }, planningBudgets.for(ownerId));
+    const chain = createProviderTextChain(
+      options.providers,
+      { consent: true, reserveExternalCall: () => sharedForAssistant.reserveCall(ownerId) },
+      planningBudgets.for(ownerId),
+    );
     const answer = await chain.ask({
       instruction: ASSISTANT_INSTRUCTION,
       prompt: buildAssistantPrompt(parsed),
