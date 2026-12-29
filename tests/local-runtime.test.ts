@@ -18,10 +18,35 @@ async function agent() {
 }
 
 describe("telling the local app from the hosted site", () => {
-  it("never asks for an agent on a public host", async () => {
-    const request = vi.fn();
-    expect(await detectRuntime("shipcheck-woad.vercel.app", "anything", request)).toBe("hosted");
-    expect(request).not.toHaveBeenCalled();
+  /**
+   * A hosted page is no longer necessarily a page with nothing behind it: the
+   * cloud service serves the same bundle and does run tests. So the page asks
+   * its own server what it is, and a static host — which answers with the page
+   * itself rather than JSON — is still "hosted" and still offers no agent.
+   */
+  it("asks its own server what it is, and treats a static host as hosted", async () => {
+    const page = vi.fn(async () => new Response("<!doctype html>")) as unknown as typeof fetch;
+    expect(await detectRuntime("shipcheck-woad.vercel.app", "anything", page)).toBe("hosted");
+    expect(page).toHaveBeenCalledWith("/api/health");
+  });
+
+  it("reports the cloud runtime, and whether this person is signed in", async () => {
+    const health = JSON.stringify({ status: "ok", service: "shipcheck-cloud", runtime: "cloud" });
+    const signedIn = (async (input: string) =>
+      input === "/api/health"
+        ? new Response(health, { headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify({ signedIn: true }), {
+            headers: { "content-type": "application/json" },
+          })) as unknown as typeof fetch;
+    expect(await detectRuntime("shipcheck.example", null, signedIn)).toBe("cloud");
+
+    const signedOut = (async (input: string) =>
+      input === "/api/health"
+        ? new Response(health, { headers: { "content-type": "application/json" } })
+        : new Response(JSON.stringify({ error: "sign_in_required" }), { status: 401 })) as unknown as typeof fetch;
+    // No capability, no local agent and no session: the person signs in. A run
+    // id or a shared token would never do instead.
+    expect(await detectRuntime("shipcheck.example", null, signedOut)).toBe("signin");
   });
 
   it("treats a loopback static server as hosted", async () => {

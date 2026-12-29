@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { LaunchCapability, isLoopbackOrigin, matchesToken } from "./session.js";
 import { RunService, startRunSchema } from "./run-service.js";
+import { registerCloudRoutes, type CloudRouteOptions } from "./cloud/routes.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const WEB_DIST = resolve(here, "../../web/dist");
@@ -36,6 +37,15 @@ export interface ServerOptions {
   readonly access?: AccessMode;
   /** Whether the built web page is served alongside the API. */
   readonly serveWeb?: boolean;
+  /**
+   * Cloud orchestration. When this is given, the service also serves the
+   * browser pathway: a person signs in, gets an HttpOnly session cookie and
+   * owns the runs they submit. The bearer token keeps guarding the internal
+   * routes, and never reaches a browser.
+   */
+  readonly cloud?: CloudRouteOptions;
+  /** What the health endpoint should report about this deployment. */
+  readonly health?: () => Record<string, unknown>;
 }
 
 export function buildServer(input: number | ServerOptions): LocalServer {
@@ -79,6 +89,23 @@ export function buildServer(input: number | ServerOptions): LocalServer {
     // else needs the token, and a service with no token configured refuses
     // every one of those routes rather than serving them to anyone.
     if (open) return;
+
+    if (options.cloud !== undefined) {
+      // The browser pathway. These routes check the person's own session and
+      // their ownership of the run themselves; the shared token plays no part
+      // in them and never goes near a page.
+      const url = request.url;
+      const browserRoute =
+        url.startsWith("/api/auth/") ||
+        url.startsWith("/api/cloud/") ||
+        url === "/api/intent" ||
+        url === "/api/assistant";
+      if (browserRoute) return;
+      // The page itself has to load before anyone can sign in. The deployment
+      // is still private: Cloud Run's own IAM decides who reaches this service
+      // at all, and nothing here grants access to a run.
+      if (!url.startsWith("/api/")) return;
+    }
     if (serviceToken === undefined) {
       await reply.code(503).send({ error: "service_not_configured" });
       return;
@@ -103,32 +130,54 @@ export function buildServer(input: number | ServerOptions): LocalServer {
     return { status: "ready" };
   });
 
-  app.get("/api/health", async () => ({
-    status: "ok",
-    service: "shipcheck-local",
-    node: process.version,
-    release: "mvp",
-    implemented: [
-      "workspace",
-      "contracts",
-      "local server",
-      "intake",
-      "planner",
-      "runner",
-      "execution",
-      "results",
-      "assistant",
-      "pdf",
-    ],
-    // Known limits of this build, not work in progress.
-    limits: ["one run at a time", "e-commerce only", "no project is stored"],
-  }));
+  // The canonical health endpoint. It describes the runtime this process
+  // really is, what it can really do and where it really keeps things — a
+  // page reads it to decide whether it is talking to a desktop agent or to the
+  // cloud service, so it must never describe the other one.
+  app.get("/api/health", async () => {
+    if (options.health !== undefined) return options.health();
+    return {
+      status: "ok",
+      service: "shipcheck-local",
+      runtime: "desktop",
+      node: process.version,
+      implemented: [
+        "workspace",
+        "contracts",
+        "local server",
+        "intake",
+        "planner",
+        "runner",
+        "execution",
+        "results",
+        "assistant",
+        "pdf",
+      ],
+      storage: { runs: "this process", evidence: "this process" },
+      // Known limits of this build, not work in progress.
+      limits: [
+        "one run at a time on this machine",
+        "runs are not stored once this process stops",
+      ],
+    };
+  });
 
   /** Answers only a tab that holds this launch's capability; the guard above decides. */
   app.get("/api/session", async () => ({ connected: true }));
 
   /** Starts the one run this machine may have going. */
   app.post("/api/run", async (request, reply) => {
+    if (options.cloud !== undefined) {
+      // The cloud service orchestrates runs; it does not carry them out. If it
+      // started a browser of its own, a run would die with the instance and
+      // nothing would be isolated per customer. Refusing is the honest answer,
+      // even to a caller holding the service token.
+      await reply.code(409).send({
+        error: "local_execution_disabled",
+        detail: "This deployment dispatches runs to an isolated worker. Use POST /api/cloud/runs.",
+      });
+      return;
+    }
     const parsed = startRunSchema.safeParse(request.body);
     if (!parsed.success) {
       await reply.code(400).send({ error: "invalid_run_request", detail: parsed.error.issues[0]?.message ?? "" });
@@ -165,6 +214,8 @@ export function buildServer(input: number | ServerOptions): LocalServer {
       return;
     }
   });
+
+  if (options.cloud !== undefined) registerCloudRoutes(app, options.cloud);
 
   if (options.serveWeb !== false) {
     app.register(fastifyStatic, { root: WEB_DIST, wildcard: false });

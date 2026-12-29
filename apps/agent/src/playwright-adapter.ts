@@ -20,7 +20,95 @@ import {
   type Viewport,
 } from "@shipcheck/core";
 
+import { checkDestinationShape } from "./cloud/destination.js";
+
 const CREDENTIAL_FIELD = /password|otp|one-time/i;
+
+/**
+ * Chromium arguments this adapter will not accept. Each of them takes away a
+ * protection that the browser gives us against the site under test, which is
+ * untrusted by definition. A run configured with one of these is refused
+ * rather than quietly run with less isolation than it claims.
+ */
+const UNSAFE_ARGS = [
+  "--no-sandbox",
+  "--disable-setuid-sandbox",
+  "--disable-web-security",
+  "--allow-running-insecure-content",
+  "--disable-site-isolation-trials",
+  "--disable-features=IsolateOrigins",
+  "--ignore-certificate-errors",
+  "--remote-debugging-port",
+  "--remote-debugging-address",
+  "--user-data-dir",
+];
+
+/**
+ * The sandbox is on unless a deployment has said, in so many words, that it
+ * must be off — which is the case for a build container that runs as uid 0 and
+ * cannot use it. There is no silent fallback: an unsafe argument without this
+ * acknowledgement stops the run.
+ */
+/**
+ * Splits the configured arguments, keeping a quoted value whole. Chromium has
+ * arguments whose value contains a space — a host resolver rule, for one — and
+ * cutting those in half would pass it nonsense.
+ */
+export function splitBrowserArgs(raw: string): readonly string[] {
+  const args: string[] = [];
+  let current = "";
+  let quote: '"' | "'" | null = null;
+  for (const character of raw) {
+    if (quote !== null) {
+      if (character === quote) quote = null;
+      else current += character;
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+      continue;
+    }
+    if (character === " ") {
+      if (current !== "") args.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (current !== "") args.push(current);
+  return args;
+}
+
+export function browserArguments(
+  raw: string,
+  acknowledgedUnsandboxed: boolean,
+): { readonly args: readonly string[]; readonly sandbox: boolean; readonly refusal: string | null } {
+  const args = splitBrowserArgs(raw);
+  const unsafe = args.filter((arg) => UNSAFE_ARGS.some((bad) => arg === bad || arg.startsWith(`${bad}=`)));
+  const disablesSandbox = unsafe.some(
+    (arg) => arg.startsWith("--no-sandbox") || arg.startsWith("--disable-setuid-sandbox"),
+  );
+  const others = unsafe.filter(
+    (arg) => !arg.startsWith("--no-sandbox") && !arg.startsWith("--disable-setuid-sandbox"),
+  );
+  if (others.length > 0) {
+    return {
+      args,
+      sandbox: true,
+      refusal: `These browser arguments take away protections ShipCheck relies on, so the run was refused: ${others.join(", ")}.`,
+    };
+  }
+  if (disablesSandbox && !acknowledgedUnsandboxed) {
+    return {
+      args,
+      sandbox: true,
+      refusal:
+        "This run asked for Chromium without its sandbox. That is only allowed where the deployment " +
+        "has set SHIPCHECK_ALLOW_UNSANDBOXED=true and accepted that the platform is then the only boundary.",
+    };
+  }
+  return { args, sandbox: !disablesSandbox, refusal: null };
+}
 
 /**
  * Anything that can hold what a person typed or chose. Checkboxes and radios
@@ -63,6 +151,8 @@ export class PlaywrightAdapter implements BrowserAdapter {
   #page: Page | null = null;
   #profileDir: string | null = null;
   #viewport: Viewport = "desktop";
+  /** Whether Chromium's own sandbox is on, for honest reporting. */
+  #sandboxed = true;
 
   constructor(
     policy: ActionPolicy,
@@ -74,6 +164,11 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // container never reaches for a channel it does not have.
     const named = options.channel ?? process.env["SHIPCHECK_BROWSER_CHANNEL"] ?? "chrome";
     this.#channel = named.trim() === "" || named.trim() === "chromium" ? undefined : named.trim();
+  }
+
+  /** Whether this browser is running with Chromium's own sandbox. */
+  get sandboxed(): boolean {
+    return this.#sandboxed;
   }
 
   /** Visible for tests that supply their own page. */
@@ -90,21 +185,63 @@ export class PlaywrightAdapter implements BrowserAdapter {
   async open(origin: string, viewport: Viewport): Promise<void> {
     const refusal = checkOrigin(this.#policy, origin);
     if (refusal !== null) throw new Error(refusal.detail);
+    // A destination that is private, link-local, loopback or internal is
+    // refused before a browser is even started. A local site is tested by the
+    // local app, which is allowed to reach the machine it runs on.
+    if (process.env["SHIPCHECK_CLOUD_DESTINATIONS"] === "true") {
+      const unsafe = checkDestinationShape(origin);
+      if (unsafe !== null) throw new Error(unsafe.detail);
+    }
 
     if (this.#page === null) {
       // A container's writable space is not always the system temp directory,
       // so the runtime may name it. Everything written here is thrown away
       // with the run.
       this.#profileDir = await mkdtemp(join(scratchDir(), "shipcheck-profile-"));
-      const extraArgs = (process.env["SHIPCHECK_BROWSER_ARGS"] ?? "").split(" ").filter((arg) => arg !== "");
+      const chosen = browserArguments(
+        process.env["SHIPCHECK_BROWSER_ARGS"] ?? "",
+        process.env["SHIPCHECK_ALLOW_UNSANDBOXED"] === "true",
+      );
+      if (chosen.refusal !== null) throw new Error(chosen.refusal);
+      this.#sandboxed = chosen.sandbox;
       this.#browser = await chromium.launch({
         ...(this.#channel === undefined ? {} : { channel: this.#channel }),
         headless: this.#headless,
-        ...(extraArgs.length === 0 ? {} : { args: extraArgs }),
+        // Said explicitly, so that it is a decision rather than a default that
+        // could change under us.
+        chromiumSandbox: chosen.sandbox,
+        ...(chosen.args.length === 0 ? {} : { args: [...chosen.args] }),
       });
       const context = await this.#browser.newContext({
-        // A clean context every run: no cookie, no storage, no history.
+        // A clean context every run: no cookie, no storage, no history, and
+        // nothing carried over from whoever was tested before.
         viewport: VIEWPORT_SIZES[viewport],
+      });
+      // Defence in depth, not a boundary on its own: every request the page
+      // makes — the document, its subresources, its redirects, its background
+      // fetches — is checked against the destination policy, so a page cannot
+      // reach the metadata endpoint or a private address through the browser.
+      // The network itself must also be restricted; the runbook says how.
+      const cloudDestinations = process.env["SHIPCHECK_CLOUD_DESTINATIONS"] === "true";
+      await context.route("**/*", async (route) => {
+        if (!cloudDestinations) {
+          // A desktop run tests a site on the person's own machine or network,
+          // which is exactly what a cloud run may not do. The filter below is
+          // the cloud policy, so it applies to cloud runs.
+          await route.continue();
+          return;
+        }
+        const target = route.request().url();
+        if (target.startsWith("data:") || target.startsWith("blob:") || target === "about:blank") {
+          await route.continue();
+          return;
+        }
+        const refusal = checkDestinationShape(target);
+        if (refusal !== null) {
+          await route.abort("blockedbyclient");
+          return;
+        }
+        await route.continue();
       });
       this.#page = await context.newPage();
     }

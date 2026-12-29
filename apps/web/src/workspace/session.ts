@@ -77,6 +77,12 @@ export interface SessionState {
    * written to storage.
    */
   readonly aiConsent: boolean;
+  /**
+   * The cloud run this page is following, if it is following one it did not
+   * start — after a reload, or in a second tab. Nothing about its progress is
+   * held here: the run itself is the record.
+   */
+  readonly cloudRunId: string | null;
 
   /** Opens a clean session for this mode, or keeps the one already open in it. */
   enter: (mode: "demo" | "external") => void;
@@ -98,6 +104,14 @@ export interface SessionState {
   setFocus: (focus: SessionState["focus"]) => void;
   setAiConsent: (allowed: boolean) => void;
   approve: () => void;
+  /** Picks up a run that is already going in the cloud, with its own plan. */
+  resumeCloudRun: (input: {
+    readonly runId: string;
+    readonly origin: string;
+    readonly envelope: ApprovedRunEnvelope;
+    readonly cases: readonly TestCase[];
+    readonly requirements: readonly Requirement[];
+  }) => void;
   finishRun: (snapshot: RunSnapshot) => void;
   /** Reopens the plan for a fresh approval of a narrower scope. */
   rerun: (scope: RerunScope, ids?: readonly string[]) => boolean;
@@ -146,6 +160,7 @@ function base(mode: "demo" | "external"): SessionData {
     assistantOpen: false,
     focus: null,
     aiConsent: false,
+    cloudRunId: null,
   };
 }
 
@@ -334,7 +349,26 @@ export const useSession = create<SessionState>((set, get) => ({
       caseTimeLimitMs: BUDGET.caseTimeLimitMs,
       runTimeLimitMs: BUDGET.runTimeLimitMs,
     });
-    set({ envelope, revision, snapshot: null, step: 6 });
+    set({ envelope, revision, snapshot: null, step: 6, cloudRunId: null });
+  },
+
+  resumeCloudRun: (input) => {
+    const state = get();
+    set({
+      mode: state.mode,
+      cloudRunId: input.runId,
+      url: input.origin,
+      projectName: state.projectName === "" ? input.envelope.projectId : state.projectName,
+      authorised: true,
+      requirements: input.requirements,
+      cases: input.cases,
+      envelope: input.envelope,
+      revision: input.envelope.revision,
+      snapshot: null,
+      report: null,
+      outcomes: [],
+      step: 6,
+    });
   },
 
   /**

@@ -1,8 +1,10 @@
-import { RunService } from "./run-service.js";
+import { RunService, type RunWindow } from "./run-service.js";
 import { fileJobSource, fileResultSink, workerJobSchema, type JobSource, type ResultSink } from "./worker-io.js";
 import { ConfigError, readEnv, workerEnvSchema } from "./container-config.js";
 import { createLogger, type Logger } from "./logging.js";
 import { checkModelAssets } from "./model-assets.js";
+import { buildWorkerServices } from "./cloud/wiring.js";
+import { runCloudJob } from "./cloud/cloud-worker.js";
 
 /**
  * Exit codes, chosen so an orchestrator can tell the two kinds of failure
@@ -42,6 +44,13 @@ export async function runJob(options: {
   readonly service?: RunService;
   readonly pollMs?: number;
   readonly includeEvidence?: boolean;
+  /**
+   * Called on every poll while the run is going, with the engine's own window
+   * of events and progress. A cloud worker uses this to publish durable
+   * progress and to notice that somebody asked the run to stop; answering
+   * "cancel" winds the run down exactly as a signal would.
+   */
+  readonly onPoll?: (window: RunWindow) => Promise<"continue" | "cancel">;
 }): Promise<WorkerOutcome> {
   const { source, sink, log } = options;
   const startedAt = Date.now();
@@ -102,7 +111,18 @@ export async function runJob(options: {
     while (window.snapshot === null && window.error === null && !cancelled) {
       await new Promise((resolve) => setTimeout(resolve, poll));
       window = service.since(window.nextSequence);
+      if (options.onPoll !== undefined) {
+        const verdict = await options.onPoll(window);
+        if (verdict === "cancel" && !cancelled) {
+          // A durable cancellation is as binding as a signal from the platform.
+          jobLog.info("a cancellation was requested while the job was running");
+          cancelled = true;
+          await service.stop().catch(() => undefined);
+        }
+      }
     }
+    // One last publication, so the final events are not lost behind the poll.
+    if (options.onPoll !== undefined) await options.onPoll(window).catch(() => "continue");
 
     if (cancelled && window.snapshot === null) {
       jobLog.warn("the job was stopped before it finished");
@@ -234,6 +254,35 @@ export async function main(): Promise<number> {
     component: "worker",
     ...(env.SHIPCHECK_JOB_ID === undefined ? {} : { workerJobId: env.SHIPCHECK_JOB_ID }),
   });
+  // Cloud mode: a Cloud Run Job execution is handed one opaque run id and
+  // nothing else. It claims that run, reads only that run's request and
+  // publishes its progress and outcome where the service can see them. The
+  // file and stream modes below are untouched.
+  const runId = env.SHIPCHECK_RUN_ID;
+  if (runId !== undefined) {
+    const model = checkModelAssets(env.SHIPCHECK_MODEL_PATH);
+    if (model.problems.length > 0) {
+      log.error("the ranking model is not usable", {
+        modelPath: env.SHIPCHECK_MODEL_PATH,
+        problems: model.problems,
+      });
+      return EXIT.configuration;
+    }
+    const services = await buildWorkerServices(env, log);
+    if (services === null) {
+      log.error("cloud mode needs a Google Cloud project, a database and a bucket");
+      return EXIT.configuration;
+    }
+    const outcome = await runCloudJob(runId, {
+      runs: services.runs,
+      evidence: services.evidence,
+      log,
+      includeEvidence: env.SHIPCHECK_EVIDENCE_TRUST === "trusted",
+    });
+    log.info("cloud job finished", { runId: outcome.runId, state: outcome.state, code: outcome.code });
+    return outcome.code;
+  }
+
   // The image carries the model: a job that cannot find it would rank by
   // keyword and report its findings as though a model had run. That is not a
   // job this worker will take.

@@ -1,4 +1,4 @@
-import type { ProposalCall, ProposalReply, ProposalTransport } from "./proposer.js";
+import type { ProposalReply, ProposalTransport } from "./proposer.js";
 
 /**
  * Talking to a model provider from a machine that holds the keys.
@@ -72,74 +72,112 @@ export interface ProviderConsent {
   readonly consent?: boolean;
 }
 
-export function createProviderProposalTransport(
+/** Any bounded piece of work for a provider: what it is told, and what it is given. */
+export interface ModelTask {
+  readonly instruction: string;
+  readonly prompt: string;
+  /** How long an answer may be. A proposal needs far less than an explanation. */
+  readonly maxOutputTokens?: number;
+  /** Whether the answer must be JSON. A proposal is; prose is not. */
+  readonly json?: boolean;
+}
+
+export type ChainReply =
+  | { readonly kind: "text"; readonly text: string; readonly provider: "gemini" | "groq"; readonly model: string }
+  | { readonly kind: "unavailable"; readonly reason: string };
+
+export interface ProviderTextChain {
+  ask(task: ModelTask, signal?: AbortSignal): Promise<ChainReply>;
+  /** Which providers are configured, for honest health reporting. */
+  readonly providers: readonly ("gemini" | "groq")[];
+}
+
+/**
+ * The two providers, in order, for any bounded task. One implementation of the
+ * HTTP calls, the timeouts and the failure sentences, used by the engine's
+ * intent planning and by the service's own model routes alike.
+ *
+ * Consent is checked here, at the boundary itself, as well as wherever a
+ * proposer is built: without it nothing leaves the machine, whatever keys it
+ * holds.
+ */
+export function createProviderTextChain(
   config: ProviderChainConfig,
   consent: ProviderConsent = {},
-): ProposalTransport {
+): ProviderTextChain {
   const fetchImpl = config.fetchImpl ?? fetch;
   const geminiKey = config.geminiKey?.trim() ?? "";
   const groqKey = config.groqKey?.trim() ?? "";
-
-  const askGemini = async (call: ProposalCall, signal: AbortSignal): Promise<ProposalReply> => {
-    const model = config.geminiModel?.trim() === "" || config.geminiModel === undefined
+  const geminiModel =
+    config.geminiModel?.trim() === "" || config.geminiModel === undefined
       ? DEFAULT_GEMINI_MODEL
       : config.geminiModel;
-    const response = await fetchImpl(`${GEMINI_ROOT}/models/${model}:generateContent`, {
+  const groqModel =
+    config.groqModel?.trim() === "" || config.groqModel === undefined ? DEFAULT_GROQ_MODEL : config.groqModel;
+
+  const askGemini = async (task: ModelTask, signal?: AbortSignal): Promise<ChainReply> => {
+    const response = await fetchImpl(`${GEMINI_ROOT}/models/${geminiModel}:generateContent`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": geminiKey },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: call.instruction }] },
-        contents: [{ role: "user", parts: [{ text: call.prompt }] }],
+        systemInstruction: { parts: [{ text: task.instruction }] },
+        contents: [{ role: "user", parts: [{ text: task.prompt }] }],
         generationConfig: {
           temperature: 0,
-          maxOutputTokens: MAX_OUTPUT_TOKENS,
-          responseMimeType: "application/json",
+          maxOutputTokens: task.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+          ...(task.json === false ? {} : { responseMimeType: "application/json" }),
         },
       }),
-      signal,
+      ...(signal === undefined ? {} : { signal }),
     });
     if (!response.ok) {
       logFailure("gemini", response.status, await response.text());
       return { kind: "unavailable", reason: "Gemini could not answer this time." };
     }
     const text = readGeminiText(await response.json());
-    return text === null ? { kind: "unavailable", reason: "Gemini returned no text." } : { kind: "text", text };
+    return text === null
+      ? { kind: "unavailable", reason: "Gemini returned no text." }
+      : { kind: "text", text, provider: "gemini", model: geminiModel };
   };
 
-  const askGroq = async (call: ProposalCall, signal: AbortSignal): Promise<ProposalReply> => {
+  const askGroq = async (task: ModelTask, signal?: AbortSignal): Promise<ChainReply> => {
     const response = await fetchImpl(GROQ_URL, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${groqKey}` },
       body: JSON.stringify({
-        model: config.groqModel?.trim() === "" || config.groqModel === undefined
-          ? DEFAULT_GROQ_MODEL
-          : config.groqModel,
+        model: groqModel,
         temperature: 0,
-        max_completion_tokens: MAX_OUTPUT_TOKENS,
-        response_format: { type: "json_object" },
+        max_completion_tokens: task.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+        ...(task.json === false ? {} : { response_format: { type: "json_object" } }),
         messages: [
-          { role: "system", content: call.instruction },
-          { role: "user", content: call.prompt },
+          { role: "system", content: task.instruction },
+          { role: "user", content: task.prompt },
         ],
       }),
-      signal,
+      ...(signal === undefined ? {} : { signal }),
     });
     if (!response.ok) {
       logFailure("groq", response.status, await response.text());
       return { kind: "unavailable", reason: "Groq could not answer this time." };
     }
     const text = readChatText(await response.json());
-    return text === null ? { kind: "unavailable", reason: "Groq returned no text." } : { kind: "text", text };
+    return text === null
+      ? { kind: "unavailable", reason: "Groq returned no text." }
+      : { kind: "text", text, provider: "groq", model: groqModel };
   };
 
+  const providers: ("gemini" | "groq")[] = [];
+  if (geminiKey !== "") providers.push("gemini");
+  if (groqKey !== "") providers.push("groq");
+
   return {
-    async ask(call, signal): Promise<ProposalReply> {
+    providers,
+    async ask(task, signal): Promise<ChainReply> {
       if (consent.consent !== true) {
         return {
           kind: "unavailable",
           reason:
-            "No one approved sending a planning request for this run, so nothing was sent and " +
-            "intent planning stayed deterministic.",
+            "No one approved sending a request to a model provider, so nothing was sent.",
         };
       }
       const reasons: string[] = [];
@@ -149,7 +187,7 @@ export function createProviderProposalTransport(
       ] as const) {
         if (key === "") continue;
         try {
-          const reply = await ask(call, signal);
+          const reply = await ask(task, signal);
           if (reply.kind === "text") return reply;
           reasons.push(reply.reason);
         } catch (error) {
@@ -162,8 +200,36 @@ export function createProviderProposalTransport(
         kind: "unavailable",
         reason:
           reasons.length === 0
-            ? "No model provider is configured on this machine, so intent planning stayed deterministic."
+            ? "No model provider is configured, so the answer came from the records alone."
             : reasons.join(" "),
+      };
+    },
+  };
+}
+
+/**
+ * A transport that asks the configured providers in turn for one intent
+ * proposal. Nothing but the bounded prompt this project assembled is sent.
+ */
+export function createProviderProposalTransport(
+  config: ProviderChainConfig,
+  consent: ProviderConsent = {},
+): ProposalTransport {
+  const chain = createProviderTextChain(config, consent);
+  return {
+    async ask(call, signal): Promise<ProposalReply> {
+      const reply = await chain.ask(
+        { instruction: call.instruction, prompt: call.prompt, json: true },
+        signal,
+      );
+      if (reply.kind === "text") return { kind: "text", text: reply.text };
+      return {
+        kind: "unavailable",
+        reason:
+          reply.reason === "No one approved sending a request to a model provider, so nothing was sent."
+            ? "No one approved sending a planning request for this run, so nothing was sent and " +
+              "intent planning stayed deterministic."
+            : reply.reason,
       };
     },
   };

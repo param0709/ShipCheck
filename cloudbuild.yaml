@@ -81,9 +81,16 @@ steps:
       - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:build-$BUILD_ID
       - .
 
-  # Both images must carry a usable model. The entrypoints refuse to start
-  # without one, and this check proves it before anything is published.
-  - id: check-model-in-images
+  # Both images are verified from inside, by a script mounted from the build
+  # workspace: production modules import, the model is complete and really
+  # embeds, the backend starts and refuses unauthenticated calls, and Chromium
+  # starts under its own sandbox and can drive a page.
+  #
+  # `$$target` is deliberate. Cloud Build substitutes `$name` in these inline
+  # scripts before bash ever sees them, so a shell variable must be written
+  # `$$target`, which reaches bash as `$target`. Build substitutions stay as
+  # `${_REGION}` and `$PROJECT_ID`.
+  - id: verify-images
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
     args:
@@ -91,19 +98,19 @@ steps:
       - |
         set -euo pipefail
         for target in service worker; do
-          docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
-            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$target:${_REVISION}" \
-            node -e "
-              import('/app/apps/agent/dist/model-assets.js').then(({checkModelAssets})=>{
-                const {path,problems}=checkModelAssets('/app/models');
-                if(problems.length){console.error(path+': '+problems.join(' '));process.exit(1)}
-                console.log('model complete in '+path);
-              })"
+          echo "--- verifying $$target"
+          docker run --rm --read-only \
+            --tmpfs /tmp --tmpfs /home/pwuser \
+            --volume /workspace/scripts:/verify:ro \
+            "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
+            node /verify/image-verify.mjs "$$target"
         done
 
-  # Chromium must start inside the worker image, as the unprivileged user the
-  # image runs as, with its own sandbox left on.
-  - id: check-chromium
+  # The worker image must not be able to reach the metadata server or a private
+  # address from a page it opens. The image's own refusal is proved by the test
+  # suite; this proves the image carries that refusal and nothing in the build
+  # turned it off.
+  - id: check-destination-policy
     name: gcr.io/cloud-builders/docker
     entrypoint: bash
     args:
@@ -113,12 +120,14 @@ steps:
         docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
           "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/worker:${_REVISION}" \
           node -e "
-            const {chromium}=require('playwright');
-            const started=Date.now();
-            chromium.launch({headless:true}).then(async (browser)=>{
-              console.log('chromium '+browser.version()+' launched in '+(Date.now()-started)+' ms');
-              await browser.close();
-            }).catch((error)=>{console.error(error.message);process.exit(1)})"
+            import('/app/apps/agent/dist/cloud/destination.js').then(({isRestrictedAddress,isRestrictedHostname})=>{
+              const bad=['169.254.169.254','127.0.0.1','10.0.0.1','::1'];
+              for(const address of bad){
+                if(!isRestrictedAddress(address)){console.error(address+' is not refused');process.exit(1)}
+              }
+              if(!isRestrictedHostname('metadata.google.internal')){console.error('the metadata name is not refused');process.exit(1)}
+              console.log('restricted destinations refused: '+bad.join(' '));
+            })"
 
 images:
   - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/service:${_REVISION}

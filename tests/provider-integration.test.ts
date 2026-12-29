@@ -23,6 +23,10 @@ import type { ProposalCall, ProposalReply } from "@shipcheck/intelligence";
 
 process.env["SHIPCHECK_HEADLESS"] ??= "true";
 process.env["SHIPCHECK_BROWSER_ARGS"] ??= "--no-sandbox";
+// This container runs as uid 0, where Chromium's own sandbox cannot start.
+// Saying so explicitly is the only way the adapter will accept it: there is no
+// silent fallback, and a deployed image runs sandboxed as an ordinary user.
+process.env["SHIPCHECK_ALLOW_UNSANDBOXED"] ??= "true";
 
 const PORT = 4332;
 const SITES_PORT = 4327;

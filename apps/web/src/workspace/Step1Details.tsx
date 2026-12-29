@@ -1,3 +1,4 @@
+import { CloudRuns } from "./CloudRuns.js";
 import { readSiteUrl } from "./site-url.js";
 import { useRuntime } from "../local/runtime.js";
 import { useSession } from "./session.js";
@@ -102,6 +103,9 @@ export function Step1Details(): JSX.Element {
             {runtime === "hosted"
               ? " You can prepare the whole run here. The run itself drives a real Chrome window, so it happens on your own Mac."
               : ""}
+            {runtime === "cloud"
+              ? " ShipCheck runs this test in its own isolated browser in the cloud, so you need nothing installed. The site has to be reachable from the internet."
+              : ""}
           </p>
         ) : null}
 
@@ -113,6 +117,7 @@ export function Step1Details(): JSX.Element {
           Continue to the document <span aria-hidden="true">→</span>
         </button>
       </form>
+      {runtime === "cloud" ? <CloudRuns /> : null}
     </div>
   );
 }

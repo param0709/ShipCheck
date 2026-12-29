@@ -32,7 +32,9 @@ export interface RunReading {
 }
 
 export interface RunSession {
-  readonly kind: "demo" | "external";
+  readonly kind: "demo" | "external" | "cloud";
+  /** The durable run this session is watching, where there is one. */
+  readonly runId?: string;
   read: () => Promise<RunReading>;
   control: (action: "pause" | "resume" | "cancel") => Promise<void>;
 }
@@ -46,6 +48,12 @@ export interface RunInput {
    * holds a key — the request goes to this project's own server function.
    */
   readonly allowModelPlanning?: boolean;
+  /**
+   * Where the run will happen. "cloud" submits it to the hosted service, which
+   * dispatches an isolated worker; this page then only watches it. "local"
+   * drives the person's own Chrome through the desktop agent.
+   */
+  readonly runtime?: "cloud" | "local";
   readonly frame: HTMLIFrameElement | null;
   readonly origin: string;
   readonly envelope: ApprovedRunEnvelope;
@@ -54,7 +62,9 @@ export interface RunInput {
 }
 
 export async function startRun(input: RunInput): Promise<RunSession> {
-  return input.mode === "demo" ? startDemoRun(input) : startExternalRun(input);
+  if (input.mode === "demo") return startDemoRun(input);
+  if (input.runtime === "cloud") return startCloudRun(input);
+  return startExternalRun(input);
 }
 
 /**
@@ -224,4 +234,189 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
       await fetch("/api/run/control", { method: "POST", headers, body: JSON.stringify({ action }) });
     },
   };
+}
+
+/* ----------------------------------------------------------------------- */
+/* The cloud runtime                                                        */
+/* ----------------------------------------------------------------------- */
+
+/** The CSRF token the service set beside the session cookie, for every write. */
+function csrfToken(): string {
+  const cookie = globalThis.document?.cookie ?? "";
+  for (const part of cookie.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === "shipcheck_csrf") return decodeURIComponent(rest.join("="));
+  }
+  return "";
+}
+
+function writeHeaders(): Record<string, string> {
+  return { "content-type": "application/json", "x-shipcheck-csrf": csrfToken() };
+}
+
+export interface CloudRunView {
+  readonly runId: string;
+  readonly origin: string;
+  readonly createdAt: string;
+  readonly state: string;
+  readonly stateDetail: string;
+  readonly progress: Progress;
+  readonly failureReason: string | null;
+  readonly rankerMode: "semantic" | "limited" | null;
+  readonly hasReport: boolean;
+}
+
+const TERMINAL = new Set(["completed", "cancelled", "failed", "timed_out"]);
+
+/**
+ * A run in the hosted service. The page submits it, then follows it by cursor:
+ * each read asks for the events after the last sequence it saw, so a reconnect,
+ * a refresh or a second tab picks up exactly where it is and nothing is
+ * counted twice. Nothing here is simulated — every number comes from the
+ * worker's own published progress.
+ */
+export async function startCloudRun(input: RunInput): Promise<RunSession> {
+  const started = await fetch("/api/cloud/runs", {
+    method: "POST",
+    headers: writeHeaders(),
+    body: JSON.stringify({
+      run: {
+        origin: input.origin,
+        envelope: input.envelope,
+        cases: input.cases.filter((testCase) => testCase.selected),
+        requirements: input.requirements,
+        allowModelPlanning: input.allowModelPlanning === true,
+      },
+    }),
+  });
+  if (!started.ok) {
+    const body = (await started.json().catch(() => ({}))) as { detail?: string; error?: string };
+    throw new Error(
+      body.detail ??
+        (started.status === 401
+          ? "Sign in to run a test on the hosted service."
+          : "The hosted service refused this run."),
+    );
+  }
+  const accepted = (await started.json()) as { run: CloudRunView };
+  return watchCloudRun(accepted.run.runId);
+}
+
+/**
+ * Watches a run that already exists — the same path a reload or another tab
+ * takes, which is why nothing about progress lives in this page's memory.
+ */
+export function watchCloudRun(runId: string): RunSession {
+  const held: RunEvent[] = [];
+  let nextSequence = -1;
+  let gap = false;
+  let snapshot: RunSnapshot | null = null;
+  let rankerMode: "semantic" | "limited" = "limited";
+  let rankerReason = "The worker reports which ranking it used once it starts.";
+
+  return {
+    kind: "cloud",
+    runId,
+    read: async () => {
+      const response = await fetch(
+        `/api/cloud/runs/${encodeURIComponent(runId)}/events?since=${String(nextSequence)}`,
+        { headers: { accept: "application/json" } },
+      );
+      if (!response.ok) {
+        throw new Error(
+          response.status === 401
+            ? "Your session has expired. Sign in again to follow this run."
+            : "Lost contact with the hosted service.",
+        );
+      }
+      const window = (await response.json()) as {
+        run: CloudRunView;
+        events: RunEvent[];
+        nextSequence: number;
+        gap?: boolean;
+      };
+      // The service says when retention has removed events between the cursor
+      // and what it can still serve.
+      if (window.gap === true) gap = true;
+      for (const event of window.events) {
+        // Ordered by the worker's own sequence, so a duplicated or replayed
+        // read changes nothing.
+        if (event.sequence <= nextSequence) continue;
+        if (event.sequence > nextSequence + 1 && nextSequence >= 0) gap = true;
+        held.push(event);
+        nextSequence = event.sequence;
+      }
+      if (held.length > 500) {
+        held.splice(0, held.length - 500);
+        gap = true;
+      }
+      if (window.run.rankerMode !== null) {
+        rankerMode = window.run.rankerMode;
+        rankerReason =
+          window.run.rankerMode === "semantic"
+            ? "The worker loaded the local model and ranked controls by meaning."
+            : "The worker had no usable model, so controls were matched on wording alone.";
+      }
+      if (snapshot === null && window.run.hasReport) {
+        const report = await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/report`);
+        if (report.ok) {
+          const body = (await report.json()) as { snapshot: RunSnapshot | null };
+          snapshot = body.snapshot;
+        }
+      }
+      const ended = TERMINAL.has(window.run.state);
+      return {
+        progress: window.run.progress,
+        events: [...held],
+        gap,
+        snapshot,
+        rankerMode,
+        rankerReason,
+        error:
+          window.run.failureReason ??
+          (ended && !window.run.hasReport && window.run.state !== "cancelled"
+            ? `This run ended without a report: ${window.run.stateDetail}`
+            : null),
+      };
+    },
+    control: async (action) => {
+      // The hosted service has one control: stop. Pausing a worker in another
+      // container is not something this page can honestly offer.
+      if (action !== "cancel") return;
+      await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/cancel`, {
+        method: "POST",
+        headers: writeHeaders(),
+      });
+    },
+  };
+}
+
+/** The runs this person has, newest first, for picking one up again. */
+export async function cloudRunHistory(): Promise<readonly CloudRunView[]> {
+  const response = await fetch("/api/cloud/runs", { headers: { accept: "application/json" } });
+  if (!response.ok) return [];
+  const body = (await response.json()) as { runs: CloudRunView[] };
+  return body.runs;
+}
+
+/** The approved plan a run is carrying out, so a reloaded page can follow it. */
+export async function cloudRunPlan(runId: string): Promise<{
+  readonly origin: string;
+  readonly envelope: ApprovedRunEnvelope;
+  readonly cases: readonly TestCase[];
+  readonly requirements: readonly Requirement[];
+} | null> {
+  const response = await fetch(`/api/cloud/runs/${encodeURIComponent(runId)}/plan`, {
+    headers: { accept: "application/json" },
+  });
+  if (!response.ok) return null;
+  const body = (await response.json()) as {
+    plan: {
+      origin: string;
+      envelope: ApprovedRunEnvelope;
+      cases: TestCase[];
+      requirements: Requirement[];
+    };
+  };
+  return body.plan;
 }

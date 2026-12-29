@@ -10,7 +10,7 @@ import {
 
 import { localHref, useRuntime } from "../local/runtime.js";
 import { CLONE_COMMANDS, REPO_URL } from "../site/config.js";
-import { startRun, type RunSession } from "../run/run-session.js";
+import { startRun, watchCloudRun, type RunSession } from "../run/run-session.js";
 import { useSession } from "./session.js";
 
 const IDLE: Progress = {
@@ -145,10 +145,17 @@ export function Step6Run(): JSX.Element {
 
   const envelope = session.envelope;
 
+  // The hosted service runs the test itself, so there is nothing to hand over
+  // there. Only a static page with no execution behind it hands over to the
+  // local app.
   const handOver = runtime === "hosted" && session.mode === "external";
 
+  // Where the run will happen is not known until the page has asked its own
+  // server. Starting before then would run a local engine on a cloud page.
+  const runtimeKnown = runtime !== "checking";
+
   useEffect(() => {
-    if (envelope === null || startedRef.current || handOver) return;
+    if (envelope === null || startedRef.current || handOver || !runtimeKnown) return;
     startedRef.current = true;
 
     let ticking = 0;
@@ -160,20 +167,33 @@ export function Step6Run(): JSX.Element {
       session.finishRun(snapshot);
     };
 
-    void startRun({
-      mode: session.mode,
-      // The same consent the assistant asks for, and nothing beyond it.
-      allowModelPlanning: session.aiConsent,
-      frame: frameRef.current,
-      origin: session.url,
-      envelope,
-      cases: session.cases,
-      requirements: session.requirements,
-    })
+    // A run this page did not start — after a reload, or in a second tab — is
+    // followed, never started again.
+    const begin =
+      session.cloudRunId === null
+        ? startRun({
+            mode: session.mode,
+            // Where this run will actually happen. In the cloud the engine
+            // runs in an isolated worker and this page only follows it.
+            runtime: runtime === "cloud" ? "cloud" : "local",
+            // The same consent the assistant asks for, and nothing beyond it.
+            allowModelPlanning: session.aiConsent,
+            frame: frameRef.current,
+            origin: session.url,
+            envelope,
+            cases: session.cases,
+            requirements: session.requirements,
+          })
+        : Promise.resolve(watchCloudRun(session.cloudRunId));
+
+    void begin
       .then((run) => {
         runRef.current = run;
         if (stopped) {
-          void run.control("cancel");
+          // A demo or desktop run lives in this page, so leaving ends it. A
+          // cloud run does not: it carries on in its own worker and this page
+          // picks it up again on the next visit.
+          if (run.kind !== "cloud") void run.control("cancel");
           return;
         }
         // Real counts on a real clock. Nothing here advances on its own.
@@ -202,11 +222,13 @@ export function Step6Run(): JSX.Element {
     return () => {
       stopped = true;
       if (ticking !== 0) globalThis.clearInterval(ticking);
-      void runRef.current?.control("cancel");
+      if (runRef.current?.kind !== "cloud") void runRef.current?.control("cancel");
     };
     // The run is bound to one approval and must not restart on every render,
-    // so the store's own setters are deliberately not dependencies.
-  }, [envelope, handOver]);
+    // so the store's own setters are deliberately not dependencies. Nor is the
+    // runtime itself: only whether it is known yet, because a later change —
+    // signing in, say — must not tear down a run that is already going.
+  }, [envelope, handOver, runtimeKnown]);
 
   if (envelope === null) {
     return (

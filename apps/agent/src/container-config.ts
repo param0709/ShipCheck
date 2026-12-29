@@ -30,6 +30,28 @@ const shared = {
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 };
 
+/**
+ * The cloud settings both runtimes share. A deployment that names a project
+ * and a database gets the Google Cloud implementations; one that names none
+ * stays entirely local, which is what tests and `npm run start:local` use.
+ */
+const cloud = {
+  /** Google Cloud project. Without it, nothing cloud-backed is constructed. */
+  SHIPCHECK_GCP_PROJECT: z.string().min(1).optional(),
+  SHIPCHECK_GCP_LOCATION: z.string().min(1).default("asia-south1"),
+  /** Firestore database id. "(default)" is Firestore's own default name. */
+  SHIPCHECK_FIRESTORE_DATABASE: z.string().min(1).default("(default)"),
+  /** The private bucket for snapshots, evidence and large requests. */
+  SHIPCHECK_STORAGE_BUCKET: z.string().min(1).optional(),
+  /** Days an object is kept. Matches the bucket's own lifecycle rule. */
+  SHIPCHECK_EVIDENCE_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  /** The production worker job a run is dispatched to. */
+  SHIPCHECK_WORKER_JOB: z.string().min(1).default("shipcheck-worker"),
+};
+
+export const cloudEnvSchema = z.object(cloud);
+export type CloudEnv = z.infer<typeof cloudEnvSchema>;
+
 export const serviceEnvSchema = z.object({
   ...shared,
   /** Cloud Run sets PORT; 8080 is its default and ours. */
@@ -41,6 +63,28 @@ export const serviceEnvSchema = z.object({
    * closed state rather than an open one.
    */
   SHIPCHECK_SERVICE_TOKEN: z.string().min(32).optional(),
+  ...cloud,
+  /**
+   * Signs the browser's session cookie. Without it there is no browser
+   * pathway at all: the service answers machine callers holding the bearer
+   * token and nothing else, which is the closed state.
+   */
+  SHIPCHECK_SESSION_SECRET: z.string().min(32).optional(),
+  /** How a person proves who they are: a Google identity token, or an invite code. */
+  SHIPCHECK_SIGNIN_MODE: z.enum(["none", "google", "invite"]).default("none"),
+  /** The audience a Google identity token must carry for this deployment. */
+  SHIPCHECK_IDENTITY_AUDIENCE: z.string().min(1).optional(),
+  /** SHA-256 digests of the accepted invite codes, comma separated. */
+  SHIPCHECK_INVITE_DIGESTS: z.string().default(""),
+  /** Session lifetime in hours. */
+  SHIPCHECK_SESSION_HOURS: z.coerce.number().int().min(1).max(720).default(12),
+  /** Set false only for a local http deployment; cookies are Secure by default. */
+  SHIPCHECK_COOKIE_SECURE: z.enum(["true", "false"]).default("true"),
+  /** How many runs may be going across the whole platform, and per person. */
+  SHIPCHECK_MAX_ACTIVE_RUNS: z.coerce.number().int().min(1).max(100).default(1),
+  SHIPCHECK_MAX_ACTIVE_RUNS_PER_USER: z.coerce.number().int().min(1).max(10).default(1),
+  /** The whole-run budget, in minutes, including waiting for a worker. */
+  SHIPCHECK_RUN_DEADLINE_MINUTES: z.coerce.number().int().min(1).max(120).default(20),
 });
 
 export const workerEnvSchema = z.object({
@@ -51,6 +95,14 @@ export const workerEnvSchema = z.object({
   SHIPCHECK_RESULT_FILE: z.string().min(1).default("-"),
   /** Names this execution in every log line, for correlation. */
   SHIPCHECK_JOB_ID: z.string().min(1).optional(),
+  ...cloud,
+  /**
+   * The run this execution is to carry out. Its presence is what puts the
+   * worker in cloud mode: it then claims that run and reads its request from
+   * durable storage instead of from a file or standard input. It is the only
+   * thing a dispatch passes, and it is an opaque identifier, not data.
+   */
+  SHIPCHECK_RUN_ID: z.string().min(1).max(128).optional(),
 });
 
 export type ServiceEnv = z.infer<typeof serviceEnvSchema>;

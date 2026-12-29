@@ -1,5 +1,10 @@
 import { defineConfig } from "@playwright/test";
 
+// This container runs as uid 0, where Chromium's own sandbox cannot start, so
+// the suite says so explicitly rather than having the adapter fall back
+// silently. A deployed image runs as an unprivileged user with the sandbox on.
+process.env["SHIPCHECK_ALLOW_UNSANDBOXED"] ??= "true";
+
 export default defineConfig({
   testDir: "./tests/e2e",
   timeout: 60_000,

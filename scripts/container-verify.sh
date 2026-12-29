@@ -70,6 +70,17 @@ check $? "E. Chromium launches in the worker image"
 docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser "$WORKER_IMAGE" node scripts/check-model.mjs /app/models >/dev/null 2>&1
 check $? "F. ranking model files are complete in the image"
 
+# E2/F2. the same in-image verification Cloud Build runs: production modules
+# import, the model really embeds, the backend answers and refuses
+# unauthenticated calls, and Chromium starts under its own sandbox.
+for target in service worker; do
+  image="$SERVICE_IMAGE"
+  [ "$target" = "worker" ] && image="$WORKER_IMAGE"
+  docker run --rm --read-only --tmpfs /tmp --tmpfs /home/pwuser \
+    --volume "$PWD/scripts:/verify:ro" "$image" node /verify/image-verify.mjs "$target"
+  check $? "E2. $target image verifies from inside"
+done
+
 # G–K. a real job against the fixture site, with no provider keys at all
 job=$(node scripts/make-worker-job.mjs http://shipcheck-fixtures:4326/shop)
 echo "$job" | docker run --rm -i --network "$NET" --read-only --tmpfs /tmp --tmpfs /home/pwuser \

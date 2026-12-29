@@ -1,4 +1,5 @@
 import { localHref, useRuntime } from "../local/runtime.js";
+import { CloudSignIn } from "./CloudSignIn.js";
 import { Workspace } from "./Workspace.js";
 import { WorkspaceFrame } from "./WorkspaceFrame.js";
 
@@ -10,7 +11,11 @@ import { WorkspaceFrame } from "./WorkspaceFrame.js";
 export function LocalWorkspace(): JSX.Element | null {
   const runtime = useRuntime();
 
-  if (runtime === "connected" || runtime === "hosted") return <Workspace mode="external" />;
+  if (runtime === "connected" || runtime === "hosted" || runtime === "cloud") {
+    return <Workspace mode="external" />;
+  }
+  // The hosted service can run the test itself, but a run belongs to a person.
+  if (runtime === "signin") return <CloudSignIn />;
   if (runtime !== "locked") return null;
 
   return (

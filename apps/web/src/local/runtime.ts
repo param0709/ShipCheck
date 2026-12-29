@@ -6,10 +6,10 @@ import { useEffect, useState } from "react";
  * - hosted: no local agent behind this page, so only the demo can run
  * - locked: the local agent is there, but this tab lacks its launch capability
  * - connected: the local agent accepted this tab's capability
+ * - cloud: the hosted service runs tests itself, and this person is signed in
+ * - signin: the hosted service runs tests itself, but nobody is signed in here
  */
-export type RuntimeState = "checking" | "hosted" | "locked" | "connected";
-
-const LOOPBACK = new Set(["127.0.0.1", "localhost"]);
+export type RuntimeState = "checking" | "hosted" | "locked" | "connected" | "cloud" | "signin";
 
 /**
  * The capability from the address the terminal printed. It is only ever read
@@ -27,7 +27,11 @@ export function localHref(path: string, search?: string): string {
 }
 
 export function initialRuntime(hostname: string): RuntimeState {
-  return LOOPBACK.has(hostname) ? "checking" : "hosted";
+  // Every page asks the server what it is talking to. A hosted page may be the
+  // cloud service, which executes runs itself, or the static public site,
+  // which executes nothing.
+  void hostname;
+  return "checking";
 }
 
 /** Asks the server itself. A loopback address alone does not prove the agent is there. */
@@ -36,15 +40,30 @@ export async function detectRuntime(
   capability: string | null,
   request: typeof fetch = fetch,
 ): Promise<RuntimeState> {
-  if (initialRuntime(hostname) === "hosted") return "hosted";
+  void hostname;
+  let runtime: string | undefined;
   try {
     const health = await request("/api/health");
-    const body = (await health.json()) as { service?: string };
-    if (!health.ok || body.service !== "shipcheck-local") return "hosted";
+    const body = (await health.json()) as { service?: string; runtime?: string };
+    if (!health.ok) return "hosted";
+    runtime = body.runtime ?? (body.service === "shipcheck-local" ? "desktop" : undefined);
+    if (runtime === undefined) return "hosted";
   } catch {
     // A static server answers with the page itself, which is not JSON.
     return "hosted";
   }
+
+  if (runtime === "cloud") {
+    // The hosted service runs the test itself. Whether this person may start
+    // one is a question about their session, not about this machine.
+    try {
+      const me = await request("/api/auth/me", { headers: { accept: "application/json" } });
+      return me.ok ? "cloud" : "signin";
+    } catch {
+      return "signin";
+    }
+  }
+
   if (capability === null) return "locked";
   try {
     const session = await request("/api/session", { headers: { "x-shipcheck-capability": capability } });
