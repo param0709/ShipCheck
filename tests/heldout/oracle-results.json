@@ -1,0 +1,404 @@
+[
+ {
+  "id": "commerce-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "commerce-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "commerce-03",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "commerce-04",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "commerce-05",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "commerce-06",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "commerce-07",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "commerce-08",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "commerce-09",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "commerce-10",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "careers-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "careers-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "careers-03",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "careers-04",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "careers-05",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "careers-06",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "careers-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "careers-08",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "careers-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "education-01",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "education-02",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "education-03",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "education-04",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "education-05",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "education-06",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "education-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "education-08",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "education-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "help-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "help-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "help-03",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "help-04",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "help-05",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "help-06",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "help-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "help-08",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "help-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "directory-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "directory-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "directory-03",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "directory-04",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "directory-05",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "directory-06",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "directory-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "directory-08",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "directory-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "saas-03",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-04",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-05",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "saas-06",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-08",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "saas-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-10",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "saas-11",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "forms-01",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "forms-02",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "forms-03",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "forms-04",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "forms-05",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "forms-06",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "forms-07",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "forms-08",
+  "truth": "defect",
+  "holds": false,
+  "agrees": true
+ },
+ {
+  "id": "forms-09",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ },
+ {
+  "id": "forms-10",
+  "truth": "healthy",
+  "holds": true,
+  "agrees": true
+ }
+]

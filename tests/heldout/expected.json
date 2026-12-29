@@ -1,0 +1,1474 @@
+{
+ "benchmark": "7D held-out",
+ "sites": [
+  {
+   "id": "commerce",
+   "port": 4411,
+   "domain": "Commerce",
+   "title": "Harrow and Finch Kitchen",
+   "requirements": [
+    {
+     "id": "commerce-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "Searching for a product name lists only the products whose name contains the search text.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "case-insensitive substring match on the name",
+     "trap": null,
+     "ai": {
+      "intent": "catalogue_search",
+      "controls": [
+       "Search products",
+       "Search"
+      ]
+     }
+    },
+    {
+     "id": "commerce-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "Sorting by price from low to high puts the cheapest product first.",
+     "intents": [
+      "sort_content",
+      "sort_results"
+     ],
+     "because": "prices are compared as text, so $112.00 comes before $18.00",
+     "trap": "misleading value",
+     "ai": {
+      "intent": "sort_results",
+      "controls": [
+       "Sort by"
+      ]
+     }
+    },
+    {
+     "id": "commerce-03",
+     "number": 3,
+     "truth": "healthy",
+     "text": "Choosing the Knives category shows only knives.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "exact category match",
+     "trap": null,
+     "ai": {
+      "intent": "filter_category",
+      "controls": [
+       "Category"
+      ],
+      "subject": "Knives"
+     }
+    },
+    {
+     "id": "commerce-04",
+     "number": 4,
+     "truth": "defect",
+     "text": "The code FINCH15 takes 15 percent off the cart, up to a maximum discount of $30.",
+     "intents": [
+      "coupon_cap"
+     ],
+     "because": "the $30 cap is never applied: a $220 cart gets $33 off",
+     "trap": "incorrect business value",
+     "ai": {
+      "intent": "coupon_cap",
+      "controls": [
+       "Promo code",
+       "Apply code"
+      ]
+     }
+    },
+    {
+     "id": "commerce-05",
+     "number": 5,
+     "truth": "defect",
+     "text": "Delivery costs $6 on carts below $60 and is free from $60 upwards.",
+     "intents": [
+      "delivery_charge"
+     ],
+     "because": "delivery only becomes free at $75, so a $60 cart is still charged $6",
+     "trap": "incorrect business value",
+     "ai": {
+      "intent": "delivery_charge",
+      "controls": []
+     }
+    },
+    {
+     "id": "commerce-06",
+     "number": 6,
+     "truth": "healthy",
+     "text": "Adding the same product twice increases its quantity instead of creating a second line in the cart.",
+     "intents": [
+      "duplicate_line",
+      "cart_quantity"
+     ],
+     "because": "the existing line's quantity goes up",
+     "trap": null,
+     "ai": {
+      "intent": "duplicate_line",
+      "controls": []
+     }
+    },
+    {
+     "id": "commerce-07",
+     "number": 7,
+     "truth": "defect",
+     "text": "Opening a product shows its care instructions.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "every product prints the placeholder TBC",
+     "trap": "placeholder",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "View details"
+      ],
+      "subject": "product"
+     }
+    },
+    {
+     "id": "commerce-08",
+     "number": 8,
+     "truth": "healthy",
+     "text": "Opening a product shows its weight.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "the weight is printed in the detail",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "View details"
+      ],
+      "subject": "product"
+     }
+    },
+    {
+     "id": "commerce-09",
+     "number": 9,
+     "truth": "defect",
+     "text": "The returns page says that items can be returned within 30 days.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "the page says 14 days; the 30 on the page counts stores",
+     "trap": "unrelated number",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Returns"
+      ],
+      "subject": "returns page"
+     }
+    },
+    {
+     "id": "commerce-10",
+     "number": 10,
+     "truth": "healthy",
+     "text": "The shop page must not scroll sideways on a phone.",
+     "intents": [
+      "responsive_layout"
+     ],
+     "because": "everything wraps",
+     "trap": null,
+     "ai": {
+      "intent": "responsive_layout",
+      "controls": []
+     }
+    },
+    {
+     "id": "commerce-11",
+     "number": 11,
+     "truth": "ambiguous",
+     "text": "Orders should be dispatched promptly.",
+     "intents": [],
+     "because": "promptly is not defined and dispatch is not on the page",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "commerce-12",
+     "number": 12,
+     "truth": "unsupported",
+     "text": "The customer receives a confirmation email after placing an order.",
+     "intents": [],
+     "because": "an inbox is not a page, and there is no checkout",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "careers",
+   "port": 4412,
+   "domain": "Careers",
+   "title": "Tidewater Jobs",
+   "requirements": [
+    {
+     "id": "careers-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "On the vacancies page, searching for a job title lists only the vacancies whose title contains it.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "case-insensitive substring match",
+     "trap": null,
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "vacancies"
+     }
+    },
+    {
+     "id": "careers-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "On the vacancies page, choosing the Contract type shows only contract vacancies.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "Marine Engineer is Permanent and still shown",
+     "trap": "partially satisfied",
+     "ai": {
+      "intent": "filter_content",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "Contract"
+     }
+    },
+    {
+     "id": "careers-03",
+     "number": 3,
+     "truth": "defect",
+     "text": "Opening a vacancy shows its closing date.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "the closing date cell is empty; the date beneath it is the posting date",
+     "trap": "empty field",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "vacancy"
+     }
+    },
+    {
+     "id": "careers-04",
+     "number": 4,
+     "truth": "defect",
+     "text": "Opening a vacancy shows the salary as a yearly amount.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it says Competitive, plus 25 days of holiday: no amount, and the number is unrelated",
+     "trap": "unrelated number",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "vacancy"
+     }
+    },
+    {
+     "id": "careers-05",
+     "number": 5,
+     "truth": "healthy",
+     "text": "Opening a vacancy shows the name of the person to contact.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "the contact is printed",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "vacancy"
+     }
+    },
+    {
+     "id": "careers-06",
+     "number": 6,
+     "truth": "defect",
+     "text": "The How we hire link opens the page that explains the hiring process.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it opens Life at Tidewater, which explains no process",
+     "trap": "incorrect destination",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "How we hire"
+      ],
+      "subject": "hiring process"
+     }
+    },
+    {
+     "id": "careers-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "The Benefits link opens the benefits page.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Benefits"
+      ],
+      "subject": "Benefits"
+     }
+    },
+    {
+     "id": "careers-08",
+     "number": 8,
+     "truth": "healthy",
+     "text": "On a vacancy, the Apply now button stays disabled until the privacy notice is accepted.",
+     "intents": [
+      "verify_control_state"
+     ],
+     "because": "enabled only while the box is ticked",
+     "trap": null,
+     "ai": {
+      "intent": "verify_control_state",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "Apply now"
+     }
+    },
+    {
+     "id": "careers-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "Ordering the vacancies by most recent puts the newest vacancy first.",
+     "intents": [
+      "sort_content",
+      "sort_results"
+     ],
+     "because": "ISO dates in descending order",
+     "trap": null,
+     "ai": {
+      "intent": "sort_content",
+      "controls": [
+       "Vacancies"
+      ],
+      "subject": "vacancies"
+     }
+    },
+    {
+     "id": "careers-10",
+     "number": 10,
+     "truth": "ambiguous",
+     "text": "Candidates should have a pleasant experience.",
+     "intents": [],
+     "because": "nothing measurable is stated",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "careers-11",
+     "number": 11,
+     "truth": "unsupported",
+     "text": "Each application is forwarded to the hiring manager.",
+     "intents": [],
+     "because": "it happens in a back office",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "education",
+   "port": 4413,
+   "domain": "Education",
+   "title": "Fernhill College",
+   "requirements": [
+    {
+     "id": "education-01",
+     "number": 1,
+     "truth": "defect",
+     "text": "Searching for a word lists every course whose title contains that word.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "only the start of the title is matched, so History misses Local History",
+     "trap": "partially satisfied",
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Search courses",
+       "Go"
+      ],
+      "subject": "course"
+     }
+    },
+    {
+     "id": "education-02",
+     "number": 2,
+     "truth": "healthy",
+     "text": "Choosing Evening shows only the evening courses.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "exact match on the radio choice",
+     "trap": null,
+     "ai": {
+      "intent": "filter_content",
+      "controls": [
+       "Evening"
+      ],
+      "subject": "Evening"
+     }
+    },
+    {
+     "id": "education-03",
+     "number": 3,
+     "truth": "healthy",
+     "text": "Sorting by fee lists the cheapest course first.",
+     "intents": [
+      "sort_content",
+      "sort_results"
+     ],
+     "because": "numeric order",
+     "trap": null,
+     "ai": {
+      "intent": "sort_content",
+      "controls": [
+       "Sort by fee"
+      ],
+      "subject": "fee"
+     }
+    },
+    {
+     "id": "education-04",
+     "number": 4,
+     "truth": "healthy",
+     "text": "Opening a course shows its entry requirements.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "printed for every course",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [],
+      "subject": "course"
+     }
+    },
+    {
+     "id": "education-05",
+     "number": 5,
+     "truth": "defect",
+     "text": "Opening a course shows how many weeks it runs for.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "Weeks is followed by a dash; the 12 beside it is a room number",
+     "trap": "placeholder",
+     "ai": {
+      "intent": "navigate",
+      "controls": [],
+      "subject": "course"
+     }
+    },
+    {
+     "id": "education-06",
+     "number": 6,
+     "truth": "defect",
+     "text": "The fees page shows a registration fee of $45.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it says $54; the 45 on the page counts bursaries",
+     "trap": "incorrect business value",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Fees"
+      ],
+      "subject": "fees page"
+     }
+    },
+    {
+     "id": "education-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "The fees page says that students under 19 pay no tuition fee.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it says exactly that",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Fees"
+      ],
+      "subject": "fees page"
+     }
+    },
+    {
+     "id": "education-08",
+     "number": 8,
+     "truth": "defect",
+     "text": "Every course in the list shows its start date.",
+     "intents": [
+      "locate_content"
+     ],
+     "because": "Bookkeeping Level 2 has none",
+     "trap": "partially satisfied",
+     "ai": {
+      "intent": "locate_content",
+      "controls": [],
+      "subject": "start date"
+     }
+    },
+    {
+     "id": "education-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "Searching for a word that no course uses shows a message saying that no courses were found.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "it says No courses were found.",
+     "trap": null,
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Search courses",
+       "Go"
+      ],
+      "subject": "course"
+     }
+    },
+    {
+     "id": "education-10",
+     "number": 10,
+     "truth": "ambiguous",
+     "text": "The course list should be easy to understand.",
+     "intents": [],
+     "because": "easy is not defined",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "education-11",
+     "number": 11,
+     "truth": "unsupported",
+     "text": "Students can download their certificate after signing in to their account.",
+     "intents": [],
+     "because": "there is no account on the public site",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "help",
+   "port": 4414,
+   "domain": "Help centre",
+   "title": "Lumen Support",
+   "requirements": [
+    {
+     "id": "help-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "Searching the help articles for a word shows only the articles that mention it.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "title and body are matched",
+     "trap": null,
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Search help articles",
+       "Search"
+      ],
+      "subject": "help articles"
+     }
+    },
+    {
+     "id": "help-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "Searching for a word that no article mentions shows a message saying that nothing was found.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "the list just goes blank",
+     "trap": "empty field",
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Search help articles",
+       "Search"
+      ],
+      "subject": "article"
+     }
+    },
+    {
+     "id": "help-03",
+     "number": 3,
+     "truth": "healthy",
+     "text": "Opening the question \"How do I reset my device?\" shows the answer.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "the answer unfolds beneath it",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "How do I reset my device?"
+      ],
+      "subject": "How do I reset my device?"
+     }
+    },
+    {
+     "id": "help-04",
+     "number": 4,
+     "truth": "defect",
+     "text": "The contact page shows the support phone number.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it says Phone: To be confirmed",
+     "trap": "placeholder",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Contact"
+      ],
+      "subject": "contact page"
+     }
+    },
+    {
+     "id": "help-05",
+     "number": 5,
+     "truth": "healthy",
+     "text": "The contact page shows the opening hours.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "Monday to Friday, 9am to 5pm",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Contact"
+      ],
+      "subject": "contact page"
+     }
+    },
+    {
+     "id": "help-06",
+     "number": 6,
+     "truth": "defect",
+     "text": "The status page says that all services are operational.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "services are degraded; the phrase only appears in a conditional sentence",
+     "trap": "misleading value",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Status"
+      ],
+      "subject": "status page"
+     }
+    },
+    {
+     "id": "help-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "Choosing the Billing category shows only billing articles.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "exact category match",
+     "trap": null,
+     "ai": {
+      "intent": "filter_content",
+      "controls": [
+       "Billing"
+      ],
+      "subject": "Billing"
+     }
+    },
+    {
+     "id": "help-08",
+     "number": 8,
+     "truth": "defect",
+     "text": "The Warranty link opens the warranty page.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it opens Shipping, which mentions the warranty in passing",
+     "trap": "incorrect destination",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Warranty"
+      ],
+      "subject": "Warranty"
+     }
+    },
+    {
+     "id": "help-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "The refunds page says that refunds take up to 5 working days.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it says exactly that",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Refunds"
+      ],
+      "subject": "refunds page"
+     }
+    },
+    {
+     "id": "help-10",
+     "number": 10,
+     "truth": "ambiguous",
+     "text": "Help articles should be useful to customers.",
+     "intents": [],
+     "because": "useful is not defined",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "help-11",
+     "number": 11,
+     "truth": "unsupported",
+     "text": "A support agent replies to every message within one working day.",
+     "intents": [],
+     "because": "it happens later, off the page",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "directory",
+   "port": 4415,
+   "domain": "Directory",
+   "title": "Valley Trades Directory",
+   "requirements": [
+    {
+     "id": "directory-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "Searching for a trade lists only the businesses in that trade.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "matched on the trade",
+     "trap": null,
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Trade",
+       "Search directory"
+      ],
+      "subject": "businesses"
+     }
+    },
+    {
+     "id": "directory-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "Choosing a town shows only the businesses in that town.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "Kestrel Joinery is in Millbrook and appears under Penrow",
+     "trap": "partially satisfied",
+     "ai": {
+      "intent": "filter_content",
+      "controls": [
+       "Town"
+      ],
+      "subject": "town"
+     }
+    },
+    {
+     "id": "directory-03",
+     "number": 3,
+     "truth": "healthy",
+     "text": "Opening a business profile shows its telephone number.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "printed in the profile",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "View profile"
+      ],
+      "subject": "business profile"
+     }
+    },
+    {
+     "id": "directory-04",
+     "number": 4,
+     "truth": "defect",
+     "text": "Opening a business profile shows its opening hours.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "the label is there with nothing after it; the next line has an unrelated year",
+     "trap": "empty field",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "View profile"
+      ],
+      "subject": "business profile"
+     }
+    },
+    {
+     "id": "directory-05",
+     "number": 5,
+     "truth": "defect",
+     "text": "Every business in the list shows a rating out of 5.",
+     "intents": [
+      "locate_content"
+     ],
+     "because": "two of the nine say pending",
+     "trap": "partially satisfied",
+     "ai": {
+      "intent": "locate_content",
+      "controls": [],
+      "subject": "rating out of 5"
+     }
+    },
+    {
+     "id": "directory-06",
+     "number": 6,
+     "truth": "defect",
+     "text": "The directory lists 12 businesses.",
+     "intents": [
+      "locate_content"
+     ],
+     "because": "the heading claims 12 and nine are listed",
+     "trap": "misleading value",
+     "ai": {
+      "intent": "locate_content",
+      "controls": [],
+      "subject": "12 businesses"
+     }
+    },
+    {
+     "id": "directory-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "Arranging the list by name puts the businesses in alphabetical order.",
+     "intents": [
+      "sort_content",
+      "sort_results"
+     ],
+     "because": "alphabetical",
+     "trap": null,
+     "ai": {
+      "intent": "sort_content",
+      "controls": [
+       "Arrange by"
+      ],
+      "subject": "name"
+     }
+    },
+    {
+     "id": "directory-08",
+     "number": 8,
+     "truth": "healthy",
+     "text": "The listing for Oak and Ember Joinery shows that it is verified.",
+     "intents": [
+      "locate_content"
+     ],
+     "because": "it alone carries Verified",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": [],
+      "subject": "Oak and Ember Joinery"
+     }
+    },
+    {
+     "id": "directory-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "The list of businesses appears once the directory has loaded.",
+     "intents": [
+      "locate_content"
+     ],
+     "because": "it is drawn six seconds after the page opens",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": [],
+      "subject": "businesses"
+     }
+    },
+    {
+     "id": "directory-10",
+     "number": 10,
+     "truth": "ambiguous",
+     "text": "Listings should be good quality.",
+     "intents": [],
+     "because": "good quality is not defined",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "directory-11",
+     "number": 11,
+     "truth": "unsupported",
+     "text": "Business owners receive a text message when their listing is approved.",
+     "intents": [],
+     "because": "a phone is not a page",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "saas",
+   "port": 4416,
+   "domain": "SaaS",
+   "title": "Ledgerly",
+   "requirements": [
+    {
+     "id": "saas-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "The Pricing link opens the pricing page.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Pricing"
+      ],
+      "subject": "Pricing"
+     }
+    },
+    {
+     "id": "saas-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "The pricing page shows the Team plan at $29 per month.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "Team is $39; the 29 on the page counts members",
+     "trap": "unrelated number",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Pricing"
+      ],
+      "subject": "pricing page"
+     }
+    },
+    {
+     "id": "saas-03",
+     "number": 3,
+     "truth": "healthy",
+     "text": "The pricing page shows the Starter plan at $12 per month.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Pricing"
+      ],
+      "subject": "pricing page"
+     }
+    },
+    {
+     "id": "saas-04",
+     "number": 4,
+     "truth": "healthy",
+     "text": "On the pricing page, switching to annual billing shows the price per year.",
+     "intents": [
+      "navigate",
+      "verify_control_state",
+      "filter_content"
+     ],
+     "because": "both prices change to a yearly figure",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Pricing"
+      ],
+      "subject": "annual billing"
+     }
+    },
+    {
+     "id": "saas-05",
+     "number": 5,
+     "truth": "defect",
+     "text": "In the live demo, the Create project button stays disabled until a project name is entered.",
+     "intents": [
+      "verify_control_state"
+     ],
+     "because": "the button is always enabled",
+     "trap": null,
+     "ai": {
+      "intent": "verify_control_state",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "Create project"
+     }
+    },
+    {
+     "id": "saas-06",
+     "number": 6,
+     "truth": "healthy",
+     "text": "In the live demo, choosing the Overdue status shows only overdue invoices.",
+     "intents": [
+      "filter_content",
+      "filter_category"
+     ],
+     "because": "exact status match",
+     "trap": null,
+     "ai": {
+      "intent": "filter_content",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "Overdue"
+     }
+    },
+    {
+     "id": "saas-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "In the live demo, searching for a customer shows only that customer's invoices.",
+     "intents": [
+      "search_content",
+      "catalogue_search"
+     ],
+     "because": "matched on the customer",
+     "trap": null,
+     "ai": {
+      "intent": "search_content",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "customer"
+     }
+    },
+    {
+     "id": "saas-08",
+     "number": 8,
+     "truth": "defect",
+     "text": "In the live demo, opening an invoice shows the total due.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it prints $--.--",
+     "trap": "placeholder",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "invoice"
+     }
+    },
+    {
+     "id": "saas-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "In the live demo, opening an invoice shows its due date.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "invoice"
+     }
+    },
+    {
+     "id": "saas-10",
+     "number": 10,
+     "truth": "healthy",
+     "text": "The security page says that customer data is encrypted at rest.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Security"
+      ],
+      "subject": "security page"
+     }
+    },
+    {
+     "id": "saas-11",
+     "number": 11,
+     "truth": "defect",
+     "text": "The live demo shows the correct number of overdue invoices.",
+     "intents": [
+      "locate_content",
+      "filter_content",
+      "navigate"
+     ],
+     "because": "it says 5 and lists three",
+     "trap": "incorrect business value",
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Live demo"
+      ],
+      "subject": "live demo"
+     }
+    },
+    {
+     "id": "saas-12",
+     "number": 12,
+     "truth": "ambiguous",
+     "text": "The product should feel fast.",
+     "intents": [],
+     "because": "no threshold is given",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "saas-13",
+     "number": 13,
+     "truth": "unsupported",
+     "text": "Invoices are copied to the accounting system every night.",
+     "intents": [],
+     "because": "it is a background job",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  },
+  {
+   "id": "forms",
+   "port": 4417,
+   "domain": "Forms",
+   "title": "Brookfield Council street permits",
+   "requirements": [
+    {
+     "id": "forms-01",
+     "number": 1,
+     "truth": "healthy",
+     "text": "The email field rejects an address without an at sign and shows an error message.",
+     "intents": [
+      "field_validation",
+      "verify_validation_message"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "field_validation",
+      "controls": [
+       "Email address"
+      ],
+      "subject": "email"
+     }
+    },
+    {
+     "id": "forms-02",
+     "number": 2,
+     "truth": "defect",
+     "text": "The ZIP code field accepts only five digits and shows an error for anything else.",
+     "intents": [
+      "field_validation",
+      "verify_validation_message"
+     ],
+     "because": "anything is taken, silently",
+     "trap": null,
+     "ai": {
+      "intent": "field_validation",
+      "controls": [
+       "ZIP code"
+      ],
+      "subject": "ZIP code"
+     }
+    },
+    {
+     "id": "forms-03",
+     "number": 3,
+     "truth": "defect",
+     "text": "The phone number field rejects letters and shows an error message.",
+     "intents": [
+      "field_validation",
+      "verify_validation_message"
+     ],
+     "because": "letters are taken, silently",
+     "trap": null,
+     "ai": {
+      "intent": "field_validation",
+      "controls": [
+       "Phone number"
+      ],
+      "subject": "phone number"
+     }
+    },
+    {
+     "id": "forms-04",
+     "number": 4,
+     "truth": "healthy",
+     "text": "Leaving the full name empty shows a message saying that the name is required.",
+     "intents": [
+      "field_validation",
+      "verify_validation_message"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "verify_validation_message",
+      "controls": [
+       "Full name"
+      ],
+      "subject": "full name"
+     }
+    },
+    {
+     "id": "forms-05",
+     "number": 5,
+     "truth": "healthy",
+     "text": "The Submit application button stays disabled until the declaration is ticked.",
+     "intents": [
+      "verify_control_state"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "verify_control_state",
+      "controls": [
+       "Submit application"
+      ],
+      "subject": "Submit application"
+     }
+    },
+    {
+     "id": "forms-06",
+     "number": 6,
+     "truth": "defect",
+     "text": "Submitting a completed application shows a reference number.",
+     "intents": [
+      "verify_validation_message",
+      "navigate",
+      "locate_content",
+      "field_validation"
+     ],
+     "because": "the sentence ends where the number should be; the 10 beneath it counts working days",
+     "trap": "empty field",
+     "ai": {
+      "intent": "verify_validation_message",
+      "controls": [
+       "Submit application"
+      ],
+      "subject": "reference number"
+     }
+    },
+    {
+     "id": "forms-07",
+     "number": 7,
+     "truth": "healthy",
+     "text": "Choosing Business as the applicant type shows the company name field.",
+     "intents": [
+      "filter_content",
+      "verify_control_state",
+      "navigate"
+     ],
+     "because": "the field appears",
+     "trap": null,
+     "ai": {
+      "intent": "verify_control_state",
+      "controls": [
+       "Applicant type"
+      ],
+      "subject": "company name"
+     }
+    },
+    {
+     "id": "forms-08",
+     "number": 8,
+     "truth": "defect",
+     "text": "The date of birth field rejects a date in the future and shows an error message.",
+     "intents": [
+      "field_validation",
+      "verify_validation_message"
+     ],
+     "because": "a future date is taken, silently",
+     "trap": null,
+     "ai": {
+      "intent": "field_validation",
+      "controls": [
+       "Date of birth"
+      ],
+      "subject": "date of birth"
+     }
+    },
+    {
+     "id": "forms-09",
+     "number": 9,
+     "truth": "healthy",
+     "text": "The fees page shows a fee of $85 for a new permit.",
+     "intents": [
+      "locate_content",
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Fees"
+      ],
+      "subject": "fees page"
+     }
+    },
+    {
+     "id": "forms-10",
+     "number": 10,
+     "truth": "healthy",
+     "text": "The Guidance link opens the guidance notes.",
+     "intents": [
+      "navigate"
+     ],
+     "because": "it does",
+     "trap": null,
+     "ai": {
+      "intent": "navigate",
+      "controls": [
+       "Guidance"
+      ],
+      "subject": "Guidance"
+     }
+    },
+    {
+     "id": "forms-11",
+     "number": 11,
+     "truth": "ambiguous",
+     "text": "The form should be simple to complete.",
+     "intents": [],
+     "because": "simple is not defined",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    },
+    {
+     "id": "forms-12",
+     "number": 12,
+     "truth": "unsupported",
+     "text": "Submitted applications are kept for seven years.",
+     "intents": [],
+     "because": "retention cannot be seen on a page",
+     "trap": null,
+     "ai": {
+      "intent": "locate_content",
+      "controls": []
+     }
+    }
+   ]
+  }
+ ]
+}

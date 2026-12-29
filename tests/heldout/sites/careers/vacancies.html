@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Vacancies - Tidewater Jobs</title></head><body><header><p>Tidewater Jobs</p><nav aria-label="Site"><ul><li><a href="/">Home</a></li><li><a href="/vacancies">Vacancies</a></li><li><a href="/benefits">Benefits</a></li><li><a href="/culture">How we hire</a></li></ul></nav></header><main><h1>Vacancies</h1>
+<form id="f"><label for="kw">Job title</label> <input id="kw" type="text"> <button>Find vacancies</button></form>
+<p><label for="type">Contract type</label> <select id="type"><option value="">Any type</option><option>Permanent</option><option>Contract</option></select>
+<label for="ord">Order</label> <select id="ord"><option value="">Default</option><option value="new">Most recent</option></select></p>
+<p id="found" aria-live="polite"></p><ul id="list"></ul></main><script src="/data.js"></script><script>
+const $=i=>document.getElementById(i);function go(){let r=V.filter(v=>v.title.toLowerCase().includes($("kw").value.trim().toLowerCase()));const t=$("type").value;if(t)r=r.filter(v=>v.type===t||(t==="Contract"&&v.id===2044));if($("ord").value==="new")r=[...r].sort((a,b)=>b.posted.localeCompare(a.posted));
+$("found").textContent=r.length?r.length+" vacancies":"No vacancies found.";$("list").innerHTML=r.map(v=>`<li><a href="/vacancy/${v.id}">${v.title}</a><div>${v.type} | ${v.place}</div><div>Posted ${v.posted}</div></li>`).join("");}
+$("f").onsubmit=e=>{e.preventDefault();go()};$("type").onchange=go;$("ord").onchange=go;go();</script></body></html>

@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Apply for a street permit - Brookfield Council</title><style>.err{color:#a00}form p{margin:10px 0}[hidden]{display:none}</style></head><body><nav aria-label="Service"><a href="/">Permit application</a> <a href="/fees">Fees</a> <a href="/guidance">Guidance</a></nav><main><h1>Apply for a street permit</h1><form id="fm" novalidate>
+<p><label for="nm">Full name</label><br><input id="nm" name="nm"><br><span class="err" id="e-nm" role="alert"></span></p>
+<p><label for="em">Email address</label><br><input id="em" type="email"><br><span class="err" id="e-em" role="alert"></span></p>
+<p><label for="ph">Phone number</label><br><input id="ph" type="tel"></p><p><label for="zp">ZIP code</label><br><input id="zp"></p><p><label for="db">Date of birth</label><br><input id="db" type="date"></p>
+<p><label for="ap">Applicant type</label><br><select id="ap"><option>Individual</option><option>Business</option></select></p><p id="cow" hidden><label for="co">Company name</label><br><input id="co"></p>
+<p><label><input type="checkbox" id="dc"> I declare that these details are correct</label></p><button id="sm" disabled>Submit application</button></form><div id="done" role="status"></div></main><script>
+const chk={nm(){return nm.value.trim()?"":"Full name is required."},em(){return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em.value)?"":"Enter a valid email address."}};const show=k=>{const m=chk[k]();document.getElementById("e-"+k).textContent=m;return !m};
+nm.onblur=()=>show("nm");em.onblur=()=>show("em");ap.onchange=()=>cow.hidden=ap.value!=="Business";dc.onchange=()=>sm.disabled=!dc.checked;
+fm.onsubmit=e=>{e.preventDefault();const a=show("nm"),b=show("em");if(a&&b)done.innerHTML="<h2>Application received</h2><p>Your reference number is </p><p>Allow 10 working days.</p>"};</script></body></html>

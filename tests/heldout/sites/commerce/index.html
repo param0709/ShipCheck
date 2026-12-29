@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Harrow &amp; Finch Kitchen</title>
+<style>body{font:16px Georgia,serif;margin:0;color:#222}header,main,footer{padding:16px;max-width:1000px;margin:auto}nav a{margin-right:14px}.grid{display:flex;flex-wrap:wrap;gap:14px}.item{border:1px solid #ccc;padding:12px;width:210px;box-sizing:border-box}.bar{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}aside{border-top:2px solid #222;margin-top:24px;padding-top:8px}[hidden]{display:none}</style></head><body>
+<header><h1>Harrow &amp; Finch Kitchen</h1><nav aria-label="Main"><a href="/">Shop</a> <a href="/returns">Returns</a> <a href="/about">Our story</a></nav></header>
+<main><h2>Everything for the kitchen</h2>
+<div class="bar"><label>Search products <input type="search" id="q"></label><button id="find" type="button">Search</button>
+<label>Category <select id="cat"><option value="">All categories</option><option>Kettles</option><option>Knives</option><option>Pans</option><option>Boards</option></select></label>
+<label>Sort by <select id="sort"><option value="">Featured</option><option value="low">Price: low to high</option><option value="name">Name</option></select></label></div>
+<p id="n" role="status"></p><div class="grid" id="grid"></div>
+<section id="detail" hidden aria-label="Product detail"><h2 id="d-name"></h2><p id="d-price"></p><p>Weight: <span id="d-weight"></span></p><p>Care instructions: <span id="d-care">TBC</span></p><p>Ships from our store at 48 Mill Lane.</p></section>
+<aside aria-label="Cart"><h2>Your cart</h2><div id="lines"><p>Your cart is empty.</p></div>
+<label>Promo code <input id="code"></label><button id="apply" type="button">Apply code</button><p id="codemsg" role="status"></p>
+<p>Subtotal <span id="sub">$0.00</span></p><p>Discount <span id="disc">$0.00</span></p><p>Delivery <span id="del">$0.00</span></p><p>Total <span id="tot">$0.00</span></p></aside></main>
+<footer><p>Family run since 1984.</p></footer>
+<script>
+const P=[["Copper Kettle",4800,"Kettles","1.2 kg"],["Stovetop Kettle",2900,"Kettles","0.9 kg"],["Chef Knife",11200,"Knives","0.3 kg"],["Paring Knife",1800,"Knives","0.1 kg"],["Bread Knife",3400,"Knives","0.2 kg"],["Iron Skillet",6000,"Pans","2.6 kg"],["Saute Pan",22000,"Pans","1.9 kg"],["Maple Board",4100,"Boards","1.4 kg"]].map(([name,price,cat,weight],i)=>({i,name,price,cat,weight}));
+const $=i=>document.getElementById(i),m=c=>"$"+(c/100).toFixed(2);let cart=[],code="";
+function list(){let r=P.filter(p=>p.name.toLowerCase().includes($("q").value.trim().toLowerCase())&&(!$("cat").value||p.cat===$("cat").value));
+if($("sort").value==="low")r=[...r].sort((a,b)=>m(a.price)<m(b.price)?-1:1);if($("sort").value==="name")r=[...r].sort((a,b)=>a.name.localeCompare(b.name));
+$("n").textContent=r.length?r.length+" products":"No products match your search.";
+$("grid").innerHTML=r.map(p=>`<article class="item"><h3>${p.name}</h3><p>${m(p.price)}</p><button type="button" data-v="${p.i}">View details</button> <button type="button" data-a="${p.i}" aria-label="Add ${p.name} to cart">Add to cart</button></article>`).join("");}
+function draw(){$("lines").innerHTML=cart.length?cart.map(l=>`<div class="line"><span>${l.p.name}</span> <label>Quantity <input type="number" min="1" value="${l.q}" data-q="${l.p.i}" aria-label="Quantity for ${l.p.name}"></label> <span>${m(l.p.price*l.q)}</span></div>`).join(""):"<p>Your cart is empty.</p>";
+const s=cart.reduce((t,l)=>t+l.p.price*l.q,0),d=code==="FINCH15"?Math.round(s*.15):0,v=s===0||s>=7500?0:600;$("sub").textContent=m(s);$("disc").textContent=m(d);$("del").textContent=m(v);$("tot").textContent=m(s-d+v);}
+$("grid").onclick=e=>{const v=e.target.dataset.v,a=e.target.dataset.a;if(v!==undefined){const p=P[v];$("d-name").textContent=p.name;$("d-price").textContent=m(p.price);$("d-weight").textContent=p.weight;$("detail").hidden=false;}if(a!==undefined){const l=cart.find(l=>l.p.i==a);l?l.q++:cart.push({p:P[a],q:1});draw();}};
+$("lines").onchange=e=>{const l=cart.find(l=>l.p.i==e.target.dataset.q);if(l){l.q=Math.max(1,+e.target.value||1);draw();}};
+$("find").onclick=list;$("q").onkeyup=e=>{if(e.key==="Enter")list()};$("cat").onchange=list;$("sort").onchange=list;
+$("apply").onclick=()=>{const c=$("code").value.trim().toUpperCase();if(c==="FINCH15"){code=c;$("codemsg").textContent="Code applied."}else{code="";$("codemsg").textContent="That code is not valid."}draw();};list();draw();
+</script></body></html>
