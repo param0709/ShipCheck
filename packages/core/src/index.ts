@@ -23,3 +23,4 @@ export * from "./report.js";
 export * from "./assistant.js";
 export * from "./portable-plan.js";
 export * from "./control-families.js";
+export * from "./code-control.js";

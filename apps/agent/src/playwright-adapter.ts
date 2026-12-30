@@ -914,7 +914,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
    */
   async #found(target: SemanticTarget): Promise<Locator> {
     const exact = this.#locate(target);
-    if (target.exact !== true || (await exact.count()) > (target.nth ?? 0)) return exact;
+    if (target.exact !== true || target.strict === true || (await exact.count()) > (target.nth ?? 0)) return exact;
     return this.#locate({ role: target.role, name: target.name });
   }
 

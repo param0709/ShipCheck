@@ -78,6 +78,8 @@ export interface SemanticTarget {
   readonly nth?: number;
   /** The name is the control's whole name, so a longer name that holds it is not meant. */
   readonly exact?: boolean;
+  /** With `exact`: where no control has exactly that name, none is pressed. */
+  readonly strict?: boolean;
 }
 
 export type ActionResult =

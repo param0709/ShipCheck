@@ -1,5 +1,5 @@
 import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
-import type { ActionResult, BrowserAdapter, CaptureResult } from "./browser-adapter.js";
+import type { SemanticTarget, ActionResult, BrowserAdapter, CaptureResult } from "./browser-adapter.js";
 import type { AttemptDiagnosticsDraft, AttemptResult, CaseRunner } from "./coordinator.js";
 import type {
   CaseTarget,
@@ -25,6 +25,7 @@ import {
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
 import { readAssertion, type Assertion, type Claim } from "./assertion.js";
+import { codeButton } from "./code-control.js";
 import { controlFamilies, familyCandidates, type ControlFamily } from "./control-families.js";
 import { runAssertion, type Hands } from "./assertion-runner.js";
 import type { Discovery, DiscoveredCapability, CapabilityKind } from "./discovery.js";
@@ -3983,49 +3984,48 @@ async function addProduct(
 }
 
 async function applyCoupon(context: Context, code: string): Promise<AttemptResult | null> {
-  const typed = await fillByMeaning(context, "coupon code", code);
+  const used: { field?: SemanticTarget } = {};
+  const typed = await fillByMeaning(context, "coupon code", code, used);
   if (typed !== null) return typed;
-  const pressed = await clickByMeaning(context, "button", SYNONYMS["apply_coupon"]?.[0] ?? "apply");
-  if (pressed === null) {
-    note(context, "Apply the coupon.");
-    return null;
-  }
-  // No button's name says "apply". The page's own structure still says which
-  // button the code goes with: the one that follows its field.
-  if (context.probe.code !== "CONTROL_NOT_FOUND") return pressed;
-  const beside = await pressBeside(context, (control) => control.value.trim().toUpperCase() === code.toUpperCase());
-  return beside ?? null;
+  return sendCode(context, code, used.field);
 }
 
 /**
- * Presses the button that follows a field on the page, for a field whose own
- * button no name identifies. Only the first button after the field, with no
- * other field between them, is taken to be its button; anything else is not
- * guessed at.
+ * Presses the button that sends the code just typed. Which button that is comes
+ * from what the page says each button is for (see `code-control.ts`), never
+ * from where it stands; where the page does not say, nothing is pressed.
  */
-async function pressBeside(context: Context, isField: (control: Control) => boolean): Promise<AttemptResult | null> {
+async function sendCode(context: Context, code: string, used: SemanticTarget | undefined): Promise<AttemptResult | null> {
   const spent = outOfActions(context);
   if (spent !== null) return spent;
   const observation = await observeWithProbe(context);
-  const field = observation.controls.find(isField);
-  if (field === undefined) return { kind: "interaction_failed", reason: "The field that was filled in could not be found again." };
-  const at = observation.roles.findIndex((entry) => entry.name === field.name && entry.role === field.role);
-  const after = at === -1 ? [] : observation.roles.slice(at + 1, at + 4);
-  const stop = after.findIndex((entry) => entry.role === "textbox" || entry.role === "searchbox" || entry.role === "combobox" || entry.role === "spinbutton");
-  const button = (stop === -1 ? after : after.slice(0, stop)).find((entry) => entry.role === "button");
-  if (button === undefined) {
-    markFailure(context, "CONTROL_NOT_FOUND");
-    return { kind: "interaction_failed", reason: `No button goes with “${field.name}”, so what was typed there was never sent.` };
+  const field = observation.controls.find((control) => control.name === used?.name && control.role === used.role);
+  if (field === undefined) {
+    markFailure(context, "INPUT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: "The field that was filled in could not be found again." };
   }
-  beginStep(context, `press ${button.name}`);
-  const copies = observation.roles.filter((entry) => entry.role === "button" && entry.name === button.name);
-  const nth = copies.length > 1 ? observation.roles.slice(0, at + 1).filter((entry) => entry.role === "button" && entry.name === button.name).length : 0;
-  const failure = resultToFailure(context, await context.adapter.click({ role: "button", name: button.name, exact: true, nth }));
-  if (failure === null) note(context, `Press “${button.name}”, the button that goes with “${field.name}”.`);
+  const choice = codeButton(observation, field, code, context.policy);
+  if (choice.kind === "unsafe") {
+    markFailure(context, "NAVIGATION_BLOCKED");
+    context.probe.ownership = "unsafe_context";
+    return { kind: "blocked", reason: choice.reason };
+  }
+  if (choice.kind === "none") {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: choice.reason };
+  }
+  beginStep(context, `press ${choice.name}`);
+  const failure = resultToFailure(context, await context.adapter.click({ role: "button", name: choice.name, exact: true, strict: true, nth: choice.nth }));
+  if (failure === null) note(context, `Press “${choice.name}” to send the code: ${choice.because}.`);
   return failure;
 }
 
-async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
+async function fillByMeaning(
+  context: Context,
+  query: string,
+  value: string,
+  used?: { field?: SemanticTarget },
+): Promise<AttemptResult | null> {
   const spent = outOfActions(context);
   if (spent !== null) return spent;
   beginStep(context, "fill_field");
@@ -4041,6 +4041,7 @@ async function fillByMeaning(context: Context, query: string, value: string): Pr
   const chosen = chooseTarget(ranked, 0.25);
   if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "INPUT_NOT_FOUND");
   const failure = resultToFailure(context, await context.adapter.fill(chosen.target, value));
+  if (used !== undefined) used.field = chosen.target;
   if (failure === null) {
     // What was typed can be private, so the record says which field was used
     // and what kind of value went in, never the value itself.

@@ -66,11 +66,30 @@ export interface PageInput {
   readonly options: string[];
 }
 
+/** A button, with what pressing it would send and which field it comes after. */
+export interface PageButton {
+  readonly name: string;
+  readonly nth: number;
+  /** Which form on the page owns it, counted down the page; -1 for none. */
+  readonly form: number;
+  /** Whether the browser itself would submit that form when it is pressed. */
+  readonly submits: boolean;
+  /** Where that form is sent: a path on this site, a full address elsewhere, "" where none is given. */
+  readonly action: string;
+  /** The nearest field before it on the page. */
+  readonly after: string;
+  readonly afterRole: string;
+  readonly afterNth: number;
+  readonly disabled: boolean;
+}
+
 export interface PageFacts {
   readonly fields: PageField[];
   readonly statements: PageStatement[];
   readonly items: PageItem[];
   readonly inputs: PageInput[];
+  /** Absent from a reading made before buttons were read. */
+  readonly buttons?: PageButton[] | undefined;
   /** Names of the links and buttons in the site's own menus. */
   readonly menu: string[];
   /** The page's leading headings, which say what page this is. */
@@ -356,6 +375,12 @@ export function readPageFacts(given?: Document): PageFacts {
     })),
   );
 
+  /** The form that owns a control, wherever on the page the control stands. */
+  const formOfControl = (element: Element): number => {
+    const owner = (element as HTMLInputElement).form ?? element.closest("form");
+    return owner === null ? -1 : [...page.forms].indexOf(owner);
+  };
+
   const inputs = described.flatMap(({ element, role, name }, index) => {
     if (!/^(?:INPUT|SELECT|TEXTAREA)$/u.test(element.tagName) || role === "button") {
       // A row of buttons that says which of them is on is a set of choices.
@@ -369,7 +394,7 @@ export function readPageFacts(given?: Document): PageFacts {
     return [{
       role,
       name: cap(name, 160),
-      form: element.closest("form") === null ? -1 : [...page.forms].indexOf(element.closest("form") as HTMLFormElement),
+      form: formOfControl(element),
       group: cap(legend !== null ? words(legend) : set !== null ? nameOf(set) : "", 160),
       type: (element.getAttribute("type") ?? element.tagName).toLowerCase(),
       nth: nthOf(index),
@@ -383,11 +408,36 @@ export function readPageFacts(given?: Document): PageFacts {
     }];
   });
 
+  const buttons = described.flatMap(({ element, role, name }, index) => {
+    if (role !== "button" || name === "") return [];
+    let before = index - 1;
+    while (before >= 0 && !/^(?:textbox|searchbox|combobox|listbox|spinbutton)$/u.test(described[before]?.role ?? "")) before -= 1;
+    const field = described[before];
+    const form = formOfControl(element);
+    const submits = form !== -1 && /^(?:BUTTON|INPUT)$/u.test(element.tagName) && /^(?:submit|image)$/u.test((element as HTMLButtonElement).type);
+    const written = submits ? (element.getAttribute("formaction") ?? page.forms[form]?.getAttribute("action") ?? "") : "";
+    let action = "";
+    if (written !== "") {
+      try {
+        const to = new URL(written, page.baseURI);
+        action = to.origin === new URL(page.baseURI).origin ? to.pathname + to.search : to.origin;
+      } catch {
+        action = "";
+      }
+    }
+    return [{
+      name: cap(name, 160), nth: nthOf(index), form, submits, action: cap(action, 200),
+      after: cap(field?.name ?? "", 160), afterRole: field?.role ?? "", afterNth: field === undefined ? 0 : nthOf(before),
+      disabled: (element as HTMLButtonElement).disabled === true || element.getAttribute("aria-disabled") === "true",
+    }];
+  });
+
   return {
     fields: fields.slice(0, 300).map(({ entity, label, value }) => ({ entity, label, value })),
     statements: statements.slice(0, 300),
     items: items.slice(0, 200),
     inputs: inputs.slice(0, 100),
+    buttons: buttons.slice(0, 150),
     menu: described.filter(({ element, name }) => name !== "" && element.closest("nav, [role=navigation], header") !== null).slice(0, 80).map(({ name }) => cap(name, 160)),
     titles: headings.filter((heading) => heading.tagName === "H1" || heading === headings[0]).slice(0, 4).map((heading) => cap(words(heading), 160)),
   };

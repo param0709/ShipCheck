@@ -195,6 +195,22 @@ export const pageFactsSchema = z.object({
       }),
     )
     .max(100),
+  buttons: z
+    .array(
+      z.object({
+        name: factText,
+        nth: z.number().int().nonnegative(),
+        form: z.number().int(),
+        submits: z.boolean(),
+        action: factText,
+        after: factText,
+        afterRole: factText,
+        afterNth: z.number().int().nonnegative(),
+        disabled: z.boolean(),
+      }),
+    )
+    .max(150)
+    .optional(),
   menu: z.array(factText).max(80),
   titles: z.array(factText).max(4),
 });
