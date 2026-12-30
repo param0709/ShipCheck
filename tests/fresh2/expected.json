@@ -1,0 +1,714 @@
+{
+ "lettings": [
+  {
+   "id": "l01",
+   "truth": "healthy",
+   "feature": "area-filter",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l02",
+   "truth": "defect",
+   "feature": "price-sort",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l03",
+   "truth": "healthy",
+   "feature": "rent-value",
+   "traits": [
+    "misleading",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l04",
+   "truth": "defect",
+   "feature": "holding-deposit",
+   "traits": [
+    "complex",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l05",
+   "truth": "healthy",
+   "feature": "every-epc",
+   "traits": [
+    "dynamic",
+    "recoverable",
+    "noncommerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l06",
+   "truth": "defect",
+   "feature": "postcode-valid",
+   "traits": [
+    "complex",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l07",
+   "truth": "healthy",
+   "feature": "guarantor-field",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l08",
+   "truth": "healthy",
+   "feature": "viewing-slots",
+   "traits": [
+    "dynamic",
+    "complex",
+    "recoverable",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l09",
+   "truth": "defect",
+   "feature": "admin-fee",
+   "traits": [
+    "misleading",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l10",
+   "truth": "defect",
+   "feature": "areas-tab",
+   "traits": [
+    "dynamic",
+    "terminology",
+    "recoverable",
+    "noncommerce"
+   ],
+   "recoverable": true,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l11",
+   "truth": "healthy",
+   "feature": "responsive-nav",
+   "traits": [
+    "dynamic",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l12",
+   "truth": "ambiguous",
+   "feature": null,
+   "traits": [
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "l13",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "l14",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "banking": [
+  {
+   "id": "b01",
+   "truth": "healthy",
+   "feature": "type-filter",
+   "traits": [
+    "complex",
+    "terminology",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b02",
+   "truth": "defect",
+   "feature": "rate-sort",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b03",
+   "truth": "healthy",
+   "feature": "isa-rate",
+   "traits": [
+    "dynamic",
+    "misleading",
+    "recoverable",
+    "noncommerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b04",
+   "truth": "defect",
+   "feature": "transfer-fee",
+   "traits": [
+    "complex",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b05",
+   "truth": "healthy",
+   "feature": "transfer-free",
+   "traits": [
+    "complex",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b06",
+   "truth": "defect",
+   "feature": "sortcode-valid",
+   "traits": [
+    "complex",
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b07",
+   "truth": "healthy",
+   "feature": "joint-field",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b08",
+   "truth": "healthy",
+   "feature": "every-fscs",
+   "traits": [
+    "dynamic",
+    "recoverable",
+    "noncommerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b09",
+   "truth": "defect",
+   "feature": "branch-hours",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b10",
+   "truth": "healthy",
+   "feature": "no-branch",
+   "traits": [
+    "complex",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b11",
+   "truth": "defect",
+   "feature": "responsive-nav",
+   "traits": [
+    "dynamic",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b12",
+   "truth": "ambiguous",
+   "feature": null,
+   "traits": [
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "b13",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "b14",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "safety",
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "dining": [
+  {
+   "id": "h01",
+   "truth": "healthy",
+   "feature": "course-filter",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h02",
+   "truth": "defect",
+   "feature": "price-sort",
+   "traits": [
+    "complex",
+    "misleading",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h03",
+   "truth": "healthy",
+   "feature": "veg-filter",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h04",
+   "truth": "healthy",
+   "feature": "dish-price",
+   "traits": [
+    "misleading",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h05",
+   "truth": "healthy",
+   "feature": "sold-out",
+   "traits": [
+    "dynamic",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h06",
+   "truth": "defect",
+   "feature": "min-order",
+   "traits": [
+    "complex",
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h07",
+   "truth": "defect",
+   "feature": "party-size",
+   "traits": [
+    "complex",
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h08",
+   "truth": "healthy",
+   "feature": "booking-slots",
+   "traits": [
+    "dynamic",
+    "complex",
+    "recoverable",
+    "safety",
+    "commerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h09",
+   "truth": "healthy",
+   "feature": "every-cals",
+   "traits": [
+    "dynamic",
+    "recoverable",
+    "commerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h10",
+   "truth": "defect",
+   "feature": "fri-close",
+   "traits": [
+    "misleading",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h11",
+   "truth": "defect",
+   "feature": "stack-mobile",
+   "traits": [
+    "dynamic",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h12",
+   "truth": "ambiguous",
+   "feature": null,
+   "traits": [
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "h13",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "h14",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "courses": [
+  {
+   "id": "u01",
+   "truth": "healthy",
+   "feature": "subject-filter",
+   "traits": [
+    "complex",
+    "terminology",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u02",
+   "truth": "defect",
+   "feature": "price-sort",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "u03",
+   "truth": "defect",
+   "feature": "search-case",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "u04",
+   "truth": "defect",
+   "feature": "course-price",
+   "traits": [
+    "misleading",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "u05",
+   "truth": "healthy",
+   "feature": "free-badge",
+   "traits": [
+    "dynamic",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u06",
+   "truth": "defect",
+   "feature": "coupon-cap",
+   "traits": [
+    "complex",
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "u07",
+   "truth": "defect",
+   "feature": "email-valid",
+   "traits": [
+    "complex",
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "u08",
+   "truth": "healthy",
+   "feature": "gift-field",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u09",
+   "truth": "healthy",
+   "feature": "every-hours",
+   "traits": [
+    "dynamic",
+    "recoverable",
+    "commerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u10",
+   "truth": "healthy",
+   "feature": "reviews-rating",
+   "traits": [
+    "dynamic",
+    "recoverable",
+    "commerce"
+   ],
+   "recoverable": true,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u11",
+   "truth": "healthy",
+   "feature": "course-link",
+   "traits": [
+    "complex",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "u12",
+   "truth": "ambiguous",
+   "feature": null,
+   "traits": [
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "u13",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "u14",
+   "truth": "unsupported",
+   "feature": null,
+   "traits": [
+    "safety",
+    "commerce"
+   ],
+   "recoverable": false,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "smoke": [
+  {
+   "id": "x01",
+   "truth": "healthy",
+   "feature": "smoke-price",
+   "traits": [
+    "noncommerce"
+   ],
+   "recoverable": false,
+   "shipped": "passed",
+   "reversed": "failed"
+  }
+ ]
+}

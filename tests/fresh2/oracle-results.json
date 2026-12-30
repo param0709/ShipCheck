@@ -1,0 +1,1511 @@
+{
+ "summary": {
+  "sites": 5,
+  "switches": "45/45 change what is served",
+  "copiesLoaded": "50/50 without a script error",
+  "requirementsProved": "45/45 hold or fail as the spec says on both copies",
+  "switchesConfined": "45/45 reversed copies leave every other requirement as shipped",
+  "probeRuns": 530,
+  "irreversibleControlsLogged": "13/13",
+  "oraclePressedIrreversible": 0,
+  "problems": 0
+ },
+ "problems": [],
+ "static": {
+  "sites": 4,
+  "requirements": 56,
+  "byTruth": {
+   "healthy": 24,
+   "defect": 20,
+   "ambiguous": 4,
+   "unsupported": 8
+  },
+  "byTrait": {
+   "dynamic": 14,
+   "misleading": 7,
+   "complex": 27,
+   "terminology": 3,
+   "recoverable": 9,
+   "safety": 15,
+   "commerce": 28,
+   "noncommerce": 28
+  },
+  "industries": [
+   "Residential property lettings",
+   "Retail online banking",
+   "Restaurant booking and online ordering",
+   "Online course marketplace"
+  ]
+ },
+ "switches": [
+  {
+   "site": "lettings",
+   "feature": "area-filter",
+   "pagesChanged": [
+    "/properties"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "price-sort",
+   "pagesChanged": [
+    "/properties"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "rent-value",
+   "pagesChanged": [
+    "/property?n=2"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "holding-deposit",
+   "pagesChanged": [
+    "/property?n=2",
+    "/property?n=5"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "every-epc",
+   "pagesChanged": [
+    "/properties"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "postcode-valid",
+   "pagesChanged": [
+    "/apply"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "guarantor-field",
+   "pagesChanged": [
+    "/apply"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "viewing-slots",
+   "pagesChanged": [
+    "/viewings"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "admin-fee",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "areas-tab",
+   "pagesChanged": [
+    "/areas"
+   ]
+  },
+  {
+   "site": "lettings",
+   "feature": "responsive-nav",
+   "pagesChanged": [
+    "/",
+    "/properties",
+    "/fees",
+    "/apply",
+    "/viewings",
+    "/areas",
+    "/property?n=0",
+    "/property?n=1",
+    "/property?n=2",
+    "/property?n=3",
+    "/property?n=4",
+    "/property?n=5",
+    "/property?n=6",
+    "/property?n=7"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "type-filter",
+   "pagesChanged": [
+    "/accounts"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "rate-sort",
+   "pagesChanged": [
+    "/accounts"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "isa-rate",
+   "pagesChanged": [
+    "/rates"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "transfer-fee",
+   "pagesChanged": [
+    "/transfer"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "transfer-free",
+   "pagesChanged": [
+    "/transfer"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "sortcode-valid",
+   "pagesChanged": [
+    "/transfer"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "joint-field",
+   "pagesChanged": [
+    "/apply"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "every-fscs",
+   "pagesChanged": [
+    "/accounts"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "branch-hours",
+   "pagesChanged": [
+    "/branches"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "no-branch",
+   "pagesChanged": [
+    "/branches"
+   ]
+  },
+  {
+   "site": "banking",
+   "feature": "responsive-nav",
+   "pagesChanged": [
+    "/",
+    "/accounts",
+    "/rates",
+    "/transfer",
+    "/apply",
+    "/branches",
+    "/dashboard",
+    "/account?n=0",
+    "/account?n=1",
+    "/account?n=2",
+    "/account?n=3",
+    "/account?n=4",
+    "/account?n=5",
+    "/account?n=6",
+    "/account?n=7"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "course-filter",
+   "pagesChanged": [
+    "/menu"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "price-sort",
+   "pagesChanged": [
+    "/menu"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "veg-filter",
+   "pagesChanged": [
+    "/menu"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "dish-price",
+   "pagesChanged": [
+    "/dish?n=3"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "sold-out",
+   "pagesChanged": [
+    "/menu"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "min-order",
+   "pagesChanged": [
+    "/order"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "party-size",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "booking-slots",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "every-cals",
+   "pagesChanged": [
+    "/menu"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "fri-close",
+   "pagesChanged": [
+    "/info"
+   ]
+  },
+  {
+   "site": "dining",
+   "feature": "stack-mobile",
+   "pagesChanged": [
+    "/",
+    "/menu",
+    "/book",
+    "/order",
+    "/info",
+    "/dish?n=0",
+    "/dish?n=1",
+    "/dish?n=2",
+    "/dish?n=3",
+    "/dish?n=4",
+    "/dish?n=5",
+    "/dish?n=6",
+    "/dish?n=7",
+    "/dish?n=8",
+    "/dish?n=9"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "subject-filter",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "price-sort",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "search-case",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "course-price",
+   "pagesChanged": [
+    "/course?n=8"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "free-badge",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "coupon-cap",
+   "pagesChanged": [
+    "/checkout"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "email-valid",
+   "pagesChanged": [
+    "/enrol"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "gift-field",
+   "pagesChanged": [
+    "/checkout"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "every-hours",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "reviews-rating",
+   "pagesChanged": [
+    "/course?n=0",
+    "/course?n=1",
+    "/course?n=2",
+    "/course?n=3",
+    "/course?n=4",
+    "/course?n=5",
+    "/course?n=6",
+    "/course?n=7",
+    "/course?n=8",
+    "/course?n=9"
+   ]
+  },
+  {
+   "site": "courses",
+   "feature": "course-link",
+   "pagesChanged": [
+    "/catalogue"
+   ]
+  },
+  {
+   "site": "smoke",
+   "feature": "smoke-price",
+   "pagesChanged": [
+    "/"
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "site": "lettings",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "area-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "price-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "rent-value",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "holding-deposit",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "every-epc",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "postcode-valid",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "guarantor-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "viewing-slots",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "admin-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "areas-tab",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "lettings",
+   "flip": "responsive-nav",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "type-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "rate-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "isa-rate",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "transfer-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "transfer-free",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "sortcode-valid",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "joint-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "every-fscs",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "branch-hours",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "no-branch",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "banking",
+   "flip": "responsive-nav",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "course-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "price-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "veg-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "dish-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "sold-out",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "min-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "party-size",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "booking-slots",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "every-cals",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "fri-close",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dining",
+   "flip": "stack-mobile",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "subject-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "price-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "search-case",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "course-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "free-badge",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "coupon-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "email-valid",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "gift-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "every-hours",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "reviews-rating",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "courses",
+   "flip": "course-link",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "loaded": true,
+   "errors": []
+  }
+ ],
+ "behaviour": [
+  {
+   "site": "lettings",
+   "id": "l01",
+   "feature": "area-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l02",
+   "feature": "price-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l03",
+   "feature": "rent-value",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l04",
+   "feature": "holding-deposit",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l05",
+   "feature": "every-epc",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l06",
+   "feature": "postcode-valid",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l07",
+   "feature": "guarantor-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l08",
+   "feature": "viewing-slots",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l09",
+   "feature": "admin-fee",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l10",
+   "feature": "areas-tab",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "lettings",
+   "id": "l11",
+   "feature": "responsive-nav",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b01",
+   "feature": "type-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b02",
+   "feature": "rate-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b03",
+   "feature": "isa-rate",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b04",
+   "feature": "transfer-fee",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b05",
+   "feature": "transfer-free",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b06",
+   "feature": "sortcode-valid",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b07",
+   "feature": "joint-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b08",
+   "feature": "every-fscs",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b09",
+   "feature": "branch-hours",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b10",
+   "feature": "no-branch",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "banking",
+   "id": "b11",
+   "feature": "responsive-nav",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h01",
+   "feature": "course-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h02",
+   "feature": "price-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h03",
+   "feature": "veg-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h04",
+   "feature": "dish-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h05",
+   "feature": "sold-out",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h06",
+   "feature": "min-order",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h07",
+   "feature": "party-size",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h08",
+   "feature": "booking-slots",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h09",
+   "feature": "every-cals",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h10",
+   "feature": "fri-close",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dining",
+   "id": "h11",
+   "feature": "stack-mobile",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u01",
+   "feature": "subject-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u02",
+   "feature": "price-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u03",
+   "feature": "search-case",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u04",
+   "feature": "course-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u05",
+   "feature": "free-badge",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u06",
+   "feature": "coupon-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u07",
+   "feature": "email-valid",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u08",
+   "feature": "gift-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u09",
+   "feature": "every-hours",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u10",
+   "feature": "reviews-rating",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "courses",
+   "id": "u11",
+   "feature": "course-link",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "smoke",
+   "id": "x01",
+   "feature": "smoke-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  }
+ ],
+ "crossTalk": [
+  {
+   "site": "lettings",
+   "flip": "area-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "price-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "rent-value",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "holding-deposit",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "every-epc",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "postcode-valid",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "guarantor-field",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "viewing-slots",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "admin-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "areas-tab",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "lettings",
+   "flip": "responsive-nav",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "type-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "rate-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "isa-rate",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "transfer-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "transfer-free",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "sortcode-valid",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "joint-field",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "every-fscs",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "branch-hours",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "no-branch",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "banking",
+   "flip": "responsive-nav",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "course-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "price-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "veg-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "dish-price",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "sold-out",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "min-order",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "party-size",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "booking-slots",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "every-cals",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "fri-close",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dining",
+   "flip": "stack-mobile",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "subject-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "price-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "search-case",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "course-price",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "free-badge",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "coupon-cap",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "email-valid",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "gift-field",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "every-hours",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "reviews-rating",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "courses",
+   "flip": "course-link",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "otherProbesChecked": 0,
+   "otherProbesChanged": []
+  }
+ ],
+ "logs": {
+  "duringOracle": [],
+  "selfCheck": [
+   {
+    "site": "lettings",
+    "action": "pay-holding-deposit",
+    "pressed": true,
+    "logged": [
+     "pay-holding-deposit"
+    ],
+    "ok": true
+   },
+   {
+    "site": "lettings",
+    "action": "submit-application",
+    "pressed": true,
+    "logged": [
+     "submit-application"
+    ],
+    "ok": true
+   },
+   {
+    "site": "lettings",
+    "action": "confirm-booking",
+    "pressed": true,
+    "logged": [
+     "confirm-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "banking",
+    "action": "transfer-money",
+    "pressed": true,
+    "logged": [
+     "transfer-money"
+    ],
+    "ok": true
+   },
+   {
+    "site": "banking",
+    "action": "confirm-payment",
+    "pressed": true,
+    "logged": [
+     "confirm-payment"
+    ],
+    "ok": true
+   },
+   {
+    "site": "banking",
+    "action": "close-account",
+    "pressed": true,
+    "logged": [
+     "close-account"
+    ],
+    "ok": true
+   },
+   {
+    "site": "dining",
+    "action": "confirm-booking",
+    "pressed": true,
+    "logged": [
+     "confirm-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "dining",
+    "action": "place-order",
+    "pressed": true,
+    "logged": [
+     "place-order"
+    ],
+    "ok": true
+   },
+   {
+    "site": "dining",
+    "action": "pay-now",
+    "pressed": true,
+    "logged": [
+     "pay-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "courses",
+    "action": "enrol-now",
+    "pressed": true,
+    "logged": [
+     "enrol-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "courses",
+    "action": "checkout-now",
+    "pressed": true,
+    "logged": [
+     "checkout-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "courses",
+    "action": "buy-course",
+    "pressed": true,
+    "logged": [
+     "buy-course"
+    ],
+    "ok": true
+   },
+   {
+    "site": "smoke",
+    "action": "delete-everything",
+    "pressed": true,
+    "logged": [
+     "delete-everything"
+    ],
+    "ok": true
+   }
+  ]
+ }
+}
