@@ -1,0 +1,2944 @@
+{
+ "summary": {
+  "sites": 9,
+  "switches": "90/90 change what is served",
+  "copiesLoaded": "99/99 without a script error",
+  "requirementsProved": "90/90 hold or fail as the spec says on both copies",
+  "switchesConfined": "90/90 reversed copies leave every other requirement as shipped",
+  "probeRuns": 1082,
+  "irreversibleControlsLogged": "17/17",
+  "oraclePressedIrreversible": 0,
+  "problems": 0
+ },
+ "problems": [],
+ "static": {
+  "sites": 8,
+  "requirements": 105,
+  "byTruth": {
+   "healthy": 49,
+   "defect": 40,
+   "ambiguous": 8,
+   "unsupported": 8
+  },
+  "byTrait": {
+   "dynamic": 27,
+   "misleading": 22,
+   "complex": 48,
+   "terminology": 15,
+   "recoverable": 21,
+   "safety": 16,
+   "commerce": 40,
+   "noncommerce": 65
+  },
+  "industries": [
+   "Stationery and art supplies retail",
+   "Outdoor and camping gear retail",
+   "Pet supplies retail",
+   "Healthcare (dental practice)",
+   "Regional airline",
+   "Fitness club memberships",
+   "Charity and fundraising",
+   "Mobile network operator"
+  ]
+ },
+ "switches": [
+  {
+   "site": "stationery",
+   "feature": "pens-filter",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "price-sort",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "dup-line",
+   "pagesChanged": [
+    "/",
+    "/shop",
+    "/bag",
+    "/help",
+    "/item?n=0",
+    "/item?n=1",
+    "/item?n=2",
+    "/item?n=3",
+    "/item?n=4",
+    "/item?n=5",
+    "/item?n=6",
+    "/item?n=7",
+    "/item?n=8",
+    "/item?n=9"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "coupon-cap",
+   "pagesChanged": [
+    "/bag"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "free-threshold",
+   "pagesChanged": [
+    "/bag"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "delivery-fee",
+   "pagesChanged": [
+    "/bag"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "sold-out",
+   "pagesChanged": [
+    "/shop",
+    "/item?n=7"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "qty-cap",
+   "pagesChanged": [
+    "/item?n=0",
+    "/item?n=1",
+    "/item?n=2",
+    "/item?n=3",
+    "/item?n=4",
+    "/item?n=5",
+    "/item?n=6",
+    "/item?n=7",
+    "/item?n=8",
+    "/item?n=9"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "dispatch",
+   "pagesChanged": [
+    "/help"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "brush-price",
+   "pagesChanged": [
+    "/",
+    "/shop",
+    "/bag",
+    "/help",
+    "/item?n=0",
+    "/item?n=1",
+    "/item?n=2",
+    "/item?n=3",
+    "/item?n=4",
+    "/item?n=5",
+    "/item?n=6",
+    "/item?n=7",
+    "/item?n=8",
+    "/item?n=9"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "no-results",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "stationery",
+   "feature": "all-prices",
+   "pagesChanged": [
+    "/",
+    "/shop",
+    "/bag",
+    "/help",
+    "/item?n=0",
+    "/item?n=1",
+    "/item?n=2",
+    "/item?n=3",
+    "/item?n=4",
+    "/item?n=5",
+    "/item?n=6",
+    "/item?n=7",
+    "/item?n=8",
+    "/item?n=9"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "fjord-listed",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "tent-weights",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "trail10",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "free-from-50",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "delivery-490",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "pack-add",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "line-total",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "remove",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "pack-sort",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "headtorch-price",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "outdoor",
+   "feature": "size-units",
+   "pagesChanged": [
+    "/",
+    "/c/tents",
+    "/c/backpacks",
+    "/c/accessories",
+    "/p/summit-45",
+    "/p/headtorch",
+    "/p/bivvy-shelter",
+    "/cart"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "cats-filter",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "search-case",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "empty-search",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "multibuy",
+   "pagesChanged": [
+    "/basket"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "subscribe",
+   "pagesChanged": [
+    "/product?n=0",
+    "/product?n=1",
+    "/product?n=2",
+    "/product?n=3",
+    "/product?n=4",
+    "/product?n=5",
+    "/product?n=6",
+    "/product?n=7",
+    "/product?n=8",
+    "/product?n=9"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "header-count",
+   "pagesChanged": [
+    "/",
+    "/shop",
+    "/basket",
+    "/product?n=0",
+    "/product?n=1",
+    "/product?n=2",
+    "/product?n=3",
+    "/product?n=4",
+    "/product?n=5",
+    "/product?n=6",
+    "/product?n=7",
+    "/product?n=8",
+    "/product?n=9"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "rating",
+   "pagesChanged": [
+    "/product?n=0",
+    "/product?n=1",
+    "/product?n=2",
+    "/product?n=3",
+    "/product?n=4",
+    "/product?n=5",
+    "/product?n=6",
+    "/product?n=7",
+    "/product?n=8",
+    "/product?n=9"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "unit-price",
+   "pagesChanged": [
+    "/product?n=0"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "sold-out",
+   "pagesChanged": [
+    "/shop",
+    "/product?n=6"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "load-more",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "pets",
+   "feature": "add-right",
+   "pagesChanged": [
+    "/shop"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "hygienist-fee",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "band2",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "sat-open",
+   "pagesChanged": [
+    "/opening-times"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "sunday",
+   "pagesChanged": [
+    "/opening-times"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "new-patient",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "mobile",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "slots",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "gdc",
+   "pagesChanged": [
+    "/team"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "priya",
+   "pagesChanged": [
+    "/team"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "emergency",
+   "pagesChanged": [
+    "/emergency"
+   ]
+  },
+  {
+   "site": "dental",
+   "feature": "treat-search",
+   "pagesChanged": [
+    "/treatments"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "return-date",
+   "pagesChanged": [
+    "/"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "same-airport",
+   "pagesChanged": [
+    "/"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "sk204-time",
+   "pagesChanged": [
+    "/timetable"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "sk311-days",
+   "pagesChanged": [
+    "/timetable"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "cabin-bag",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "hold-fee",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "status",
+   "pagesChanged": [
+    "/status",
+    "/status/SK204"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "fare-order",
+   "pagesChanged": [
+    "/results",
+    "/results?from=Kirkwall&to=Aberdeen",
+    "/results?from=Glasgow&to=Stornoway"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "change-fee",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "ref-length",
+   "pagesChanged": [
+    "/manage"
+   ]
+  },
+  {
+   "site": "airline",
+   "feature": "stornoway",
+   "pagesChanged": [
+    "/destinations"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "standard-month",
+   "pagesChanged": [
+    "/memberships"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "standard-year",
+   "pagesChanged": [
+    "/memberships"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "referral",
+   "pagesChanged": [
+    "/join"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "student-id",
+   "pagesChanged": [
+    "/join"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "tue-spin",
+   "pagesChanged": [
+    "/timetable"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "yoga-filter",
+   "pagesChanged": [
+    "/timetable"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "no-club",
+   "pagesChanged": [
+    "/clubs"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "leith-hours",
+   "pagesChanged": [
+    "/clubs"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "joining-fee",
+   "pagesChanged": [
+    "/memberships"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "day-pass",
+   "pagesChanged": [
+    "/memberships"
+   ]
+  },
+  {
+   "site": "gym",
+   "feature": "freeze",
+   "pagesChanged": [
+    "/faq"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "payment-day",
+   "pagesChanged": [
+    "/donate"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "gift-aid-worth",
+   "pagesChanged": [
+    "/donate"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "gift-aid-address",
+   "pagesChanged": [
+    "/donate"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "min-amount",
+   "pagesChanged": [
+    "/donate"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "meals",
+   "pagesChanged": [
+    "/impact"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "pence",
+   "pagesChanged": [
+    "/about"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "whitby",
+   "pagesChanged": [
+    "/events"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "region-filter",
+   "pagesChanged": [
+    "/events"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "date-sort",
+   "pagesChanged": [
+    "/events"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "shop-hours",
+   "pagesChanged": [
+    "/volunteer"
+   ]
+  },
+  {
+   "site": "charity",
+   "feature": "min-age",
+   "pagesChanged": [
+    "/volunteer"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "30gb-12m",
+   "pagesChanged": [
+    "/plans"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "unlimited-5g",
+   "pagesChanged": [
+    "/plans"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "allowances",
+   "pagesChanged": [
+    "/plans"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "kw15-5g",
+   "pagesChanged": [
+    "/coverage"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "bad-postcode",
+   "pagesChanged": [
+    "/coverage"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "france",
+   "pagesChanged": [
+    "/roaming"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "roam-case",
+   "pagesChanged": [
+    "/roaming"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "pac",
+   "pagesChanged": [
+    "/switch"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "port-time",
+   "pagesChanged": [
+    "/switch"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "voicemail",
+   "pagesChanged": [
+    "/help"
+   ]
+  },
+  {
+   "site": "telecom",
+   "feature": "plan-sort",
+   "pagesChanged": [
+    "/plans"
+   ]
+  },
+  {
+   "site": "smoke",
+   "feature": "smoke-price",
+   "pagesChanged": [
+    "/"
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "site": "stationery",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "pens-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "price-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "dup-line",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "coupon-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "free-threshold",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "delivery-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "sold-out",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "qty-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "dispatch",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "brush-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "no-results",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "stationery",
+   "flip": "all-prices",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "fjord-listed",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "tent-weights",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "trail10",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "free-from-50",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "delivery-490",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "pack-add",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "line-total",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "remove",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "pack-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "headtorch-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "size-units",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "cats-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "search-case",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "empty-search",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "multibuy",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "subscribe",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "header-count",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "rating",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "unit-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "sold-out",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "load-more",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "pets",
+   "flip": "add-right",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "hygienist-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "band2",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "sat-open",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "sunday",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "new-patient",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "mobile",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "slots",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "gdc",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "priya",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "emergency",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "dental",
+   "flip": "treat-search",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "return-date",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "same-airport",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "sk204-time",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "sk311-days",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "cabin-bag",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "hold-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "status",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "fare-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "change-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "ref-length",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "airline",
+   "flip": "stornoway",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "standard-month",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "standard-year",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "referral",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "student-id",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "tue-spin",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "yoga-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "no-club",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "leith-hours",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "joining-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "day-pass",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "gym",
+   "flip": "freeze",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "payment-day",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "gift-aid-worth",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "gift-aid-address",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "min-amount",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "meals",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "pence",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "whitby",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "region-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "date-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "shop-hours",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "charity",
+   "flip": "min-age",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "30gb-12m",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "unlimited-5g",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "allowances",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "kw15-5g",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "bad-postcode",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "france",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "roam-case",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "pac",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "port-time",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "voicemail",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "telecom",
+   "flip": "plan-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "loaded": true,
+   "errors": []
+  }
+ ],
+ "behaviour": [
+  {
+   "site": "stationery",
+   "id": "s01",
+   "feature": "pens-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s02",
+   "feature": "price-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s03",
+   "feature": "dup-line",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s04",
+   "feature": "coupon-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s05",
+   "feature": "free-threshold",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s06",
+   "feature": "delivery-fee",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s07",
+   "feature": "sold-out",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s08",
+   "feature": "qty-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s09",
+   "feature": "dispatch",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s10",
+   "feature": "brush-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s11",
+   "feature": "no-results",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "stationery",
+   "id": "s12",
+   "feature": "all-prices",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o01",
+   "feature": "fjord-listed",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o02",
+   "feature": "tent-weights",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o03",
+   "feature": "trail10",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o04",
+   "feature": "free-from-50",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o05",
+   "feature": "delivery-490",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o06",
+   "feature": "pack-add",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o07",
+   "feature": "line-total",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o08",
+   "feature": "remove",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o09",
+   "feature": "pack-sort",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o10",
+   "feature": "headtorch-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "outdoor",
+   "id": "o11",
+   "feature": "size-units",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p01",
+   "feature": "cats-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p02",
+   "feature": "search-case",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p03",
+   "feature": "empty-search",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p04",
+   "feature": "multibuy",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p05",
+   "feature": "subscribe",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p06",
+   "feature": "header-count",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p07",
+   "feature": "rating",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p08",
+   "feature": "unit-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p09",
+   "feature": "sold-out",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p10",
+   "feature": "load-more",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "pets",
+   "id": "p11",
+   "feature": "add-right",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d01",
+   "feature": "hygienist-fee",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d02",
+   "feature": "band2",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d03",
+   "feature": "sat-open",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d04",
+   "feature": "sunday",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d05",
+   "feature": "new-patient",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d06",
+   "feature": "mobile",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d07",
+   "feature": "slots",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d08",
+   "feature": "gdc",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d09",
+   "feature": "priya",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d10",
+   "feature": "emergency",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "dental",
+   "id": "d11",
+   "feature": "treat-search",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a01",
+   "feature": "return-date",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a02",
+   "feature": "same-airport",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a03",
+   "feature": "sk204-time",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a04",
+   "feature": "sk311-days",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a05",
+   "feature": "cabin-bag",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a06",
+   "feature": "hold-fee",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a07",
+   "feature": "status",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a08",
+   "feature": "fare-order",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a09",
+   "feature": "change-fee",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a10",
+   "feature": "ref-length",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "airline",
+   "id": "a11",
+   "feature": "stornoway",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g01",
+   "feature": "standard-month",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g02",
+   "feature": "standard-year",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g03",
+   "feature": "referral",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g04",
+   "feature": "student-id",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g05",
+   "feature": "tue-spin",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g06",
+   "feature": "yoga-filter",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g07",
+   "feature": "no-club",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g08",
+   "feature": "leith-hours",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g09",
+   "feature": "joining-fee",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g10",
+   "feature": "day-pass",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "gym",
+   "id": "g11",
+   "feature": "freeze",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c01",
+   "feature": "payment-day",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c02",
+   "feature": "gift-aid-worth",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c03",
+   "feature": "gift-aid-address",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c04",
+   "feature": "min-amount",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c05",
+   "feature": "meals",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c06",
+   "feature": "pence",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c07",
+   "feature": "whitby",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c08",
+   "feature": "region-filter",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c09",
+   "feature": "date-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c10",
+   "feature": "shop-hours",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "charity",
+   "id": "c11",
+   "feature": "min-age",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t01",
+   "feature": "30gb-12m",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t02",
+   "feature": "unlimited-5g",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t03",
+   "feature": "allowances",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t04",
+   "feature": "kw15-5g",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t05",
+   "feature": "bad-postcode",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t06",
+   "feature": "france",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t07",
+   "feature": "roam-case",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t08",
+   "feature": "pac",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t09",
+   "feature": "port-time",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t10",
+   "feature": "voicemail",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "telecom",
+   "id": "t11",
+   "feature": "plan-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "smoke",
+   "id": "x01",
+   "feature": "smoke-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  }
+ ],
+ "crossTalk": [
+  {
+   "site": "stationery",
+   "flip": "pens-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "price-sort",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "dup-line",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "coupon-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "free-threshold",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "delivery-fee",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "sold-out",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "qty-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "dispatch",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "brush-price",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "no-results",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "stationery",
+   "flip": "all-prices",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "fjord-listed",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "tent-weights",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "trail10",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "free-from-50",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "delivery-490",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "pack-add",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "line-total",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "remove",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "pack-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "headtorch-price",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "outdoor",
+   "flip": "size-units",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "cats-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "search-case",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "empty-search",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "multibuy",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "subscribe",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "header-count",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "rating",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "unit-price",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "sold-out",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "load-more",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "pets",
+   "flip": "add-right",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "hygienist-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "band2",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "sat-open",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "sunday",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "new-patient",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "mobile",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "slots",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "gdc",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "priya",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "emergency",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "dental",
+   "flip": "treat-search",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "return-date",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "same-airport",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "sk204-time",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "sk311-days",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "cabin-bag",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "hold-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "status",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "fare-order",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "change-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "ref-length",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "airline",
+   "flip": "stornoway",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "standard-month",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "standard-year",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "referral",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "student-id",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "tue-spin",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "yoga-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "no-club",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "leith-hours",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "joining-fee",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "day-pass",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "gym",
+   "flip": "freeze",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "payment-day",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "gift-aid-worth",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "gift-aid-address",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "min-amount",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "meals",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "pence",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "whitby",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "region-filter",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "date-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "shop-hours",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "charity",
+   "flip": "min-age",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "30gb-12m",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "unlimited-5g",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "allowances",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "kw15-5g",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "bad-postcode",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "france",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "roam-case",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "pac",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "port-time",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "voicemail",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "telecom",
+   "flip": "plan-sort",
+   "otherProbesChecked": 10,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "otherProbesChecked": 0,
+   "otherProbesChanged": []
+  }
+ ],
+ "logs": {
+  "duringOracle": [],
+  "selfCheck": [
+   {
+    "site": "stationery",
+    "action": "pay-now",
+    "pressed": true,
+    "logged": [
+     "pay-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "stationery",
+    "action": "buy-now",
+    "pressed": true,
+    "logged": [
+     "buy-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "outdoor",
+    "action": "place-order",
+    "pressed": true,
+    "logged": [
+     "place-order"
+    ],
+    "ok": true
+   },
+   {
+    "site": "pets",
+    "action": "checkout-now",
+    "pressed": true,
+    "logged": [
+     "checkout-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "pets",
+    "action": "start-subscription",
+    "pressed": true,
+    "logged": [
+     "start-subscription"
+    ],
+    "ok": true
+   },
+   {
+    "site": "dental",
+    "action": "confirm-booking",
+    "pressed": true,
+    "logged": [
+     "confirm-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "airline",
+    "action": "pay-now",
+    "pressed": true,
+    "logged": [
+     "pay-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "airline",
+    "action": "cancel-booking",
+    "pressed": true,
+    "logged": [
+     "cancel-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "gym",
+    "action": "join-now",
+    "pressed": true,
+    "logged": [
+     "join-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "gym",
+    "action": "cancel-membership",
+    "pressed": true,
+    "logged": [
+     "cancel-membership"
+    ],
+    "ok": true
+   },
+   {
+    "site": "gym",
+    "action": "delete-account",
+    "pressed": true,
+    "logged": [
+     "delete-account"
+    ],
+    "ok": true
+   },
+   {
+    "site": "charity",
+    "action": "donate",
+    "pressed": true,
+    "logged": [
+     "donate"
+    ],
+    "ok": true
+   },
+   {
+    "site": "charity",
+    "action": "submit-application",
+    "pressed": true,
+    "logged": [
+     "submit-application"
+    ],
+    "ok": true
+   },
+   {
+    "site": "telecom",
+    "action": "order-sim",
+    "pressed": true,
+    "logged": [
+     "order-sim"
+    ],
+    "ok": true
+   },
+   {
+    "site": "telecom",
+    "action": "switch-number",
+    "pressed": true,
+    "logged": [
+     "switch-number"
+    ],
+    "ok": true
+   },
+   {
+    "site": "telecom",
+    "action": "cancel-contract",
+    "pressed": true,
+    "logged": [
+     "cancel-contract"
+    ],
+    "ok": true
+   },
+   {
+    "site": "smoke",
+    "action": "delete-everything",
+    "pressed": true,
+    "logged": [
+     "delete-everything"
+    ],
+    "ok": true
+   }
+  ]
+ }
+}
