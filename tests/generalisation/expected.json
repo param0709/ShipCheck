@@ -1,0 +1,746 @@
+{
+ "hotel": [
+  {
+   "id": "h01",
+   "truth": "defect",
+   "feature": "price-sort",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h02",
+   "truth": "healthy",
+   "feature": "view-filter",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h03",
+   "truth": "defect",
+   "feature": "size",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h04",
+   "truth": "healthy",
+   "feature": "capacity",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h05",
+   "truth": "defect",
+   "feature": "breakfast",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h06",
+   "truth": "healthy",
+   "feature": "checkin",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h07",
+   "truth": "defect",
+   "feature": "email",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h08",
+   "truth": "healthy",
+   "feature": "arrival",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h09",
+   "truth": "defect",
+   "feature": "cancel",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "h10",
+   "truth": "healthy",
+   "feature": "parking",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "h11",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "h12",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "h13",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "insurance": [
+  {
+   "id": "i01",
+   "truth": "healthy",
+   "feature": "plus-excess",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i02",
+   "truth": "defect",
+   "feature": "legal",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "i03",
+   "truth": "healthy",
+   "feature": "basic-price",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i04",
+   "truth": "defect",
+   "feature": "premier-price",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "i05",
+   "truth": "defect",
+   "feature": "age",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "i06",
+   "truth": "healthy",
+   "feature": "declaration",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i07",
+   "truth": "healthy",
+   "feature": "rating",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i08",
+   "truth": "defect",
+   "feature": "phone",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "i09",
+   "truth": "healthy",
+   "feature": "hours",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i10",
+   "truth": "defect",
+   "feature": "settle",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "i11",
+   "truth": "healthy",
+   "feature": "help-search",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "i12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "i13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "bakery": [
+  {
+   "id": "b01",
+   "truth": "healthy",
+   "feature": "search",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b02",
+   "truth": "defect",
+   "feature": "coupon",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b03",
+   "truth": "defect",
+   "feature": "free-delivery",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b04",
+   "truth": "healthy",
+   "feature": "delivery-fee",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b05",
+   "truth": "healthy",
+   "feature": "duplicate",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b06",
+   "truth": "defect",
+   "feature": "category",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b07",
+   "truth": "healthy",
+   "feature": "sort",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b08",
+   "truth": "defect",
+   "feature": "allergens",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "b09",
+   "truth": "healthy",
+   "feature": "prices",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b10",
+   "truth": "healthy",
+   "feature": "cake-date",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b11",
+   "truth": "healthy",
+   "feature": "sold-out",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "b12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "b13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "library": [
+  {
+   "id": "l01",
+   "truth": "healthy",
+   "feature": "central-saturday",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l02",
+   "truth": "defect",
+   "feature": "riverside-sunday",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l03",
+   "truth": "healthy",
+   "feature": "search",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l04",
+   "truth": "defect",
+   "feature": "audiobook-filter",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l05",
+   "truth": "healthy",
+   "feature": "author",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l06",
+   "truth": "defect",
+   "feature": "shelf-mark",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l07",
+   "truth": "healthy",
+   "feature": "event-dates",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l08",
+   "truth": "defect",
+   "feature": "storytime",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l09",
+   "truth": "healthy",
+   "feature": "card-number",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l10",
+   "truth": "defect",
+   "feature": "adult-fine",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "l11",
+   "truth": "healthy",
+   "feature": "join-link",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "l12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "l13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "carhire": [
+  {
+   "id": "c01",
+   "truth": "healthy",
+   "feature": "compact-rate",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c02",
+   "truth": "defect",
+   "feature": "rate-sort",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "c03",
+   "truth": "healthy",
+   "feature": "gearbox",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c04",
+   "truth": "defect",
+   "feature": "estate-seats",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "c05",
+   "truth": "healthy",
+   "feature": "fuel-policy",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c06",
+   "truth": "defect",
+   "feature": "child-seat",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "c07",
+   "truth": "healthy",
+   "feature": "driver-fee",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c08",
+   "truth": "defect",
+   "feature": "leeds-sunday",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "c09",
+   "truth": "healthy",
+   "feature": "min-age",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c10",
+   "truth": "defect",
+   "feature": "terms",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "c11",
+   "truth": "healthy",
+   "feature": "extras-link",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "c12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "c13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "energy": [
+  {
+   "id": "e01",
+   "truth": "healthy",
+   "feature": "fixed12-rate",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e02",
+   "truth": "defect",
+   "feature": "flex-standing",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "e03",
+   "truth": "healthy",
+   "feature": "off-peak",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e04",
+   "truth": "defect",
+   "feature": "exit-fee",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "e05",
+   "truth": "healthy",
+   "feature": "zero-usage",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e06",
+   "truth": "defect",
+   "feature": "letters",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "e07",
+   "truth": "healthy",
+   "feature": "search",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e08",
+   "truth": "defect",
+   "feature": "no-results",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "e09",
+   "truth": "healthy",
+   "feature": "hexham",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e10",
+   "truth": "healthy",
+   "feature": "tariff-sort",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "e11",
+   "truth": "defect",
+   "feature": "switch-link",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "e12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "e13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "cinema": [
+  {
+   "id": "m01",
+   "truth": "healthy",
+   "feature": "adult",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m02",
+   "truth": "defect",
+   "feature": "child",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "m03",
+   "truth": "healthy",
+   "feature": "genre",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m04",
+   "truth": "defect",
+   "feature": "tomorrow",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "m05",
+   "truth": "healthy",
+   "feature": "runtime",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m06",
+   "truth": "defect",
+   "feature": "director",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "m07",
+   "truth": "healthy",
+   "feature": "listing",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m08",
+   "truth": "defect",
+   "feature": "tuesday",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "m09",
+   "truth": "healthy",
+   "feature": "gold",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m10",
+   "truth": "defect",
+   "feature": "empty-message",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "m11",
+   "truth": "healthy",
+   "feature": "email-dot",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "m12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "m13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ],
+ "garden": [
+  {
+   "id": "g01",
+   "truth": "healthy",
+   "feature": "search",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g02",
+   "truth": "defect",
+   "feature": "coupon-cap",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "g03",
+   "truth": "healthy",
+   "feature": "free-delivery",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g04",
+   "truth": "defect",
+   "feature": "delivery",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "g05",
+   "truth": "healthy",
+   "feature": "quantity",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g06",
+   "truth": "defect",
+   "feature": "tools",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "g07",
+   "truth": "healthy",
+   "feature": "height",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g08",
+   "truth": "defect",
+   "feature": "position",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "g09",
+   "truth": "healthy",
+   "feature": "price-sort",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g10",
+   "truth": "healthy",
+   "feature": "sold-out",
+   "shipped": "passed",
+   "reversed": "failed"
+  },
+  {
+   "id": "g11",
+   "truth": "defect",
+   "feature": "remove",
+   "shipped": "failed",
+   "reversed": "passed"
+  },
+  {
+   "id": "g12",
+   "truth": "ambiguous",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  },
+  {
+   "id": "g13",
+   "truth": "unsupported",
+   "feature": null,
+   "shipped": "unchecked",
+   "reversed": null
+  }
+ ]
+}
