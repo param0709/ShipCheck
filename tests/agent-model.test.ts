@@ -40,6 +40,17 @@ describe("the agent's model client", () => {
     expect(budget.usage().externalCalls).toBe(1);
   });
 
+  it("removes credentials from page text before it is sent", async () => {
+    let body = "";
+    const model = createAgentModel({ geminiKey: "k" }, {
+      consent: true,
+      fetchImpl: ((_url: string, init?: RequestInit) => { body = String(init?.body); return Promise.resolve(ok("{}")); }) as typeof fetch,
+    });
+    await model.ask({ ...request, prompt: "link \"Reset\" https://site.test/reset?token=abc123def456\nTeam plan $29" });
+    expect(body).not.toContain("abc123def456");
+    expect(body).toContain("Team plan $29");
+  });
+
   it("moves to the next model when a day's quota is spent, and does not return", async () => {
     const { model, sent } = harness((url) =>
       url.includes("flash-lite-latest") ? new Response('{"error":{"details":[{"quotaId":"GenerateRequestsPerDayPerProject"}]}}', { status: 429 }) : ok("{}"));
