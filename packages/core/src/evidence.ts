@@ -537,10 +537,23 @@ export function listFor(facts: PageFacts, noun: string): readonly PageItem[] {
   return [...groups.values()].sort((left, right) => rank(right) - rank(left))[0] ?? [];
 }
 
-const MORE = /\b(?:next page|load more|show more|see more|view all|older|page \d+ of \d+|showing \d+\s*(?:-|–|to)\s*\d+ of \d+)\b/iu;
-/** Whether a page says there is more of its list than it is showing. */
-export function hasMore(facts: PageFacts, pageText: string): boolean {
-  return MORE.test(pageText) || facts.menu.some((name) => /^(?:next|›|»|2)$/iu.test(name));
+const MORE = /\b(?:next page|load more|show more|see more|view all|older)\b/iu;
+const PAGE_OF = /\bpage\s+(\d+)\s+of\s+(\d+)\b/iu;
+const SHOWING = /\bshowing\s+(\d+)\s*(?:-|–|to)\s*(\d+)\s+of\s+(\d+)\b/iu;
+/**
+ * Whether a page says there is more of its list than it is showing. A page
+ * that counts its own place ("Page 3 of 3", "Showing 7–9 of 9") is taken at
+ * its word, and a control for more that cannot be pressed offers nothing more.
+ */
+export function hasMore(facts: PageFacts, pageText: string, disabled: readonly string[] = []): boolean {
+  const off = new Set(disabled.map((name) => name.trim().toLowerCase()));
+  const page = PAGE_OF.exec(pageText);
+  if (page !== null) return Number(page[1]) < Number(page[2]);
+  const showing = SHOWING.exec(pageText);
+  if (showing !== null) return Number(showing[2]) < Number(showing[3]);
+  const said = [...pageText.matchAll(new RegExp(MORE.source, "giu"))].map((match) => match[0].toLowerCase());
+  if (said.length > 0 && said.some((words) => ![...off].some((name) => name.includes(words)))) return true;
+  return facts.menu.some((name) => /^(?:next|›|»|2)$/iu.test(name) && !off.has(name.trim().toLowerCase()));
 }
 
 /** Judges an attribute every entry of a list must show. */

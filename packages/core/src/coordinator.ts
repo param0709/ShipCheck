@@ -637,7 +637,10 @@ export class Coordinator {
       // A figure the catalogue cannot compose is a fact about this case's own
       // input, not about the requirement behind it: the rule's other cases are
       // still worth running, and blocking them would hide real behaviour.
-      if (codeOf(last) !== "CART_TARGET_UNREACHABLE") {
+      // Nor is a case that stopped because it had nothing different left to
+      // try: that is about this case's own passes, and says nothing of the
+      // requirement's other cases.
+      if (codeOf(last) !== "CART_TARGET_UNREACHABLE" && stageOf(last, "interaction") !== "recovery") {
         for (const id of testCase.requirementIds) this.#blockedRequirements.add(id);
       }
       this.#record(testCase, {

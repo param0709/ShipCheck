@@ -586,10 +586,16 @@ describe("a recovery is only worth making when it can be made differently", () =
     expect("reason" in (last ?? {}) ? (last as { reason: string }).reason : "").toContain(
       "has been tried on this page",
     );
-    // Each pass said what it did, and no two said the same thing.
+    // Each pass said what it did, and no two said the same thing. (Task 7E.2:
+    // a pass that would only repeat an earlier one is no longer run at all, so
+    // the case stops sooner; the stop itself, repeated when the harness calls
+    // again, is not an approach and is left out of the comparison.)
     const strategies = results
       .map((result) => ("diagnostics" in result ? result.diagnostics?.strategy : undefined))
-      .filter((label): label is string => label !== undefined);
+      .filter((label): label is string => label !== undefined && !label.startsWith("Every approach"));
     expect(new Set(strategies).size).toBe(strategies.length);
-  });
+    // Task 7E.2: the repeat that confirms a mismatch gives missing evidence
+    // time to arrive before it is believed, so this case takes longer than
+    // the default five seconds.
+  }, 30_000);
 });

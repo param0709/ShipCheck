@@ -183,8 +183,9 @@ const COMMERCE_CONTEXT =
  * rules below only see wording the commerce rules did not claim.
  */
 const RULES: readonly Rule[] = [
-  { intent: "coupon_drop", when: /coupon|promo|voucher|discount/u, confidence: 0.9 },
-  { intent: "coupon_cap", when: /coupon|promo|voucher|discount/u, confidence: 0.9 },
+  { intent: "coupon_drop", when: /coupon|promo|voucher|discount|\bcode\b[^.]*\b\d{1,2}\s?(?:%|per ?cent)\s+off\b/u, confidence: 0.9 },
+  // A code that takes a percentage off is a coupon, whatever the shop calls it.
+  { intent: "coupon_cap", when: /coupon|promo|voucher|discount|\bcode\b[^.]*\b\d{1,2}\s?(?:%|per ?cent)\s+off\b/u, confidence: 0.9 },
   { intent: "field_validation", when: /(delivery|shipping).*(pincode|postcode)|(pincode|postcode).*(delivery|shipping)/u, confidence: 0.85 },
   { intent: "delivery_charge", when: /delivery charge|delivery costs|delivery is free|free delivery|shipping is free/u, confidence: 0.9 },
   { intent: "duplicate_line", when: /already in the cart|twice|one line/u, confidence: 0.85 },

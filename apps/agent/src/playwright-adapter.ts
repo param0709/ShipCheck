@@ -120,6 +120,8 @@ const MIN_CAPTURE_MS = 50;
 
 /** How often readiness is re-read. Short enough to be bounded, not a sleep. */
 const POLL_MS = 120;
+/** How long a control that is there, but not ready to be pressed, is waited for. */
+const CLICK_TIMEOUT_MS = 5_000;
 
 /** The most a freshly opened page is given to finish arriving. */
 const OPEN_SETTLE_MS = 5_000;
@@ -289,7 +291,21 @@ export class PlaywrightAdapter implements BrowserAdapter {
 
   async observe(): Promise<Observation> {
     const page = this.page;
+    // The page's facts and its words are read in two passes, and a page that
+    // draws between them gives a reading torn in half: text from after, facts
+    // from before. A count of the changes the page makes to itself is taken
+    // before the first pass and after the second; where it moved, both are
+    // read again, and a page that never holds still for one reading is
+    // reported as still busy, so nothing is concluded from it.
+    let reading = await this.#readOnce(page);
+    for (let again = 0; again < 2 && reading.torn; again += 1) reading = await this.#readOnce(page);
+    return reading.torn ? { ...reading.observation, busy: true } : reading.observation;
+  }
+
+  async #readOnce(page: Page): Promise<{ readonly observation: Observation; readonly torn: boolean }> {
+    const before = await page.evaluate(countChanges, undefined).catch(() => -1);
     const facts = await page.evaluate(readPageFacts, undefined);
+    const after = await page.evaluate(countChanges, undefined).catch(() => -2);
     const snapshot = await page.evaluate(() => {
       const elements = [
         ...document.querySelectorAll<HTMLElement>("button, a, input, select, textarea, [role]"),
@@ -617,7 +633,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       };
     });
 
-    return {
+    const observation: Observation = {
       origin: page.url(),
       viewport: this.#viewport,
       roles: snapshot.roles,
@@ -636,6 +652,8 @@ export class PlaywrightAdapter implements BrowserAdapter {
       repeatedGroups: snapshot.repeatedGroups,
       facts,
     };
+    const last = await page.evaluate(countChanges, undefined).catch(() => -3);
+    return { observation, torn: before !== after || after !== last };
   }
 
   /**
@@ -709,7 +727,19 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (await locator.nth(target.nth ?? 0).isDisabled()) {
       return { ok: false, refusal: "target_not_found", detail: `“${target.name}” is disabled, so it could not be pressed` };
     }
-    await locator.nth(target.nth ?? 0).click();
+    // A control that is there but cannot take a press — covered, moving, or
+    // never made visible — is given a few seconds, not the library's half a
+    // minute: the wait would come out of the case's own time for nothing.
+    try {
+      await locator.nth(target.nth ?? 0).click({ timeout: CLICK_TIMEOUT_MS });
+    } catch (error) {
+      if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
+      return {
+        ok: false,
+        refusal: "target_not_found",
+        detail: `“${target.name}” could not be pressed within ${String(CLICK_TIMEOUT_MS / 1000)} seconds: it stayed covered, hidden or still moving`,
+      };
+    }
     await this.page.waitForLoadState("domcontentloaded");
 
     const landed = checkOrigin(this.#policy, this.page.url());
@@ -891,6 +921,27 @@ export class PlaywrightAdapter implements BrowserAdapter {
   #locate(target: SemanticTarget) {
     return this.page.getByRole(target.role as "button", { name: target.name, exact: target.exact === true });
   }
+}
+
+/**
+ * Runs in the page. How many times the page has changed itself since ShipCheck
+ * first looked, counted by an observer that only counts: it reads nothing and
+ * changes nothing. A new page starts its own count.
+ */
+function countChanges(): number {
+  const key = "__shipcheckChangeCount__";
+  const holder = window as unknown as Record<string, number | undefined>;
+  if (holder[key] === undefined) {
+    holder[key] = 0;
+    new MutationObserver((records) => {
+      holder[key] = (holder[key] ?? 0) + records.length;
+    }).observe(document, {
+      subtree: true, childList: true, characterData: true,
+      // Only what changes what is shown: an animation restyling itself is not a change of content.
+      attributeFilter: ["hidden", "aria-hidden", "aria-busy", "aria-expanded", "disabled", "open", "value", "checked"],
+    });
+  }
+  return holder[key] ?? 0;
 }
 
 function refusalCode(reason: "credential_prompt" | "unsafe_submission" | string) {

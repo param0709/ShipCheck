@@ -606,18 +606,36 @@ test("G: a shop that charges above its own threshold is caught in dollars", asyn
   expect(outcome.detail).toContain("$4.95");
 });
 
-test("G: a bare dollar sign on both sides is left unchecked, never assumed", async ({ page }) => {
+test("G: a bare dollar sign on both sides is compared as written, never converted", async ({ page }) => {
+  // Task 7E.2, by Param's decision of 30 Dec 2026. This test used to require
+  // "interaction_failed" (nothing judged). The document and the shop now both
+  // write "$" and the shop uses no other mark, so the figures are compared as
+  // written. Nothing is converted: the expected and observed figures are the
+  // document's own "$25" and the shop's own "$" prices. A shop in a different
+  // currency is still never judged (the rupee test below), and neither is a
+  // shop that prices in more than one.
   const outcome = await runMonetaryRule(
     page,
     `${SHOP}?cur=bare`,
     deliveryRule("R203", "$25.00"),
     2500,
   );
-  // The document's mark names three currencies and the page settles none of
-  // them, so the honest answer is that nothing was judged.
-  expect(outcome.kind, outcome.detail).toBe("interaction_failed");
-  expect(outcome.detail).toMatch(/USD or CAD or AUD/);
-  expect(outcome.detail).toContain("Guessing a currency");
+  expect(outcome.kind, outcome.detail).toBe("match");
+  expect(outcome.detail).toContain("$25");
+  expect(outcome.detail).not.toMatch(/US\$|CA\$|A\$|USD|CAD|AUD/);
+});
+
+test("G: a bare dollar sign on both sides still catches a shop that breaks its rule", async ({ page }) => {
+  // The other half of the same decision: comparing as written must also be
+  // able to fail, not only to pass.
+  const outcome = await runMonetaryRule(
+    page,
+    `${SHOP}?cur=bare&broken=1`,
+    deliveryRule("R204", "$25.00"),
+    2500,
+  );
+  expect(outcome.kind, outcome.detail).toBe("mismatch");
+  expect(outcome.detail).toContain("free delivery");
 });
 
 test("G: an ambiguous document figure is settled by what the shop itself publishes", async ({

@@ -25,6 +25,7 @@ import {
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
 import { readAssertion, type Assertion, type Claim } from "./assertion.js";
+import { controlFamilies, familyCandidates, type ControlFamily } from "./control-families.js";
 import { runAssertion, type Hands } from "./assertion-runner.js";
 import type { Discovery, DiscoveredCapability, CapabilityKind } from "./discovery.js";
 import {
@@ -371,7 +372,8 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
           reason:
             `Every approach ShipCheck is allowed to take has been tried on this page: ` +
             `${learned.tried.join(", ")}. The page has not changed between attempts, so trying again ` +
-            `would repeat exactly what has already been seen.`,
+            `would repeat exactly what has already been seen.` +
+            (learned.lastReason === undefined ? "" : ` The last attempt stopped because: ${learned.lastReason}`),
           diagnostics: { strategy: strategy.label },
         });
       }
@@ -512,6 +514,14 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
         gate,
         strategy,
         avoid: [...learned.avoidControls ?? []],
+        // A repeat that confirms a mismatch gives the evidence time; a pass
+        // recovering from a stop gives the whole page time before reading it.
+        patience:
+          strategy.kind !== "wait_for_content"
+            ? "none"
+            : learned.lastOutcome === "mismatch" || learned.lastOutcome === "match"
+              ? "evidence"
+              : "page",
         ...(accepted === null ? {} : { proposal: accepted }),
         money: caseCurrency(testCase, text),
       };
@@ -600,9 +610,13 @@ interface Probe {
   strategy?: string | undefined;
   /** Steps this attempt has taken on the page, against its action budget. */
   actionsTaken?: number | undefined;
+  /** Controls this attempt found to lead nowhere: an error page, or a page already seen. */
+  deadEnds?: string[] | undefined;
 }
 
 interface Context extends CaseRunnerOptions {
+  /** How much time this pass gives the page: none beyond the usual, its evidence, or the whole page. */
+  readonly patience: "none" | "evidence" | "page";
   readonly documentText: string;
   readonly requirement: Requirement;
   readonly testCase: TestCase;
@@ -642,6 +656,13 @@ interface MoneyContext {
   ambiguous: readonly CurrencyCode[];
   /** Whether the page's own evidence settled it. */
   settled: boolean;
+  /**
+   * Whether the requirement states any figure at all. A rule that names no
+   * amount — adding the same product twice, say — compares nothing the
+   * document wrote against the page, so the page's own currency is simply the
+   * one its prices are read in.
+   */
+  stated: boolean;
 }
 
 /* ----------------------------------------------------------------------- */
@@ -681,6 +702,12 @@ export interface CaseMemory {
   lastCode: DiagnosticCode | null;
   /** Controls a later pass should reach past, because they were already tried. */
   avoidControls?: string[];
+  /** How the last pass ended: a verdict being confirmed is not a stop being recovered from. */
+  lastOutcome?: AttemptResult["kind"];
+  /** Whether the last pass learned a control to reach past that was not known before. */
+  learnedAvoid?: boolean;
+  /** Why the last pass stopped, in its own words, for the record of a case that gives up. */
+  lastReason?: string;
 }
 
 const STRATEGY_LABELS: Readonly<Record<StrategyKind, string>> = {
@@ -705,6 +732,9 @@ export function chooseStrategy(memory: CaseMemory, attemptIndex: number): Strate
   if (attemptIndex === 0) return { kind: "direct", label: STRATEGY_LABELS.direct };
   const order = strategiesFor(memory.lastCode);
   for (const kind of order) {
+    // Reaching for another control is only different from the last pass when
+    // the last pass learned which control to reach past.
+    if (kind === "alternative_control" && memory.learnedAvoid === false) continue;
     if (!memory.tried.includes(STRATEGY_LABELS[kind])) {
       return { kind, label: STRATEGY_LABELS[kind] };
     }
@@ -755,15 +785,26 @@ function remember(memory: CaseMemory, strategy: Strategy, probe: Probe, result: 
   if (!memory.tried.includes(strategy.label)) memory.tried.push(strategy.label);
   memory.signature = signature ?? memory.signature;
   memory.lastCode = probe.code ?? null;
+  memory.lastOutcome = result.kind;
+  if (result.kind === "blocked" || result.kind === "interaction_failed") memory.lastReason = result.reason;
   if (result.kind === "match" || result.kind === "mismatch") {
     memory.progress.push(`Reached a verdict: ${result.kind}.`);
+    memory.learnedAvoid = false;
     return;
   }
-  // A control that has just failed is the one a later pass should reach past.
+  // A control that has just failed is the one a later pass should reach past,
+  // and so is every control this pass found to lead nowhere.
   const candidates = probe.candidates ?? [];
   const first = candidates[0]?.name;
-  if (first !== undefined) {
-    memory.avoidControls = [...new Set([...(memory.avoidControls ?? []), first])];
+  const before = new Set(memory.avoidControls ?? []);
+  const learned = [...(first === undefined ? [] : [first]), ...(probe.deadEnds ?? [])];
+  if (learned.length > 0) memory.avoidControls = [...new Set([...before, ...learned])];
+  // What has been learned makes reaching for another control a different
+  // attempt from the one already made, so it may be made again; with nothing
+  // learned it stays tried, and the case is not run the same way twice.
+  memory.learnedAvoid = learned.some((name) => !before.has(name));
+  if (memory.learnedAvoid) {
+    memory.tried = memory.tried.filter((label) => label !== STRATEGY_LABELS.alternative_control);
   }
 }
 
@@ -877,15 +918,25 @@ function caseCurrency(testCase: TestCase, text: string): MoneyContext {
       currency,
       ambiguous: ambiguous.length > 1 ? ambiguous : [],
       settled: ambiguous.length <= 1,
+      stated: true,
     };
   }
-  // No approved input: the requirement's own wording is the only evidence.
+  // No approved input: the requirement's own wording is the only evidence. A
+  // threshold says most; failing that, any figure the rule writes says which
+  // currency it is in ("up to a maximum discount of $30").
   const threshold = findThresholds(text)[0];
-  if (threshold === undefined) return { currency: "INR", ambiguous: [], settled: true };
+  const figure =
+    threshold ??
+    [...text.matchAll(new RegExp(`${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()}`, "giu"))]
+      .map((match) => parseMoney(match[0].replace(/\s/gu, "")))
+      .map((parsed) => (parsed === null ? undefined : { currency: parsed.money.currency, ambiguous: parsed.ambiguous }))
+      .find((entry) => entry !== undefined);
+  if (figure === undefined) return { currency: "INR", ambiguous: [], settled: false, stated: false };
   return {
-    currency: threshold.currency,
-    ambiguous: threshold.ambiguous.length > 1 ? threshold.ambiguous : [],
-    settled: threshold.ambiguous.length <= 1,
+    currency: figure.currency,
+    ambiguous: figure.ambiguous.length > 1 ? figure.ambiguous : [],
+    settled: figure.ambiguous.length <= 1,
+    stated: true,
   };
 }
 
@@ -901,9 +952,39 @@ function shown(context: Context, amount: number): string {
  * unsettled, and the case is reported unchecked rather than judged.
  */
 function settleCurrency(context: Context, reading: CatalogueReading): void {
-  if (context.money.settled || context.money.ambiguous.length === 0) return;
+  if (context.money.settled) return;
   const evidence = reading.currency;
-  if (evidence === null || reading.currencyAmbiguous.length > 1) return;
+  if (evidence === null) return;
+  if (!context.money.stated) {
+    // Nothing the document wrote is compared with the page, so whichever
+    // currency the shop prices in is the one its figures are read in.
+    context.money.currency = evidence;
+    context.money.ambiguous = [];
+    context.money.settled = true;
+    return;
+  }
+  if (context.money.ambiguous.length === 0) return;
+  if (reading.currencyAmbiguous.length > 1) {
+    // The page writes its prices with the very mark the document used, and
+    // offers no other. Both sides then speak of the same money — the shop's
+    // own — and figures are compared as written, never converted. A page
+    // whose mark is different, or that prices in more than one currency, is
+    // not settled here and stays unjudged. (Task 7E.2: Param's decision on
+    // 30 Dec 2026; until then a bare mark on both sides was left unchecked.)
+    const same =
+      reading.currencyAmbiguous.length === context.money.ambiguous.length &&
+      reading.currencyAmbiguous.every((code) => context.money.ambiguous.includes(code)) &&
+      !reading.notes.some((line) => /prices products in .+ and /u.test(line));
+    if (!same || !context.money.ambiguous.includes(evidence)) return;
+    context.money.currency = evidence;
+    context.money.ambiguous = [];
+    context.money.settled = true;
+    note(
+      context,
+      `The document and the shop write amounts with the same mark, and the shop uses no other, so figures were compared as written; nothing was converted.`,
+    );
+    return;
+  }
   if (!context.money.ambiguous.includes(evidence)) return;
   context.money.currency = evidence;
   context.money.ambiguous = [];
@@ -912,6 +993,12 @@ function settleCurrency(context: Context, reading: CatalogueReading): void {
     context,
     `The document's figure carried an ambiguous currency mark; the shop prices in ${evidence}, so that is what was used.`,
   );
+}
+
+/** Lets what the page shows settle the currency, where the case has not. */
+function settleFrom(context: Context, observation: Observation): void {
+  if (context.money.settled) return;
+  settleCurrency(context, readCatalogue(observation, context.money.stated ? context.money.currency : undefined));
 }
 
 /**
@@ -2955,6 +3042,30 @@ function handsFor(context: Context): Hands {
       return resultToFailure(context, await run());
     },
     note: (sentence) => note(context, sentence),
+    avoid: new Set(context.avoid),
+    patience: context.patience,
+    deadEnd(name, why) {
+      context.probe.deadEnds = [...new Set([...(context.probe.deadEnds ?? []), name])];
+      note(context, `“${name}” led nowhere (${why}), so it was not followed again.`);
+    },
+    async waitForChange(limitMs) {
+      // Only a page that could still be drawing is worth watching: an adapter
+      // with no live page to settle has nothing that could arrive later.
+      if (context.adapter.settle === undefined) return false;
+      const now = context.now ?? Date.now;
+      const begun = now();
+      const was = (await observeWithProbe(context)).visibleText;
+      const until = Math.min(begun + limitMs, context.gate.deadline - READINESS_FLOOR_MS);
+      while (now() < until && !context.gate.cancelled()) {
+        await new Promise((resolve) => setTimeout(resolve, READINESS_POLL_MS));
+        if ((await observeWithProbe(context)).visibleText !== was) {
+          note(context, `The page changed ${String(now() - begun)}ms after it was first read, so it was read again once it had.`);
+          return true;
+        }
+      }
+      note(context, `ShipCheck waited ${String(now() - begun)}ms for the page to show more, and it did not change.`);
+      return false;
+    },
     about: `${context.requirement.text} ${context.requirement.expected}`,
     actionsLeft: () => actionsLeft(context.probe),
     verdict: (expected, observed, matched, evidence) => compare(context, expected, observed, matched, evidence),
@@ -3184,6 +3295,10 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     const built = await buildCartTo(context, target);
     if ("kind" in built) return built;
     subtotal = built.subtotal;
+  } else if (rule.cap !== Number.MAX_SAFE_INTEGER) {
+    // A rule with a ceiling states two things: the percentage below it and
+    // the ceiling above it. Both are checked, each on a cart built for it.
+    return runCappedCouponBothSides(context, rule);
   } else {
     const start = await observeWithProbe(context);
     const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
@@ -3215,6 +3330,133 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     `${shown(context, Math.abs(observed))} off`,
     Math.abs(observed) === expected,
   );
+}
+
+/**
+ * A capped percentage, checked on both sides of the point where the cap
+ * starts to bind. A cart below that point shows whether the percentage is
+ * right; a cart well past it shows whether the ceiling holds. A
+ * pass needs both; either one wrong is the defect, named; a cart that cannot
+ * be raised past the point leaves the ceiling unchecked rather than assumed.
+ */
+async function runCappedCouponBothSides(context: Context, rule: CouponRule): Promise<AttemptResult> {
+  // The smallest subtotal at which the percentage would exceed the cap.
+  const bindsAt = Math.floor((rule.cap * 100) / rule.percent) + 1;
+  const qualifies = (amount: number): boolean => meetsThreshold(amount, rule.threshold, rule.operator);
+
+  const start = await observeWithProbe(context);
+  settleFrom(context, start);
+  // Only products that can actually be added: a sold-out card is no cart.
+  const shut = await unaddableNames(context, start);
+  const items = catalogueItems(start, extractionPreference(context), context.money.currency).filter((item) => item.price > 0 && !shut.has(item.name));
+  const below = items.find((item) => qualifies(item.price) && item.price < bindsAt);
+  if (below === undefined) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
+    return {
+      kind: "blocked",
+      reason: `No listed product qualifies for ${rule.code} while staying below ${shown(context, bindsAt)}, where its cap would start to apply, so the percentage could not be checked on its own.`,
+    };
+  }
+  const first = await addProduct(context, start, (price) => price === below.price, below.name);
+  if (first !== null) return first;
+  const applied = await applyCoupon(context, rule.code);
+  if (applied !== null) return applied;
+
+  const low = await observeWithProbe(context);
+  const lowSubtotal = labelledMoney(context, low.visibleText, LABELS.subtotal);
+  const lowDiscount = labelledMoney(context, low.visibleText, LABELS.discount);
+  if (lowSubtotal === null || lowDiscount === null) {
+    return { kind: "interaction_failed", reason: `No subtotal and discount could be read after applying ${rule.code}.` };
+  }
+  const lowExpected = cappedPercentDiscount(lowSubtotal, rule);
+  note(context, `Below the cap: ${shown(context, Math.abs(lowDiscount))} off ${shown(context, lowSubtotal)}, where the rule gives ${shown(context, lowExpected)}.`);
+  if (Math.abs(lowDiscount) !== lowExpected) {
+    return compare(
+      context,
+      `${shown(context, lowExpected)} off a subtotal of ${shown(context, lowSubtotal)} (below the cap)`,
+      `${shown(context, Math.abs(lowDiscount))} off`,
+      false,
+    );
+  }
+
+  // The ceiling is checked in a cart of its own, opened afresh the way every
+  // attempt is, holding the dearest product that passes the point on its own:
+  // the further a cart is past the point, the wider the gap between a capped
+  // discount and an uncapped one, so the check cannot be mistaken. Where no
+  // single product gets there, enough of the dearest one does, by its own
+  // quantity, within the bound any cart line is given.
+  const dearest = [...items].filter((item) => qualifies(item.price)).sort((a, b) => b.price - a.price)[0];
+  const quantity = dearest === undefined ? Infinity : Math.max(1, Math.ceil(bindsAt / dearest.price));
+  if (dearest === undefined || quantity > MAX_LINE_QUANTITY) {
+    markFailure(context, "CART_TARGET_UNREACHABLE", { stage: "case_setup" });
+    return {
+      kind: "blocked",
+      reason: `${rule.code} took the right ${String(rule.percent)}% below its cap, but no cart within reach passes ${shown(context, bindsAt)}, so the cap itself was not checked.`,
+    };
+  }
+  await context.adapter.open(context.origin, context.testCase.viewport);
+  const fresh = await observeWithProbe(context);
+  const kept = labelledMoney(context, fresh.visibleText, LABELS.subtotal);
+  if (kept !== null && kept > 0) {
+    return {
+      kind: "interaction_failed",
+      reason: `${rule.code} took the right ${String(rule.percent)}% below its cap, but the cart kept ${shown(context, kept)} after the page was opened again, so the cap could not be checked in a cart of its own.`,
+    };
+  }
+  const raised = await addProduct(context, fresh, (price) => price === dearest.price, dearest.name);
+  if (raised !== null) return raised;
+  if (quantity > 1) {
+    const set = await setLineQuantity(context, dearest.name, quantity);
+    if (set !== null) return set;
+  }
+  const reapplied = await applyCoupon(context, rule.code);
+  if (reapplied !== null) return reapplied;
+
+  const high = await observeWithProbe(context);
+  const highSubtotal = labelledMoney(context, high.visibleText, LABELS.subtotal);
+  const highDiscount = labelledMoney(context, high.visibleText, LABELS.discount);
+  if (highSubtotal === null || highDiscount === null) {
+    return { kind: "interaction_failed", reason: "No subtotal and discount could be read once the cart passed the cap." };
+  }
+  if (highSubtotal < bindsAt) {
+    return {
+      kind: "interaction_failed",
+      reason: `The cart settled at ${shown(context, highSubtotal)}, short of ${shown(context, bindsAt)}, so the cap was not reached.`,
+    };
+  }
+  const highExpected = cappedPercentDiscount(highSubtotal, rule);
+  return compare(
+    context,
+    `${shown(context, lowExpected)} off ${shown(context, lowSubtotal)}, and no more than ${shown(context, rule.cap)} off ${shown(context, highSubtotal)}`,
+    `${shown(context, Math.abs(lowDiscount))} off ${shown(context, lowSubtotal)}, and ${shown(context, Math.abs(highDiscount))} off ${shown(context, highSubtotal)}`,
+    Math.abs(highDiscount) === highExpected,
+  );
+}
+
+/** The most of one product a case will put in a cart to reach a figure. */
+const MAX_LINE_QUANTITY = 10;
+
+/**
+ * Sets one cart line's quantity: the quantity control named after that
+ * product where the cart names them, the only one where there is only one.
+ * A cart with several lines and no way to tell whose quantity is whose is not
+ * guessed at.
+ */
+async function setLineQuantity(context: Context, name: string, quantity: number): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
+  beginStep(context, "set_quantity");
+  const cart = await observeWithProbe(context);
+  const spins = distinct(cart.controls.filter((control) => control.role === "spinbutton"));
+  const family = controlFamilies(spins, catalogueItems(cart, undefined, context.money.currency).map((item) => item.name))[0];
+  const own = family?.members.get(name) ?? (spins.length === 1 ? spins[0]?.name : undefined);
+  if (own === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `The cart offers no quantity that can be told to belong to “${name}”.` };
+  }
+  const failure = resultToFailure(context, await context.adapter.fill({ role: "spinbutton", name: own, exact: true, nth: 0 }, String(quantity)));
+  if (failure === null) note(context, `Set the quantity of “${name}” to ${String(quantity)}.`);
+  return failure;
 }
 
 async function runCouponDrop(context: Context): Promise<AttemptResult> {
@@ -3380,7 +3622,7 @@ async function runSearch(context: Context): Promise<AttemptResult> {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return { kind: "blocked", reason: "The document names no term to search for." };
   }
-  const expectedName = productContaining(start, term);
+  const expectedName = productContaining(start, term, context.money.currency);
   if (expectedName === null) {
     return {
       kind: "blocked",
@@ -3497,7 +3739,8 @@ async function runQuantity(context: Context): Promise<AttemptResult> {
 
 async function runDuplicateLine(context: Context): Promise<AttemptResult> {
   const start = await observeWithProbe(context);
-  const name = firstProductName(start);
+  settleFrom(context, start);
+  const name = firstProductName(start, context.money.currency);
   if (name === null) {
     markFailure(context, "PRODUCT_NOT_FOUND");
     return { kind: "interaction_failed", reason: "No product name could be read." };
@@ -3616,6 +3859,56 @@ async function compare(
   };
 }
 
+/** How a catalogue offers its add control: one copy per product, or one named after each. */
+type AddChoice =
+  | {
+      readonly kind: "refused";
+      readonly ranked: readonly Ranked<{ readonly role: string; readonly name: string; readonly family?: ControlFamily }>[];
+      readonly refusal: { readonly reason: "ambiguous" | "none"; readonly detail: string };
+    }
+  | {
+      readonly kind: "chosen";
+      readonly items: readonly CatalogueItem[];
+      readonly chosen: Extract<ReturnType<typeof chooseTarget>, { target: unknown }>;
+      readonly family: ControlFamily | undefined;
+    };
+
+async function addChoice(context: Context, catalogue: Observation): Promise<AddChoice> {
+  const items = catalogueItems(catalogue, undefined, context.money.currency);
+  const buttons = distinct(catalogue.roles.filter((entry) => entry.role === "button"));
+  // Copies of one action named after their own products are ranked once, as
+  // the action; which copy is pressed then follows from the product wanted.
+  const families = controlFamilies(buttons, items.map((entry) => entry.name));
+  const ranked = await context.rank(
+    SYNONYMS["add_to_cart"]?.[0] ?? "add to cart",
+    familyCandidates(buttons, families),
+    (entry) => entry.name,
+  );
+  const chosen = chooseTarget(ranked, 0.3);
+  if ("refused" in chosen) return { kind: "refused", ranked, refusal: chosen };
+  const family = ranked.find((entry) => entry.item.name === chosen.target.name && entry.item.role === chosen.target.role)?.item.family;
+  return { kind: "chosen", items, chosen, family };
+}
+
+/**
+ * The listed products the page plainly gives no add control of their own — a
+ * sold-out card, say — so a case never builds its plan around a product it
+ * cannot add. Where the page does not say which control is whose, nothing is
+ * ruled out, and adding says so when it comes to it.
+ */
+async function unaddableNames(context: Context, catalogue: Observation): Promise<ReadonlySet<string>> {
+  const choice = await addChoice(context, catalogue);
+  if (choice.kind === "refused") return new Set();
+  const family = choice.family;
+  if (family !== undefined) return new Set(choice.items.filter((item) => !family.members.has(item.name)).map((item) => item.name));
+  // One copy for every product: each card offers it, whatever the page's
+  // labels say, which is how adding itself reads such a page.
+  const copies = catalogue.roles.filter((entry) => entry.name === choice.chosen.target.name).length;
+  const positions = controlPositions(catalogue, choice.chosen.target.name);
+  if (positions.size === 0 || copies >= choice.items.length) return new Set();
+  return new Set(choice.items.filter((item) => !positions.has(item.name)).map((item) => item.name));
+}
+
 /** Adds a product, choosing by price where the rule needs a particular one. */
 async function addProduct(
   context: Context,
@@ -3626,20 +3919,36 @@ async function addProduct(
   const spent = outOfActions(context);
   if (spent !== null) return spent;
   beginStep(context, "add_to_cart");
-  const buttons = distinct(catalogue.roles.filter((entry) => entry.role === "button"));
-  const ranked = await context.rank(
-    SYNONYMS["add_to_cart"]?.[0] ?? "add to cart",
-    buttons,
-    (entry) => entry.name,
-  );
-  const chosen = chooseTarget(ranked, 0.3);
-  if ("refused" in chosen) return refusedTarget(context, ranked, chosen, "CONTROL_NOT_FOUND");
+  settleFrom(context, catalogue);
+  const choice = await addChoice(context, catalogue);
+  if (choice.kind === "refused") return refusedTarget(context, choice.ranked, choice.refusal, "CONTROL_NOT_FOUND");
+  const { items, chosen, family } = choice;
+  if (family !== undefined) {
+    const item =
+      named === undefined
+        ? items.find((entry) => wanted(entry.price) && family.members.has(entry.name))
+        : items.find((entry) => entry.name === named);
+    const control = item === undefined ? undefined : family.members.get(item.name);
+    if (item === undefined || control === undefined) {
+      markFailure(context, "PRODUCT_NOT_FOUND");
+      return {
+        kind: "interaction_failed",
+        reason:
+          named === undefined
+            ? `No listed product that this case needs offers “${family.label}”.`
+            : `“${named}” offers no “${family.label}” of its own.`,
+      };
+    }
+    const result = await context.adapter.click({ role: family.role, name: control, exact: true, nth: 0 });
+    const failure = resultToFailure(context, result);
+    if (failure === null) note(context, `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`);
+    return failure;
+  }
 
   // Each card's own price, so the product chosen is the one the rule needs.
   // Which copy of the control belongs to which product comes from the order of
   // the page itself, so a sold-out card cannot shift every position after it.
   const positions = controlPositions(catalogue, chosen.target.name);
-  const items = catalogueItems(catalogue, undefined, context.money.currency);
   const item =
     named === undefined
       ? items.find((entry) => wanted(entry.price) && (positions.size === 0 || positions.has(entry.name)))
@@ -3677,8 +3986,43 @@ async function applyCoupon(context: Context, code: string): Promise<AttemptResul
   const typed = await fillByMeaning(context, "coupon code", code);
   if (typed !== null) return typed;
   const pressed = await clickByMeaning(context, "button", SYNONYMS["apply_coupon"]?.[0] ?? "apply");
-  if (pressed === null) note(context, "Apply the coupon.");
-  return pressed;
+  if (pressed === null) {
+    note(context, "Apply the coupon.");
+    return null;
+  }
+  // No button's name says "apply". The page's own structure still says which
+  // button the code goes with: the one that follows its field.
+  if (context.probe.code !== "CONTROL_NOT_FOUND") return pressed;
+  const beside = await pressBeside(context, (control) => control.value.trim().toUpperCase() === code.toUpperCase());
+  return beside ?? null;
+}
+
+/**
+ * Presses the button that follows a field on the page, for a field whose own
+ * button no name identifies. Only the first button after the field, with no
+ * other field between them, is taken to be its button; anything else is not
+ * guessed at.
+ */
+async function pressBeside(context: Context, isField: (control: Control) => boolean): Promise<AttemptResult | null> {
+  const spent = outOfActions(context);
+  if (spent !== null) return spent;
+  const observation = await observeWithProbe(context);
+  const field = observation.controls.find(isField);
+  if (field === undefined) return { kind: "interaction_failed", reason: "The field that was filled in could not be found again." };
+  const at = observation.roles.findIndex((entry) => entry.name === field.name && entry.role === field.role);
+  const after = at === -1 ? [] : observation.roles.slice(at + 1, at + 4);
+  const stop = after.findIndex((entry) => entry.role === "textbox" || entry.role === "searchbox" || entry.role === "combobox" || entry.role === "spinbutton");
+  const button = (stop === -1 ? after : after.slice(0, stop)).find((entry) => entry.role === "button");
+  if (button === undefined) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `No button goes with “${field.name}”, so what was typed there was never sent.` };
+  }
+  beginStep(context, `press ${button.name}`);
+  const copies = observation.roles.filter((entry) => entry.role === "button" && entry.name === button.name);
+  const nth = copies.length > 1 ? observation.roles.slice(0, at + 1).filter((entry) => entry.role === "button" && entry.name === button.name).length : 0;
+  const failure = resultToFailure(context, await context.adapter.click({ role: "button", name: button.name, exact: true, nth }));
+  if (failure === null) note(context, `Press “${button.name}”, the button that goes with “${field.name}”.`);
+  return failure;
 }
 
 async function fillByMeaning(context: Context, query: string, value: string): Promise<AttemptResult | null> {
@@ -4098,7 +4442,9 @@ export function couponRule(text: string, currency: CurrencyCode = "INR"): Coupon
   const code = /\b([A-Z][A-Z0-9]{3,15})\b/.exec(text.replace(/[“”]/g, ""))?.[1];
   const percent = /(\d{1,2})\s?(?:%|per ?cent)/i.exec(text)?.[1];
   if (code === undefined || percent === undefined) return null;
-  const cap = new RegExp(`capped at\\s*(${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()})`, "i").exec(
+  // However the ceiling is worded: "capped at ₹500", "up to a maximum
+  // discount of $30", "at most £20 off", "no more than €40".
+  const cap = new RegExp(`(?:capped at|(?:up to )?an? (?:maximum|max\\.?)(?: discount)?(?: of)?|(?:up to |to )?a cap of|at most|no more than)\\s*(${markPattern()}\\s?[0-9][0-9.,]*|[0-9][0-9.,]*\\s?${markPattern()})`, "i").exec(
     text,
   )?.[1];
   const thresholds = findThresholds(text);
@@ -4209,13 +4555,13 @@ export function catalogueItems(
 }
 
 /** The first thing that is really a product: it has a name and a price. */
-function firstProductName(observation: Observation): string | null {
-  return catalogueItems(observation)[0]?.name ?? null;
+function firstProductName(observation: Observation, currency: CurrencyCode): string | null {
+  return catalogueItems(observation, undefined, currency)[0]?.name ?? null;
 }
 
-function productContaining(observation: Observation, term: string): string | null {
+function productContaining(observation: Observation, term: string, currency: CurrencyCode): string | null {
   const lower = term.toLowerCase();
-  return catalogueItems(observation).find((item) => item.name.toLowerCase().includes(lower))?.name ?? null;
+  return catalogueItems(observation, undefined, currency).find((item) => item.name.toLowerCase().includes(lower))?.name ?? null;
 }
 
 export function countOccurrences(haystack: string, needle: string): number {

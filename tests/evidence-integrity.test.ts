@@ -343,8 +343,12 @@ describe("a screenshot belongs to the attempt that earned it", () => {
       expect(ref).toBeDefined();
       expect(ref).toContain(outcome.caseId);
       // The screenshot says which attempt it came from, so its provenance is
-      // readable rather than assumed.
-      expect(outcome.diagnostics?.evidenceAttempt).toBe(2);
+      // readable rather than assumed. (Task 7E.2: the last pass that looked at
+      // the page is the second; a third that would only have repeated the
+      // first is no longer run, and a stop that looks at nothing has no picture.)
+      const looked = outcome.attempts.filter((attempt) => !(attempt.explanation ?? "").includes("has been tried on this page"));
+      expect(outcome.diagnostics?.evidenceAttempt).toBe(looked.length - 1);
+      expect(outcome.diagnostics?.evidenceAttempt).toBe(1);
     }
     expect(seen.every((ref) => /TC0[12]-\d/.test(ref))).toBe(true);
   });

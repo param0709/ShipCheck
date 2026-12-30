@@ -176,9 +176,12 @@ describe("recovery (§12D)", () => {
     const last = results[results.length - 1];
     expect(last?.kind).toBe("blocked");
     // No two passes claimed the same approach — nothing was blindly repeated.
+    // (Task 7E.2: a pass that would only repeat an earlier one is not run, so
+    // the stop comes sooner; the stop itself, returned again when the harness
+    // keeps calling, is not an approach and is left out of the comparison.)
     const labels = results
       .map((r) => ("diagnostics" in r ? r.diagnostics?.strategy : undefined))
-      .filter((l): l is string => l !== undefined);
+      .filter((l): l is string => l !== undefined && !l.startsWith("Every approach"));
     expect(new Set(labels).size).toBe(labels.length);
   }, 30_000);
 });

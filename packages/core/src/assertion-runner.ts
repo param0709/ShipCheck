@@ -45,6 +45,19 @@ export interface Hands {
   /** Takes one step inside the action budget. Null means it was taken. */
   act(step: string, run: () => Promise<ActionResult>): Promise<AttemptResult | null>;
   note(sentence: string): void;
+  /** Controls an earlier pass of this case found to lead nowhere, which are reached past. */
+  readonly avoid: ReadonlySet<string>;
+  /**
+   * How much more time this pass gives the page than the first did: none; its
+   * evidence, when a claim is not met yet, as a repeat confirming a mismatch
+   * does; or the list it came for, when a page named after it shows none yet,
+   * as a recovery from a page that had not shown enough does.
+   */
+  readonly patience: "none" | "evidence" | "page";
+  /** Records a control that led nowhere, so neither this pass nor a later one follows it again. */
+  deadEnd(control: string, why: string): void;
+  /** Watches the page, within the bound, for it to show anything new. True where it did. */
+  waitForChange(limitMs: number): Promise<boolean>;
   /** The requirement's own words, which say which section to look in first. */
   readonly about?: string | undefined;
   actionsLeft(): number;
@@ -70,6 +83,8 @@ const EFFECT_WAIT_MS = 2_000;
 /** How long a claim that is not met yet is given to be met. */
 const CLAIM_WAIT_MS = 1_000;
 const POLL_MS = 200;
+/** How long a recovery pass watches a page for late content before reading it. */
+const PATIENT_WAIT_MS = 8_000;
 /** How many of a filter's values, or search words, one check will try. */
 const VALUES_TRIED = 4;
 const WORDS_TRIED = 2;
@@ -243,11 +258,11 @@ function nameFit(phrase: string, name: string): number {
 }
 
 /** The control that carries a name, the site's own menu first among equals. */
-function controlNamed(reading: Reading, phrase: string, roles?: readonly string[]): Pressable | null {
+function controlNamed(reading: Reading, phrase: string, roles?: readonly string[], avoid: ReadonlySet<string> = new Set()): Pressable | null {
   const menu = new Set(reading.facts.menu);
   const scored = pressables(reading)
     // A link to the front page answers only a rule that asks for the front page.
-    .filter((control) => (roles === undefined || roles.includes(control.role)) && (!HOME.test(control.name.trim()) || HOME.test(phrase.trim())))
+    .filter((control) => (roles === undefined || roles.includes(control.role)) && !avoid.has(control.name) && (!HOME.test(control.name.trim()) || HOME.test(phrase.trim())))
     .map((control) => ({ control, fit: nameFit(phrase, control.name) + (menu.has(control.name) ? 0.1 : 0) }))
     .filter((entry) => entry.fit >= 1)
     .sort((left, right) => right.fit - left.fit);
@@ -271,6 +286,11 @@ async function afterEffect(hands: Hands, before: Reading): Promise<Reading | nul
 }
 
 async function press(hands: Hands, before: Reading, control: Pressable, why: string): Promise<Step<Reading>> {
+  // A control the page shows as disabled cannot be pressed however long it is
+  // waited for, so nothing is spent on trying.
+  if ((before.seen.disabledControls ?? []).some((name) => name.trim() === control.name.trim())) {
+    return { stop: hands.stop("CONTROL_NOT_FOUND", `“${control.name}” is on the page but cannot be pressed: the page shows it as disabled, so nothing it would do was seen.`) };
+  }
   const failed = await hands.act(`press ${control.name}`, () => hands.adapter.click(target(control)));
   if (failed !== null) return { stop: failed };
   hands.note(`${why} “${control.name}”.`);
@@ -289,10 +309,13 @@ const notSettled = (hands: Hands, when: string): AttemptResult =>
 async function travel(hands: Hands, name: string, from: Reading): Promise<Step<Reading> | null> {
   if (isPage(from, name)) return from;
   let here = from;
-  const tried = new Set<string>();
-  for (let hop = 0; hop < 3 && hands.actionsLeft() > 1; hop += 1) {
-    let control = controlNamed(here, name);
-    if (control !== null && (tried.has(control.name) || CHANGES.test(control.name))) control = null;
+  // Controls already followed, and those an earlier pass found lead nowhere.
+  const tried = new Set<string>(hands.avoid);
+  // Pages already stood on during this journey: arriving at one again is a loop.
+  const stood = new Set<string>([whereIs(from)]);
+  for (let hop = 0; hop < 4 && hands.actionsLeft() > 1; hop += 1) {
+    let control = controlNamed(here, name, undefined, tried);
+    if (control !== null && CHANGES.test(control.name)) control = null;
     // Nothing here leads there by name, so a section the run has already seen
     // that has to do with it is followed instead.
     if (control === null && hands.discovery !== undefined && !hands.discovery.exhausted()) {
@@ -309,9 +332,36 @@ async function travel(hands: Hands, name: string, from: Reading): Promise<Step<R
     if (isPage(next, name) || (!samePage(here, next) && !isErrorPage(next) && nameFit(name, control.name) >= 2 && coverage(stems(name), headingsOf(next)) > 0)) return next;
     // A tab or a panel on the same page: what it opened has to carry the name.
     if (samePage(here, next) && (next.seen.headings ?? []).some((heading) => !(here.seen.headings ?? []).includes(heading) && coverage(stems(name), heading) === 1)) return next;
+    // An error page, or a page this journey already stood on, is a dead end:
+    // the control is remembered, the journey goes back to where it began, and
+    // the next most plausible way is tried instead of going on from nowhere.
+    const looped = stood.has(whereIs(next)) && imprint(here) !== imprint(next);
+    if (isErrorPage(next) || looped) {
+      hands.deadEnd(control.name, isErrorPage(next) ? `it opened “${selfName(next)}”` : "it led back to a page already seen");
+      if (hands.actionsLeft() < 3) return null;
+      const back = await reopen(hands, from);
+      if (stopped(back)) return back;
+      here = back;
+      continue;
+    }
+    stood.add(whereIs(next));
     here = next;
   }
   return null;
+}
+
+/** Which page a reading is: its address and its own name. */
+const whereIs = (reading: Reading): string => `${reading.seen.origin}\u0001${selfName(reading)}`;
+
+/** Goes back to a page by its own address, as a person would, to set off again from there. */
+async function reopen(hands: Hands, to: Reading): Promise<Step<Reading>> {
+  const back = await hands.act(`return to ${selfName(to)}`, async () => {
+    await hands.adapter.open(to.seen.origin, to.seen.viewport);
+    return { ok: true as const, observation: await hands.adapter.observe() };
+  });
+  if (back !== null) return { stop: back };
+  const seen = await hands.settled();
+  return seen === null ? { stop: notSettled(hands, `when “${selfName(to)}” was opened again`) } : readingOf(seen);
 }
 
 const headingsOf = (reading: Reading): string => [selfName(reading), ...(reading.seen.headings ?? [])].join(" ");
@@ -338,7 +388,7 @@ function openable(facts: PageFacts, kind: string): readonly (readonly PageItem[]
 async function towardsList(hands: Hands, kind: string, from: Reading): Promise<Step<Reading>> {
   const head = kind.trim().split(/\s+/u).filter((word) => !/^(?:profile|page|record|entry|listing|details?)$/iu.test(word)).at(-1) ?? kind;
   if (coverage(stems(head), `${selfName(from)} ${pathWords(from.seen.origin)}`) > 0) return from;
-  const link = controlNamed(from, head);
+  const link = controlNamed(from, head, undefined, hands.avoid);
   if (link !== null && from.facts.menu.includes(link.name)) {
     const went = await travel(hands, link.name, from);
     if (went !== null) return went;
@@ -434,6 +484,18 @@ async function listOf(hands: Hands, kind: string, from: Reading): Promise<Step<{
   let here = await towardsList(hands, kind, from);
   if (stopped(here)) return here;
   let lists = openable(here.facts, kind);
+  if (lists.length === 0 && soleOpener(here, kind) === null && here !== from) {
+    // The page that is named after the list was reached and shows no list
+    // yet. A list drawn a moment later is still the list, so the page is
+    // watched for a while — longer on a pass that is there to give it time —
+    // before anywhere else is looked.
+    if (await hands.waitForChange(hands.patience === "none" ? EFFECT_WAIT_MS : PATIENT_WAIT_MS)) {
+      const seen = await hands.settled();
+      if (seen === null) return { stop: notSettled(hands, `while the list on “${selfName(here)}” was being drawn`) };
+      here = readingOf(seen);
+      lists = openable(here.facts, kind);
+    }
+  }
   if (lists.length === 0 && soleOpener(here, kind) === null) {
     // The list is on another page: follow the section that has to do with it.
     const went = await travel(hands, kind, here);
@@ -477,53 +539,231 @@ async function listOf(hands: Hands, kind: string, from: Reading): Promise<Step<{
   return { here, items: lists[0] ?? [] };
 }
 
+/* ----------------------------------------------------------------------- */
+/* Walking a list to its end                                                */
+/* ----------------------------------------------------------------------- */
+
+/** A control that adds more of the same list to the page it is on. */
+const LOAD_MORE = /^(?:load|show|see|view)\s+(?:\d+\s+)?more\b|^(?:show|view|see)\s+all\b|^more\s+(?:results|entries|items|listings)\b/iu;
+/** A control that turns to the list's next page. */
+const NEXT_PAGE = /^(?:next(?:\s+page)?|older(?:\s+\w+)?|[›»→>])(?:\s*[›»→>])?$/iu;
+/** Views of one list walked at most: its first page and the ones after it. */
+const LIST_VIEWS = 8;
+
+/** How to bring one view of a list back: its address, then what was pressed there. */
+interface Route {
+  readonly address: string;
+  readonly presses: readonly string[];
+}
+
+/** One entry of a list, with what tells it apart from every other entry. */
+interface Listed {
+  /** The entry's own words: its title and everything else it shows. */
+  readonly key: string;
+  readonly title: string;
+  readonly item: PageItem;
+  readonly route: Route;
+  /** Which of the entries that read exactly alike on that view this is. */
+  readonly ordinal: number;
+  /** Whether the entry offers anything that opens it. */
+  readonly openable: boolean;
+}
+
+interface Walked {
+  readonly entries: readonly Listed[];
+  /** True only where the list itself showed that nothing of it was left unseen. */
+  readonly complete: boolean;
+  readonly why: string;
+  readonly last: Reading;
+}
+
+/** The words an entry shows, which are what tells two entries of the same name apart. */
+const identityOf = (item: PageItem): string =>
+  `${item.title.trim().toLowerCase()}\u0001${item.text.split(item.title).join(" ").replace(/\s+/gu, " ").trim().toLowerCase()}`;
+
+/** Every entry of the list this page shows for a kind, openable or not. */
+function listIn(reading: Reading, kind: string, opening: boolean): readonly PageItem[] {
+  const best = opening ? openable(reading.facts, kind)[0] : undefined;
+  const group = best?.[0]?.group ?? entries(reading.facts, kind)[0]?.group;
+  if (group === undefined) return [];
+  return reading.facts.items.filter((item) => isEntry(item) && item.group === group);
+}
+
+/** Each entry with its place among entries that read exactly alike. */
+function listedIn(items: readonly PageItem[], route: Route): Listed[] {
+  const count = new Map<string, number>();
+  return items.map((item) => {
+    const key = identityOf(item);
+    const ordinal = count.get(key) ?? 0;
+    count.set(key, ordinal + 1);
+    return { key, title: item.title, item, route, ordinal, openable: openerOf(item) !== null };
+  });
+}
+
+/** The control that brings more of the list, where the page offers one that can be pressed. */
+function moreOf(reading: Reading, avoid: ReadonlySet<string>): { readonly control: Pressable; readonly appends: boolean } | null {
+  const off = new Set((reading.seen.disabledControls ?? []).map((name) => name.trim().toLowerCase()));
+  const usable = pressables(reading).filter((control) => !off.has(control.name.trim().toLowerCase()) && !avoid.has(control.name));
+  const more = usable.find((control) => LOAD_MORE.test(control.name.trim()));
+  if (more !== undefined) return { control: more, appends: true };
+  const next = usable.find((control) => NEXT_PAGE.test(control.name.trim()));
+  return next === undefined ? null : { control: next, appends: false };
+}
+
 /**
- * A rule about each entry of a kind: every entry the list holds is opened and
- * judged, one at a time. One entry proven wrong is a failure, wherever it sits
- * in the list. A pass needs every entry opened, shown to be the entry that was
- * meant, and shown to hold. A list that says it goes on, an entry that could
- * not be opened or read, and a budget that ran out first all leave the rule
- * unchecked, because what was not inspected cannot be vouched for.
+ * Every entry of a list, across its pages and behind its "load more", within
+ * the steps one check may take. Nothing is dropped: an entry that cannot be
+ * opened is kept and says so, and a list that cannot be walked to its end is
+ * returned as incomplete, with the reason, so nothing is claimed about the
+ * entries that were never seen. A control that brings nothing new, or turns
+ * back to a page already seen, ends the walk rather than going round again.
+ */
+async function walkList(hands: Hands, kind: string, first: Reading, opening: boolean, reserve: number): Promise<Step<Walked>> {
+  let here = first;
+  let route: Route = { address: first.seen.origin, presses: [] };
+  const found: Listed[] = listedIn(listIn(first, kind, opening), route);
+  const views = new Set<string>([found.map((entry) => `${entry.key}#${String(entry.ordinal)}`).join("\n")]);
+  const avoid = new Set<string>();
+  for (let view = 1; hasMore(here.facts, here.seen.visibleText, here.seen.disabledControls ?? []); view += 1) {
+    const incomplete = (why: string): Walked => ({ entries: found, complete: false, why, last: here });
+    if (view >= LIST_VIEWS) return incomplete(`the list goes on past the ${String(LIST_VIEWS)} views one check may walk`);
+    if (hands.actionsLeft() <= reserve) return incomplete("the steps allowed for one check ran out while the list was still being walked");
+    const more = moreOf(here, avoid);
+    if (more === null) return incomplete(`“${selfName(here)}” says its list goes on, and offers nothing that can be pressed to see the rest`);
+    const before = listedIn(listIn(here, kind, opening), route);
+    const after = await press(hands, here, more.control, "Show more of the list with");
+    if (stopped(after)) return after;
+    const nowRoute: Route = after.seen.origin === route.address ? { address: route.address, presses: [...route.presses, more.control.name] } : { address: after.seen.origin, presses: [] };
+    const now = listedIn(listIn(after, kind, opening), nowRoute);
+    const signature = now.map((entry) => `${entry.key}#${String(entry.ordinal)}`).join("\n");
+    if (now.length === 0 || views.has(signature)) {
+      // Nothing new, or back to a view already walked: going on would go round.
+      avoid.add(more.control.name);
+      here = after;
+      return incomplete(`pressing “${more.control.name}” brought nothing that had not been seen already`);
+    }
+    views.add(signature);
+    const had = new Set(before.map((entry) => `${entry.key}#${String(entry.ordinal)}`));
+    // A view that adds to the page keeps what was there; only what it adds is new.
+    const fresh = now.filter((entry) => !had.has(`${entry.key}#${String(entry.ordinal)}`) || !more.appends);
+    if (more.appends && fresh.length === 0) return incomplete(`pressing “${more.control.name}” added nothing to the list`);
+    found.push(...fresh);
+    here = after;
+    route = nowRoute;
+  }
+  return { entries: found, complete: true, why: "", last: here };
+}
+
+/** Brings a view of the list back, by its address and what was pressed there. */
+async function revisit(hands: Hands, route: Route, viewport: Observation["viewport"], name: string): Promise<Step<Reading>> {
+  const back = await hands.act(`return to ${name}`, async () => {
+    await hands.adapter.open(route.address, viewport);
+    return { ok: true as const, observation: await hands.adapter.observe() };
+  });
+  if (back !== null) return { stop: back };
+  const seen = await hands.settled();
+  if (seen === null) return { stop: notSettled(hands, `when “${name}” was opened again`) };
+  let here = readingOf(seen);
+  for (const name_ of route.presses) {
+    const control = pressables(here).find((one) => one.name === name_);
+    if (control === undefined) return { stop: hands.stop("CONTROL_NOT_FOUND", `“${name_}” was no longer there when the list was walked again, so the page of the list it led to could not be brought back.`) };
+    const after = await press(hands, here, control, "Show more of the list with");
+    if (stopped(after)) return after;
+    here = after;
+  }
+  return here;
+}
+
+/** The entry again, on a view brought back: the same words, the same place among look-alikes. */
+async function findAgain(hands: Hands, here: Reading, kind: string, entry: Listed): Promise<{ readonly reading: Reading; readonly item: PageItem | null }> {
+  const look = (reading: Reading): PageItem | null =>
+    listedIn(listIn(reading, kind, true), entry.route).find((one) => one.key === entry.key && one.ordinal === entry.ordinal)?.item ?? null;
+  let reading = here;
+  let item = look(reading);
+  // A list drawn a while after its page is not a changed list: an entry not
+  // there yet is given the time a recovery gives a late page before it is
+  // called gone. An entry that is there costs nothing.
+  const until = hands.now() + PATIENT_WAIT_MS;
+  while (item === null && hands.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    reading = readingOf(await hands.observe());
+    item = look(reading);
+  }
+  return { reading, item };
+}
+
+/**
+ * A rule about each entry of a kind: every entry the list holds — across its
+ * pages and behind its "load more" — is opened and judged, one at a time. One
+ * entry proven wrong is a failure, wherever it sits. A pass needs every entry
+ * opened, shown to be the entry that was meant, and shown to hold. Entries
+ * that share a name are told apart by everything else they show, and two that
+ * open the very same page cannot both be vouched for. A list that cannot be
+ * walked to its end, an entry that cannot be opened, found again or read, and
+ * a budget that runs out first all leave the rule unchecked, because what was
+ * not inspected cannot be vouched for.
  */
 async function runEach(hands: Hands, assertion: Assertion, kind: string, claims: readonly Claim[], from: Reading): Promise<AttemptResult> {
   const expected = `every ${kind}: ${claims.map(describeClaim).join(", and ")}`;
   const found = await listOf(hands, kind, from);
   if (stopped(found)) return found.stop;
-  const { here: list, items } = found;
-  const titles = [...new Set(items.map((item) => item.title).filter((title) => title !== ""))];
-  if (titles.length === 0) return hands.stop("CONTROL_NOT_FOUND", `No list of ${kind} entries that can be opened was found on “${selfName(list)}”, so no ${kind} could be checked.`);
-  if (hasMore(list.facts, list.seen.visibleText)) {
-    return hands.stop("TEST_DATA_UNAVAILABLE", `“${selfName(list)}” lists ${String(titles.length)} ${kind} entries and says there are more, so not every ${kind} can be reached from it and the rule is not reported as held.`, true);
-  }
-  const address = list.seen.origin;
+  const { here: list } = found;
+  if (found.items.length === 0) return hands.stop("CONTROL_NOT_FOUND", `No list of ${kind} entries that can be opened was found on “${selfName(list)}”, so no ${kind} could be checked.`);
+  const walked = await walkList(hands, kind, list, true, 2);
+  if (stopped(walked)) return walked.stop;
+  const all = walked.entries.filter((entry) => entry.title !== "");
+  // The view the walk ended on is checked first, so no step is spent bringing it back.
+  const ending = walked.entries.at(-1)?.route;
+  const onEnding = (entry: Listed): number => (ending !== undefined && entry.route === ending ? 0 : 1);
+  const reachable = all.filter((entry) => entry.openable).sort((left, right) => onEnding(left) - onEnding(right));
+  const shut = all.filter((entry) => !entry.openable);
+  const titles = all.map((entry) => entry.title);
+  const name = (entry: Listed): string => {
+    const twins = all.filter((one) => one.title === entry.title);
+    const place = twins.length > 1 ? `, the ${ordinalWord(twins.indexOf(entry) + 1)} of ${String(twins.length)} called that` : "";
+    return `“${entry.title}” (${String(all.indexOf(entry) + 1)} of ${String(all.length)}${place})`;
+  };
+  // What stops the rule being vouched for, kept until every reachable entry
+  // has had its chance to prove it broken.
+  const gaps: string[] = [];
+  if (!walked.complete) gaps.push(walked.why);
+  if (shut.length > 0) gaps.push(`${shut.map(name).join(", ")} ${shut.length === 1 ? "offers" : "offer"} nothing that opens ${shut.length === 1 ? "it" : "them"}`);
   const held: string[] = [];
   const absent: { readonly which: string; readonly reading: Reading; readonly saw: string }[] = [];
-  let here = list;
+  const landed = new Map<string, string>();
+  let here: Reading | null = walked.last;
+  let at: Route | null = walked.entries.at(-1)?.route ?? null;
   let last = list;
-  for (const [index, title] of titles.entries()) {
-    const which = `“${title}” (${String(index + 1)} of ${String(titles.length)})`;
-    if (index > 0) {
-      // Back to the list by its own address, to open the next one from it.
-      if (hands.actionsLeft() < 2) return incomplete(hands, kind, held, titles, "the steps allowed for one check ran out");
-      const back = await hands.act(`return to ${selfName(list)}`, async () => {
-        await hands.adapter.open(address, list.seen.viewport);
-        return { ok: true as const, observation: await hands.adapter.observe() };
-      });
-      if (back !== null) return back;
-      const seen = await hands.settled();
-      if (seen === null) return notSettled(hands, `when “${selfName(list)}” was opened again`);
-      here = readingOf(seen);
+  for (const entry of reachable) {
+    const which = name(entry);
+    if (here === null || at === null || at.address !== entry.route.address || at.presses.join("\n") !== entry.route.presses.join("\n")) {
+      // Back to the view that lists it, by its own address and the presses that led there.
+      if (hands.actionsLeft() < entry.route.presses.length + 2) { gaps.push(`the steps allowed for one check ran out before ${which} was opened`); break; }
+      const back = await revisit(hands, entry.route, list.seen.viewport, selfName(list));
+      if (stopped(back)) return back.stop;
+      here = back;
+      at = entry.route;
     }
-    const entry = (openable(here.facts, kind)[0] ?? []).find((item) => item.title === title);
-    const control = entry === undefined ? null : openerOf(entry);
-    if (control === null) return incomplete(hands, kind, held, titles, `${which} could not be found again to open`);
+    const again = await findAgain(hands, here, kind, entry);
+    here = again.reading;
+    const control = again.item === null ? null : openerOf(again.item);
+    if (control === null) { gaps.push(`${which} was no longer in the list when it was looked for again, so the list changed while it was being checked`); here = null; continue; }
+    if (hands.actionsLeft() < 1) { gaps.push(`the steps allowed for one check ran out before ${which} was opened`); break; }
     const after = await press(hands, here, control, "Open");
     if (stopped(after)) return after.stop;
-    const opened: Opened = { before: here, after, name: title, titled: true };
-    if (imprint(here) === imprint(after)) return incomplete(hands, kind, held, titles, `nothing changed when ${which} was opened`);
-    if (isErrorPage(after) || !namesWhatWasOpened(opened)) return incomplete(hands, kind, held, titles, `opening ${which} led to “${selfName(after)}”, which does not name it`);
-    const again = (reading: Reading): Ground => groundAfter(here, reading, title);
-    const judged = await settledFindings(hands, claims, again(after), again);
+    const from_ = here;
+    here = null;
+    const opened: Opened = { before: from_, after, name: entry.title, titled: true };
+    if (imprint(from_) === imprint(after)) { gaps.push(`nothing changed when ${which} was opened`); continue; }
+    if (isErrorPage(after) || !namesWhatWasOpened(opened)) { gaps.push(`opening ${which} led to “${selfName(after)}”, which does not name it`); continue; }
+    // Two entries of the same name that open the very same page are one page,
+    // and the second is not a second entry checked.
+    const page = `${entry.title}\u0001${after.seen.origin}\u0001${after.seen.visibleText}`;
+    const twin = landed.get(page);
+    if (twin !== undefined) { gaps.push(`${which} opened the very page ${twin} opened, so the two could not be told apart`); continue; }
+    landed.set(page, which);
+    const judgeAgain = (reading: Reading): Ground => groundAfter(from_, reading, entry.title);
+    const judged = await settledFindings(hands, claims, judgeAgain(after), judgeAgain);
     if (stopped(judged)) return judged.stop;
     last = judged.ground.reading;
     // One entry proven wrong settles it.
@@ -535,21 +775,24 @@ async function runEach(hands: Hands, assertion: Assertion, kind: string, claims:
       absent.push({ which, reading: last, saw: unsure.map((one) => one.saw).join("; ") });
       continue;
     }
-    if (unsure.length > 0) return incomplete(hands, kind, held, titles, `${which} does not show enough to tell: ${unsure.map((one) => one.saw).join("; ")}`);
-    held.push(`“${title}”: ${judged.findings.map((one) => one.saw).join("; ")}`);
+    if (unsure.length > 0) { gaps.push(`${which} does not show enough to tell: ${unsure.map((one) => one.saw).join("; ")}`); continue; }
+    held.push(`${all.filter((one) => one.title === entry.title).length > 1 ? which : `“${entry.title}”`}: ${judged.findings.map((one) => one.saw).join("; ")}`);
   }
   // Where other entries of the same kind show it, an entry that shows nothing
   // of it is missing it. Where none does, it may simply be kept elsewhere.
   const gap = absent[0];
-  if (gap !== undefined) {
-    if (held.length === 0) return incomplete(hands, kind, held, titles, `no ${kind} that was opened shows it (${gap.saw})`);
+  if (gap !== undefined && held.length > 0) {
     return hands.verdict(expected, `${gap.which} shows none of it (${gap.saw}), while ${String(held.length)} of ${String(titles.length)} do`, false, gap.reading.seen);
   }
+  if (gap !== undefined) gaps.push(`no ${kind} that was opened shows it (${gap.saw})`);
+  if (gaps.length > 0) return incomplete(hands, kind, held, titles, gaps.join("; and "));
   if (assertion.unresolved.length > 0) {
     return hands.stop("TEST_DATA_UNAVAILABLE", `Every ${kind} held for what was checked (${held.join("; ")}), but this part of the rule could not be turned into a check, so it is not reported as passed: “${assertion.unresolved.join("” and “")}”.`, true);
   }
   return hands.verdict(expected, `all ${String(titles.length)} ${kind} entries were opened: ${held.join("; ")}`, true, last.seen);
 }
+
+const ordinalWord = (n: number): string => ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"][n - 1] ?? `${String(n)}th`;
 
 /** A rule about every entry that could not be taken to every entry. */
 function incomplete(hands: Hands, kind: string, held: readonly string[], titles: readonly string[], why: string): AttemptResult {
@@ -774,7 +1017,12 @@ async function settledFindings(hands: Hands, claims: readonly Claim[], first: Gr
   let findings = claims.map((claim) => judge(claim, ground));
   if (findings.some((one) => one.state !== "met") && hands.adapter.settle !== undefined) {
     const was = imprint(ground.reading);
-    const until = hands.now() + CLAIM_WAIT_MS;
+    // A pass that is there to give the page time waits longer for what is not
+    // there yet; a first pass gives it a moment.
+    // Only what is not there yet can still arrive: a value that is there and
+    // wrong is given the usual moment, not the longer wait.
+    const absent = findings.some((one) => one.state === "open" || (one.state === "broken" && one.missing === true) || one.unnamed === true);
+    const until = hands.now() + (hands.patience === "evidence" && absent ? PATIENT_WAIT_MS : CLAIM_WAIT_MS);
     while (hands.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       const seen = await hands.observe();
@@ -1290,7 +1538,9 @@ async function runSearch(hands: Hands, assertion: Assertion, claim: Extract<Clai
   const choices = here.facts.inputs.flatMap((input) => input.options);
   const stated = action.value === null ? [] : [action.value];
   const words = stated.length > 0 ? stated : list.length > 1 ? searchWords(list, byTitle, kind, choices).slice(0, claim.only ? WORDS_TRIED : 1) : [];
-  if (words.length === 0) return hands.stop("TEST_DATA_UNAVAILABLE", "The document names nothing to search for, and no word on the page tells its entries apart.", true);
+  // With entries on the page, no telling word is a fact about the page. With
+  // none yet, it may be a list still to be drawn, and a later pass may see it.
+  if (words.length === 0) return hands.stop("TEST_DATA_UNAVAILABLE", list.length > 1 ? "The document names nothing to search for, and no word on the page tells its entries apart." : "The document names nothing to search for, and the page listed no entries to take a word from.", list.length > 1);
   const cased = /\b(?:case|capitals?|upper|lower)\b/iu.test(original);
   const seen: Finding[] = [];
   let from = here;
@@ -1601,6 +1851,24 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
   /* 4. The action, then everything it must have brought. */
   switch (action.kind) {
     case "none": {
+      // A rule about every entry of a list, or about how many it holds, on a
+      // list that says it goes on: the whole list is walked first, and judged
+      // as one. A walk that could not reach the end leaves the count open,
+      // though an entry proven wrong on the way still settles it.
+      const listed = claims.find((claim) => (claim.kind === "attribute" && claim.every !== null) || claim.kind === "count");
+      if (listed !== undefined && hasMore(here.facts, here.seen.visibleText, here.seen.disabledControls ?? [])) {
+        const noun = listed.kind === "attribute" ? listed.every ?? "" : listed.kind === "count" ? listed.of : "";
+        const walked = await walkList(hands, noun, here, false, 0);
+        if (stopped(walked)) return walked.stop;
+        const whole: Reading = {
+          seen: { ...here.seen, visibleText: walked.complete ? "" : here.seen.visibleText },
+          facts: { ...here.facts, menu: walked.complete ? [] : here.facts.menu, items: walked.entries.map((entry) => ({ ...entry.item, group: -1 })) },
+        };
+        const ground: Ground = { reading: whole, own, fresh: null, before: null, placed };
+        const views = new Set(walked.entries.map((entry) => `${entry.route.address}\u0001${entry.route.presses.join("\u0001")}`)).size;
+        const lead = walked.complete ? `across all ${String(walked.entries.length)} entries of the list, over ${String(views)} ${views === 1 ? "view" : "views"}: ` : `${walked.why}: `;
+        return conclude(hands, assertion, claims, claims.map((claim) => judge(claim, ground)), { reading: walked.last, placed }, lead);
+      }
       const again = (reading: Reading): Ground => ({ reading, own, fresh: null, before: null, placed });
       return settleClaims(hands, assertion, claims, again(here), again, "");
     }
@@ -1717,7 +1985,7 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
 }
 
 async function pressNamed(hands: Hands, name: string, from: Reading): Promise<Step<Opened>> {
-  const control = controlNamed(from, name);
+  const control = controlNamed(from, name, undefined, hands.avoid) ?? controlNamed(from, name);
   if (control === null) return { stop: hands.stop("CONTROL_NOT_FOUND", `No link or button called “${name}” was found, so nothing was pressed.`) };
   const after = await press(hands, from, control, "Press");
   return stopped(after) ? after : { before: from, after, name: control.name, titled: false };
