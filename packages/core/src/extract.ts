@@ -741,11 +741,17 @@ function categoryOf(haystack: string): Requirement["category"] {
   if (/coupon|discount|delivery|charge|threshold|capped|percent|price|fee/u.test(haystack)) {
     return "business_rules";
   }
-  if (/email|valid|invalid|reject|digits|required field|form field/u.test(haystack)) {
+  if (/email|valid|invalid|reject|refuse|digits|required field|form field/u.test(haystack)) {
     return "form_validation";
   }
+  // Responsive is a layout category, so a layout signal is required. The bare
+  // word "mobile" is NOT one: "a mobile number", "the Unlimited mobile tariff",
+  // "Corrie Mobile" are about telephony, not screen size, and categorising them
+  // as responsive made the engine run them as a no-sideways-overflow layout
+  // measurement and pass them on layout alone. "Mobile" counts here only with a
+  // screen/view/device/layout sense, and "phone" likewise.
   if (
-    /viewport|responsive|screen width|small screen|narrow screen|breakpoint|scrolls? sideways|horizontal scroll|on a phone|phone screen|mobile/u.test(
+    /viewport|responsive|screen width|small screen|narrow screen|breakpoint|scrolls? sideways|horizontal scroll|(?:on|at|for|in)\s+(?:a\s+)?(?:mobile|phone|tablet|desktop)\b|mobile\s+(?:screen|view|layout|device|width|breakpoint)|phone\s+(?:screen|view|layout|width)|stacks?\b|wraps?\b|reflows?\b|collapses?\b|fits?\b[^.]*\bscreen/u.test(
       haystack,
     )
   ) {

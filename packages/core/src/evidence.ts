@@ -24,6 +24,14 @@ export interface Finding {
    * show it, it is the entry that is missing it.
    */
   readonly unnamed?: true;
+  /**
+   * Set where the finding is a bare PRESENCE claim ("X is shown / visible") as
+   * opposed to a value or state. A presence claim whose words were not found,
+   * even on the right page, is missing evidence (the words may be split across
+   * a table, behind a control, or rendered unparsed), not contrary evidence, so
+   * it is never reported as a defect.
+   */
+  readonly presence?: true;
 }
 
 const met = (saw: string): Finding => ({ state: "met", saw });
@@ -698,13 +706,17 @@ export function judgeEvery(claim: AttributeClaim, facts: PageFacts, pageText = "
   const findings = list.map((item) => ({ item, finding: unlabelled(single, item, judgeAttribute(single, { fields: item.fields.filter((field) => field.label !== item.title), statements: lines(item) })) }));
   const good = findings.filter(({ finding }) => finding.state === "met");
   const bad = findings.filter(({ finding }) => finding.state === "broken");
-  // Where the others show it, an entry with no trace of it is missing it.
+  // An entry with no trace of the attribute. This is MISSING evidence for that
+  // entry, not contrary evidence: a price or detail this reader did not parse
+  // on one card, where it parsed the others, is not proof the card is broken.
   const bare = findings.filter(({ finding }) => finding.state === "open");
   // Every entry shown holds, but the page says there are more: not every one was seen.
   if (good.length === list.length && hasMore(facts, pageText)) return open(`all ${String(list.length)} entries shown here show ${claim.attribute}, but the page says its list goes on`);
   if (good.length === list.length) return met(`all ${String(list.length)} entries show ${claim.attribute}`);
   if (good.length > 0 && bad.length === 0 && good.length + bare.length === list.length) {
-    return broken(`${String(good.length)} of ${String(list.length)} entries show ${claim.attribute}; “${bare[0]?.item.title ?? ""}” shows nothing of it`);
+    // Some entries show it and one shows nothing of it: unchecked, not a defect.
+    // Missing evidence on one entry never establishes failure for the rule.
+    return open(`${String(good.length)} of ${String(list.length)} entries show ${claim.attribute}; “${bare[0]?.item.title ?? ""}” shows nothing of it, which may be a value ShipCheck could not read rather than a real gap`);
   }
   if (good.length > 0 && bad.length + bare.length > 0 && bad.length > 0) return broken(`${String(good.length)} of ${String(list.length)} entries show ${claim.attribute}; “${bad[0]?.item.title ?? ""}” does not (${bad[0]?.finding.saw ?? ""})`);
   if (bad.length === list.length) return broken(`none of the ${String(list.length)} entries shows ${claim.attribute}`);

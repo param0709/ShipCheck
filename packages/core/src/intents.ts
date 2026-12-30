@@ -248,6 +248,18 @@ const RULES: readonly Rule[] = [
  * null and the caller may ask a model for a structured proposal, which is then
  * validated against the page before anything is done with it.
  */
+/**
+ * Whether a requirement's text is genuinely about layout at a viewport — the
+ * only thing a no-sideways-overflow measurement can verify. Behaviour, value
+ * and validation claims are not, even when the extractor filed them under the
+ * responsive category.
+ */
+const LAYOUT_CLAIM =
+  /\b(?:layout|responsive|viewport|breakpoint)\b|(?:horizontal|sideways|side-to-side)\s+(?:scroll|overflow)|(?:without|no)\s+(?:horizontal|sideways)\s+scroll|scrolls?\s+sideways|(?:on|at|for|in)\s+(?:a\s+)?(?:mobile|phone|tablet|desktop)\b|(?:mobile|phone|tablet)\s+(?:screen|view|layout|device|width)|\b(?:stacks?|stacked|wraps?|wrapped|reflows?|collapses?|collapsed)\b|fits?\b[^.]*\bscreen|adapts?\b[^.]*\b(?:screen|width|size)/u;
+export function readsAsLayoutClaim(lower: string): boolean {
+  return LAYOUT_CLAIM.test(lower);
+}
+
 export function deriveIntentFrom(
   requirement: Requirement,
   testCase: TestCase,
@@ -258,7 +270,18 @@ export function deriveIntentFrom(
   // things. A search requirement run at a phone's width is still a search
   // requirement: running it on a narrow screen must not turn it into a
   // measurement of the layout, or the search is never actually exercised.
-  if (requirement.category === "responsive") {
+  //
+  // The requirement's category is only trusted to mean "a layout measurement"
+  // when the requirement's own words are about layout — fitting a screen, not
+  // scrolling sideways, stacking, wrapping, a menu collapsing. A rule the
+  // extractor filed under "responsive" whose text is really a behaviour, value
+  // or validation claim ("the form refuses a number that does not start with
+  // 07", "a number moves within 1 working day") must NOT be run as a layout
+  // check and passed on no-overflow alone: that is a false pass, because the
+  // verdict never verified what the requirement actually states. Such a rule
+  // falls through to the ordinary wording rules, and if none fits it stays
+  // unresolved for the semantic/model layer, which is honest.
+  if (requirement.category === "responsive" && readsAsLayoutClaim(lower)) {
     return {
       intent: "responsive_layout",
       confidence: 0.9,

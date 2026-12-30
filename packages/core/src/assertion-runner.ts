@@ -804,13 +804,22 @@ async function runEach(hands: Hands, assertion: Assertion, kind: string, claims:
     if (unsure.length > 0) { gaps.push(`${which} does not show enough to tell: ${unsure.map((one) => one.saw).join("; ")}`); continue; }
     held.push(`${all.filter((one) => one.title === entry.title).length > 1 ? which : `“${entry.title}”`}: ${judged.findings.map((one) => one.saw).join("; ")}`);
   }
-  // Where other entries of the same kind show it, an entry that shows nothing
-  // of it is missing it. Where none does, it may simply be kept elsewhere.
+  // An entry that shows NOTHING of the attribute is missing evidence for that
+  // entry, not contrary evidence: this reader may have failed to parse its
+  // value where others parsed fine (a different format, a different position on
+  // the card). Reporting the whole rule broken because one entry of many showed
+  // nothing is a false positive on a healthy site, so an absent entry makes the
+  // rule UNCHECKED, with a specific reason — never a defect. A defect needs a
+  // CONTRARY reading on an entry (a wrong value), which is the `wrong` path
+  // above and still fails the rule immediately.
   const gap = absent[0];
-  if (gap !== undefined && held.length > 0) {
-    return hands.verdict(expected, `${gap.which} shows none of it (${gap.saw}), while ${String(held.length)} of ${String(titles.length)} do`, false, gap.reading.seen);
+  if (gap !== undefined) {
+    gaps.push(
+      held.length > 0
+        ? `${gap.which} showed none of it (${gap.saw}) while ${String(held.length)} of ${String(titles.length)} did, so whether that entry is a real gap or one ShipCheck could not read is not known`
+        : `no ${kind} that was opened showed it (${gap.saw})`,
+    );
   }
-  if (gap !== undefined) gaps.push(`no ${kind} that was opened shows it (${gap.saw})`);
   if (gaps.length > 0) return incomplete(hands, kind, held, titles, gaps.join("; and "));
   if (assertion.unresolved.length > 0) {
     return hands.stop("TEST_DATA_UNAVAILABLE", `Every ${kind} held for what was checked (${held.join("; ")}), but this part of the rule could not be turned into a check, so it is not reported as passed: “${assertion.unresolved.join("” and “")}”.`, true);
@@ -991,7 +1000,7 @@ function judge(claim: Claim, ground: Ground): Finding {
       }
       if (near) return claim.absent ? open(`something like “${claim.what}” is there`) : open(`something like “${claim.what}” is there, and whether it is that could not be told`);
       if (claim.absent) return there ? broken(`“${claim.what}” is on the page`) : met(`“${claim.what}” is not on the page`);
-      return there ? met(`“${claim.what}” is visible`) : { ...broken(`“${claim.what}” is not on the page`), missing: true };
+      return there ? met(`“${claim.what}” is visible`) : { ...broken(`“${claim.what}” is not on the page`), missing: true, presence: true };
     }
     default:
       return open("this part of the rule was not checked");
@@ -1066,8 +1075,18 @@ async function settledFindings(hands: Hands, claims: readonly Claim[], first: Gr
 async function conclude(hands: Hands, assertion: Assertion, claims: readonly Claim[], findings: readonly Finding[], ground: Pick<Ground, "reading" | "placed">, lead: string): Promise<AttemptResult> {
   const expected = `${lead}${claims.map(describeClaim).join(", and ")}`;
   const wrong = findings.filter((one) => one.state === "broken");
-  // Something absent from a page nobody named may be on another page.
-  const certain = wrong.filter((one) => one.missing !== true || ground.placed || ground.reading.facts.menu.length === 0);
+  // A defect is reported only from CONTRARY evidence — a value or state found
+  // on the page that disagrees with the rule. Evidence that was simply not
+  // found (a `missing` finding) never establishes a defect, even when the right
+  // page was reached: the words may be split across a table's cells, held
+  // behind a control, or rendered in a way this reader did not parse, and
+  // calling that a defect is a false positive. Missing evidence becomes
+  // "unchecked" below, with a specific reason. This applies the integrity
+  // principle uniformly, and is the single biggest cause of the false
+  // positives Task 7G reported; the cost is that a genuine defect which shows
+  // only as an absence (a value removed on the right page) now reads unchecked
+  // rather than failed — the honest trade the brief asks for.
+  const certain = wrong.filter((one) => one.missing !== true);
   if (certain.length > 0) return hands.verdict(expected, certain.map((one) => one.saw).join("; "), false, ground.reading.seen);
   const unsure = findings.filter((one) => one.state !== "met");
   if (unsure.length > 0) {
@@ -1076,7 +1095,7 @@ async function conclude(hands: Hands, assertion: Assertion, claims: readonly Cla
     // Evidence that was found but could not be bound will read the same way
     // however often it is read, so that stop is final.
     const absent = unsure.some((one) => one.missing === true || one.state === "broken");
-    return hands.stop("TEST_DATA_UNAVAILABLE", `The page was read, but it does not show enough to say whether this holds: ${unsure.map((one) => (one.missing === true ? `${one.saw}, and the document does not say which page it should be on` : one.saw)).join("; ")}.`, !absent);
+    return hands.stop("TEST_DATA_UNAVAILABLE", `The page was read, but it does not show enough to say whether this holds: ${unsure.map((one) => (one.missing === true ? (ground.placed ? `${one.saw}, and it could not be found on the page reached (it may be split across the layout, behind a control, or rendered in a way ShipCheck did not parse), so this is not treated as a defect` : `${one.saw}, and the document does not say which page it should be on`) : one.saw)).join("; ")}.`, !absent);
   }
   if (assertion.unresolved.length > 0) {
     return hands.stop("TEST_DATA_UNAVAILABLE", `Part of this requirement was checked and held (${findings.map((one) => one.saw).join("; ")}), but this part of it could not be turned into a check, so it is not reported as passed: “${assertion.unresolved.join("” and “")}”.`, true);
@@ -1572,6 +1591,16 @@ async function runSearch(hands: Hands, assertion: Assertion, claim: Extract<Clai
     const says = NOTHING_FOUND.exec(result.after.seen.visibleText)?.[0];
     const expected = "a search that nothing answers says that nothing was found";
     if (!result.ran && !says) return hands.stop("AMBIGUOUS_CONTROL", "The search could not be sent, so how it answers a word nothing matches was not seen.");
+    // The list is byte-for-byte what it was before the search. We cannot tell a
+    // site that ignored the term from a filter this reader did not trigger (a
+    // client-side "Find" control, an autocomplete, a form this generic search
+    // did not drive). Reporting the full list as a defect here is a false
+    // positive, so an unchanged list with no "nothing found" message is
+    // UNCHECKED, never a defect. Missing evidence does not establish failure.
+    const stillAll = texts(sameList(list, result.after, claim.noun)) === texts(list);
+    if (left.length > 0 && stillAll && says === undefined) {
+      return hands.stop("CONTROL_NOT_FOUND", `Searching for a word nothing matches left the list exactly as it was and showed no “nothing found” message, so whether the search ran at all could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`, true);
+    }
     if (left.length > 0) return hands.verdict(expected, `${plural(left.length)} were still listed for a word that none of them holds`, false, result.after.seen);
     if (says === undefined) return hands.verdict(expected, "nothing was listed, and the page did not say that nothing was found", false, result.after.seen);
     return conclude(hands, assertion, [claim], [wasSaid ? open("the page already said that before the search") : met(`the page said “${says}”, and listed nothing`)], ground(result.after), "");
@@ -1605,8 +1634,15 @@ async function runSearch(hands: Hands, assertion: Assertion, claim: Extract<Clai
       return hands.stop("EMPTY_CATALOGUE", `After the search for “${word}” no list of results could be read, so what it found is not known.`, true);
     }
     if (strays.length > 0) {
-      if (byTitle || unchanged) {
-        return hands.verdict(expected, unchanged ? `the list did not change, and ${plural(strays.length)} that do not hold “${word}” are still listed` : `${unrelated(strays, list)}, “${strays[0]?.title ?? ""}” among them`, false, after.seen);
+      // A list that did not change at all after the search leaves it unknown
+      // whether the search ran: this reader may not have reached the control
+      // that filters this particular list. That is missing evidence, not a
+      // defect, so it is unchecked rather than failed.
+      if (unchanged) {
+        return hands.stop("CONTROL_NOT_FOUND", `After searching for “${word}” the list was exactly as before, so whether the search ran could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`, true);
+      }
+      if (byTitle) {
+        return hands.verdict(expected, `${unrelated(strays, list)}, “${strays[0]?.title ?? ""}” among them`, false, after.seen);
       }
       // An entry may match on words the list does not print. It is a finding
       // only where the page shows as much of it as there is to match.

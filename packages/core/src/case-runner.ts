@@ -2298,15 +2298,53 @@ async function runLocateContent(context: Context): Promise<AttemptResult> {
   ]
     .join("\n")
     .toLowerCase();
-  const shown = haystack.includes(subject.toLowerCase());
-  return compare(
-    context,
-    `“${subject}” is visible on the page`,
-    shown ? `“${subject}” is visible` : `“${subject}” is not on the page`,
-    shown,
-    observation,
+  const needle = subject.toLowerCase();
+  const shown = haystack.includes(needle);
+  if (shown) {
+    return compare(context, `“${subject}” is visible on the page`, `“${subject}” is visible`, true, observation);
+  }
+  // The literal phrase is not on the page. That is NOT proof of a defect: the
+  // same words can be split across a table's cells, held behind a control, or
+  // rendered in a form this reader did not parse. A locate check can confirm
+  // that something is shown; it cannot, from a failed phrase match alone,
+  // establish that the site is broken. So before any verdict, the subject's
+  // own significant words are looked for individually; if they are all present
+  // the claim is met, and if they are not the case is UNCHECKED with a
+  // specific reason — never reported as a defect on missing evidence.
+  const words = [...new Set(needle.match(/[\p{L}\p{N}][\p{L}\p{N}'-]*/gu) ?? [])].filter(
+    (word) => word.length >= 3 && !LOCATE_STOPWORDS.has(word),
   );
+  const present = words.filter((word) => haystack.includes(word));
+  if (words.length > 0 && present.length === words.length) {
+    return compare(
+      context,
+      `“${subject}” is visible on the page`,
+      `every part of “${subject}” is shown on the page`,
+      true,
+      observation,
+    );
+  }
+  const missing = words.filter((word) => !haystack.includes(word));
+  markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "comparison" });
+  return {
+    kind: "blocked",
+    reason:
+      `“${subject}” was not found on the page as written` +
+      (missing.length === 0
+        ? ""
+        : ` (nothing matching ${missing.slice(0, 4).map((word) => `“${word}”`).join(", ")})`) +
+      `. Its words may be split across the page, held behind a control, or rendered in a way this ` +
+      `reader did not parse, so whether it is shown could not be confirmed. Missing evidence is not ` +
+      `treated as a defect.`,
+  };
 }
+
+/** Words too common to tell one locate subject from another. */
+const LOCATE_STOPWORDS = new Set<string>([
+  "the", "a", "an", "and", "or", "of", "to", "in", "on", "at", "for", "from", "with", "its", "their",
+  "page", "shows", "show", "shown", "displays", "displayed", "visible", "appears", "lists", "listed",
+  "that", "this", "it", "is", "are", "was", "were", "has", "have",
+]);
 
 /**
  * Searches any list, not only a catalogue: the term comes from the document,
