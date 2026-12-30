@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,6 +67,8 @@ export const DOMAIN_PRDS: Readonly<Record<string, readonly string[]>> = {
  */
 export async function writeDomainPrds(): Promise<void> {
   const here = dirname(fileURLToPath(import.meta.url));
+  // A fresh checkout has no folder for them either, since it holds only PDFs.
+  await mkdir(join(here, "prd"), { recursive: true });
   for (const [name, lines] of Object.entries(DOMAIN_PRDS)) {
     const path = join(here, "prd", `${name}.pdf`);
     await writeFile(path, makeOnePagePdf(lines));

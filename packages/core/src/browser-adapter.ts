@@ -7,6 +7,12 @@ import type { Observation, Viewport } from "./contracts.js";
 export interface BrowserAdapter {
   readonly kind: "demo-dom" | "playwright";
   open(origin: string, viewport: Viewport): Promise<void>;
+  /**
+   * Forgets what the site stored in this browser — cookies, local and session
+   * storage — so the next page opened is the one a first visitor sees. Optional:
+   * an adapter that cannot do it leaves storage as it is.
+   */
+  forget?(origin: string): Promise<void>;
   observe(): Promise<Observation>;
   click(target: SemanticTarget): Promise<ActionResult>;
   fill(target: SemanticTarget, value: string): Promise<ActionResult>;

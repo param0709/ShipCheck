@@ -106,18 +106,26 @@ export function checkAction(policy: ActionPolicy, action: ActionName): Refusal |
 
 const CREDENTIAL_WORDS = ["password", "sign in", "log in", "login", "otp", "one-time code"];
 const PAYMENT_WORDS = ["card number", "cvv", "upi", "pay now", "net banking", "card details"];
+/** A card that identifies a member and moves no money: "Library card number". */
+const MEMBER_CARD = /\b(?:library|loyalty|membership|member|student|reader|readers|club|rewards|nectar|staff|employee|patient|id|identity)\s+card\s+(?:number|details)\b/giu;
+const wholeWord = (text: string, word: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])${word}s?(?![\\p{L}\\p{N}])`, "u").test(text);
+const isPayment = (text: string): boolean => {
+  const plain = text.replace(MEMBER_CARD, " ");
+  // Whole words: "pupil" holds the letters of "upi" and is not a payment.
+  return PAYMENT_WORDS.some((word) => wholeWord(plain, word));
+};
 
 /** A field or control that would take a credential or a payment is never touched. */
 export function checkTargetIsSafe(target: SemanticTarget): Refusal | null {
   const name = target.name.toLowerCase();
-  if (CREDENTIAL_WORDS.some((word) => name.includes(word))) {
+  if (CREDENTIAL_WORDS.some((word) => wholeWord(name, word))) {
     return {
       refused: true,
       reason: "credential_prompt",
       detail: `“${target.name}” asks for a credential. ShipCheck never signs in.`,
     };
   }
-  if (PAYMENT_WORDS.some((word) => name.includes(word))) {
+  if (isPayment(name)) {
     return {
       refused: true,
       reason: "unsafe_submission",
@@ -132,7 +140,7 @@ export function checkSubmission(policy: ActionPolicy, formLabel: string): Refusa
   const blocked = checkAction(policy, "submit_safe_form");
   if (blocked !== null) return blocked;
   const label = formLabel.toLowerCase();
-  if (PAYMENT_WORDS.some((word) => label.includes(word))) {
+  if (isPayment(label)) {
     return {
       refused: true,
       reason: "unsafe_submission",

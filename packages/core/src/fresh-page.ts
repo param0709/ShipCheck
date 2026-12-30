@@ -6,6 +6,7 @@ import type { TestCase, Viewport } from "./contracts.js";
 export interface PageOpener {
   open(origin: string, viewport: Viewport): Promise<void>;
   reset(): Promise<void>;
+  forget?(origin: string): Promise<void>;
 }
 
 /**
@@ -36,10 +37,14 @@ export function freshPageRunner(options: {
       if (signals?.cancelled?.() === true) {
         return { kind: "interaction_failed", reason: "The run was cancelled." };
       }
+      // A basket, a dismissed banner or a half-filled form from an earlier case
+      // lives in the site's storage, and a fresh page must not inherit it.
+      await adapter.forget?.(origin);
       await adapter.open(origin, testCase.viewport);
       return inner.attempt(testCase, attempt, deadline, signals ?? {});
     },
     async reset(): Promise<void> {
+      await adapter.forget?.(origin);
       await adapter.reset();
     },
     ...(inner.propose === undefined ? {} : { propose: inner.propose.bind(inner) }),

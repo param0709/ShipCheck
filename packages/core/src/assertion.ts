@@ -124,6 +124,11 @@ export function quantitiesIn(text: string): readonly Quantity[] {
       period: periodAfter(text.slice(match.index + written.length)),
     });
   }
+  // Pence written as pence: "20p", "24.5p per kWh". The amount is already in
+  // the minor unit, and a pence mark means sterling and nothing else.
+  for (const match of [...rest.matchAll(/(?<![\p{L}\d.,£])(\d{1,3}(?:\.\d{1,2})?)\s?p(?![\p{L}\d])/gu)]) {
+    take(match.index, match[0], { type: "money", value: Number(match[1]), currencies: ["GBP"], period: periodAfter(text.slice(match.index + match[0].length)) });
+  }
   const month = MONTHS.map((name) => `${name.slice(0, 3)}(?:${name.slice(3)})?`).join("|");
   const dates: readonly [RegExp, (match: RegExpMatchArray) => readonly [string, string, string]][] = [
     [/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/gu, (m) => [m[1] ?? "", m[2] ?? "", m[3] ?? ""]],
@@ -611,6 +616,16 @@ function readSentence(sentence: string, shared = false): SentenceReading | null 
   if (refuses !== null && acted === null) {
     return { place, action, claims: [{ kind: "refusal", field: bare(refuses[1] ?? ""), given: refuses[3] ?? "", inverse: /accept/iu.test(refuses[2] ?? "") && !/not/iu.test(refuses[2] ?? "") }] };
   }
+  // "The enquiry form refuses an arrival date in the past and says why": the
+  // form names where, and the entry it turns away names the field.
+  const formRefuses = /^(?:the\s+)?(?:[\p{L}' -]+?\s+)?form\s+(?:must\s+|should\s+)?(?:rejects?|refuses?|does not accept|will not accept|turns? away)\s+(.+?)(?:\s*,?\s+and\s+(?:shows?|displays?|gives?|says?|explains?|tells?)\b.*)?$/iu.exec(text);
+  if (formRefuses !== null && acted === null && refuses === null) {
+    const given = (formRefuses[1] ?? "").trim();
+    const noun = given.replace(/^(?:an?|any|the)\s+/iu, "");
+    // "an applicant aged under 18" is turned away by the age asked for.
+    const field = /\baged?\b/iu.test(noun) ? "age" : noun.split(/\s+(?:in the|that|which|who|with|without|before|after|older|younger|under|over|below|above|of (?:fewer|more|less)|shorter|longer|from|earlier|later)\b/iu)[0] ?? noun;
+    if (field.trim() !== "") return { place: null, action, claims: [{ kind: "refusal", field: bare(field), given, inverse: false }] };
+  }
   const refused = /^(an?\s+(?:invalid|incorrect|malformed|empty|missing|blank)\s+(.+?)|(.+?)\s+with(?:out)?\s+.+?)\s+(?:is|are|must be|should be)\s+(?:refused|rejected|turned away|not accepted)\b/iu.exec(text);
   if (refused !== null) return { place, action, claims: [{ kind: "refusal", field: bare(refused[2] ?? refused[3] ?? ""), given: refused[1] ?? "", inverse: false }] };
   if (action.kind === "leave") return { place, action, claims: [{ kind: "refusal", field: action.target, given: "empty", inverse: false }] };
@@ -897,6 +912,26 @@ export function runsOn(first: string, next: string): boolean {
  * assertion. Sentences that repeat each other add nothing; a sentence that
  * cannot be read is reported, so no verdict can pretend it was checked.
  */
+/** The states a thing on a page is said to be in, each as the page would print it. */
+const STATES = "free|closed|open|sold out|out of stock|in stock|available|unavailable|fully booked|booked up|cancell?ed|included";
+
+/**
+ * A sentence that puts one named thing in a state, "The Storytime event is
+ * free", or gives the hour it opens or closes, "Central opens at 9:00 on
+ * Saturdays". The thing is what the page must be read for; the rest is what
+ * it must say there.
+ */
+export function stateOf(sentence: string): { readonly entity: string; readonly text: string } | null {
+  const text = sentence.trim().replace(/[.!]+$/u, "");
+  // A charge with a threshold is a basket's arithmetic, which a cart checks.
+  if (quantitiesIn(text).some((one) => one.type === "money")) return null;
+  const state = new RegExp(`^(?:the\\s+)?([\\p{Lu}\\d][\\p{L}\\d'’&-]*(?:\\s+[\\p{L}\\d'’&-]+){0,4}?)\\s+(?:is|are)\\s+(?:(?:shown|listed|marked|displayed|labelled|labeled)\\s+as\\s+)?(${STATES})(\\s+(?:on|at|for|during|in|every)\\s+[^,;]+)?$`, "iu").exec(text);
+  if (state !== null) return { entity: state[1] ?? "", text: `${state[2] ?? ""}${state[3] ?? ""}`.trim() };
+  const hour = /^(?:the\s+)?([\p{Lu}\d][\p{L}\d'’&-]*(?:\s+[\p{L}\d'’&-]+){0,4}?)\s+((?:opens?|closes?)\s+(?:at|from|until)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:[ap]\.?m\.?)?(?:\s+(?:on|at|every)\s+[^,;]+)?)$/iu.exec(text);
+  if (hour !== null) return { entity: hour[1] ?? "", text: hour[2] ?? "" };
+  return null;
+}
+
 export function readAssertion(text: string, expected = ""): Assertion {
   // A document's layout can break a sentence between its title and its body.
   if (runsOn(text, expected)) return readAssertion(`${text.trim()} ${expected.trim()}`);
@@ -918,7 +953,22 @@ export function readAssertion(text: string, expected = ""): Assertion {
     return parts.map((text, index) => ({ text, shared: index > 0 }));
   });
   for (const { text: sentence, shared } of clauses) {
-    const read = readSentence(sentence, shared);
+    const plain = readSentence(sentence, shared);
+    const state = stateOf(sentence);
+    // "The Baguette is shown as sold out": a state of one named thing.
+    const read = (plain === null || plain.claims.length === 0) && state !== null
+      ? { place: null, action: NOTHING, claims: [{ kind: "statement" as const, entity: state.entity, text: sentence.replace(/^the\s+/iu, ""), literal: false }] }
+      : plain === null ? null : { ...plain, claims: plain.claims.flatMap((claim): Claim[] => {
+        // "The fines page states that overdue adult books cost 20p per day": a
+        // price said in a sentence is a price, bound to what it is the price of.
+        if (claim.kind === "statement" && claim.entity === null && !claim.literal && quantitiesIn(claim.text).some((one) => one.type === "money")) {
+          const priced = readSentence(claim.text);
+          if (priced !== null && priced.claims.length > 0 && priced.action.kind === "none" && priced.place === null && (priced.left ?? []).length === 0 && priced.claims.every((one) => one.kind === "attribute" && one.entity !== null && one.expected?.type === "money")) return [...priced.claims];
+        }
+        // "The home page shows that the Central branch opens at 9:00 on Saturdays."
+        const inner = claim.kind === "statement" && claim.entity === null && !claim.literal ? stateOf(claim.text) : null;
+        return [inner === null || claim.kind !== "statement" ? claim : { ...claim, entity: inner.entity }];
+      }) };
     if (read === null || read.claims.length === 0) {
       unresolved.push(sentence);
       continue;

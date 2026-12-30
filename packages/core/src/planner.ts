@@ -127,7 +127,10 @@ function candidatesFor(requirement: Requirement): Candidate[] {
       ruleOperator: threshold.operator,
       ruleAmountPaise: threshold.amount,
     };
-    list.push({
+    // The document stated only the side that does not qualify, so what should
+    // happen at the figure itself is not written down anywhere and no case may
+    // assert it. The case just under the line, which the rule does state, stands.
+    if (threshold.stated !== "complement") list.push({
       requirement,
       type: "boundary",
       target,

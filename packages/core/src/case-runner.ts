@@ -24,7 +24,7 @@ import {
   type PageOwnership,
 } from "./diagnostics.js";
 import { findThresholds } from "./extract.js";
-import { readAssertion, type Assertion, type Claim } from "./assertion.js";
+import { readAssertion, stateOf, type Assertion, type Claim } from "./assertion.js";
 import { codeButton } from "./code-control.js";
 import { controlFamilies, familyCandidates, type ControlFamily } from "./control-families.js";
 import { runAssertion, type Hands } from "./assertion-runner.js";
@@ -2988,7 +2988,9 @@ function isExact(assertion: Assertion): boolean {
   // A rule that names the thing each condition is about, and gives a figure
   // for at least one of them, is precise enough to check as it is written.
   return assertion.place !== null || assertion.action.kind !== "none" ||
-    (assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity !== null) && assertion.claims.some((claim) => claim.kind === "attribute" && claim.expected !== null));
+    (assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity !== null) && assertion.claims.some((claim) => claim.kind === "attribute" && claim.expected !== null)) ||
+    // "The Storytime event is free": one named thing in a state the page prints.
+    assertion.claims.every((claim) => claim.kind === "statement" && claim.entity !== null && stateOf(claim.text) !== null);
 }
 
 /** The capability a resolved assertion is an instance of. */
@@ -3202,7 +3204,10 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
   // not finished arriving cannot support a proof that a figure is out of reach.
   const completeness = assessCompleteness(start, reading, { settled: !stillArriving(start) });
   context.probe.catalogueCompleteness = completeness.state;
-  const feasibility = assessCartTarget(reading.products, wanted, DEFAULT_FEASIBILITY_LIMITS, {
+  // A product the page plainly gives no add control of its own, a sold-out
+  // card say, is not on sale, so no cart is planned around it.
+  const shut = await unaddableNames(context, start);
+  const feasibility = assessCartTarget(reading.products.filter((product) => !shut.has(product.name)), wanted, DEFAULT_FEASIBILITY_LIMITS, {
     state: completeness.state,
     complete: completeness.state === "complete",
     ...(completeness.reason === "" ? {} : { reason: completeness.reason }),
@@ -3245,12 +3250,30 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
       const withLine = await observeWithProbe(context);
       const spin = withLine.controls.find((control) => control.role === "spinbutton");
       if (spin === undefined) {
-        return {
-          kind: "interaction_failed",
-          reason:
-            `Reaching ${formatMoney(wanted)} needs ${String(line.quantity)} of ` +
-            `“${line.name}”, and the cart offers no quantity to set.`,
-        };
+        // No quantity control, so the product is added again, once for each
+        // copy still wanted — which is what a shopper would do. The subtotal
+        // has to rise by the product's own price each time, or the cart is not
+        // counting the copies and the figure the rule needs was never reached.
+        let before = labelledMoney(context, withLine.visibleText, LABELS.subtotal);
+        for (let copy = 1; copy < line.quantity; copy += 1) {
+          const list = await observeWithProbe(context);
+          const more = await addProduct(context, list, (price) => price === line.unitPrice.amount, line.name);
+          if (more !== null) return more;
+          const now = await observeWithProbe(context);
+          const after_ = labelledMoney(context, now.visibleText, LABELS.subtotal);
+          if (before === null || after_ === null || after_ !== before + line.unitPrice.amount) {
+            return {
+              kind: "interaction_failed",
+              reason:
+                `Reaching ${formatMoney(wanted)} needs ${String(line.quantity)} of “${line.name}”, and the cart ` +
+                `offers no quantity to set. Adding it again left the subtotal at ` +
+                `${after_ === null ? "no figure" : shown(context, after_)}, so the copies were not counted.`,
+            };
+          }
+          before = after_;
+        }
+        note(context, `Add “${line.name}” ${String(line.quantity)} times, the cart having no quantity control.`);
+        continue;
       }
       const raised = await context.adapter.fill(
         { role: spin.role, name: spin.name, nth: 0 },
@@ -3395,6 +3418,7 @@ async function runCappedCouponBothSides(context: Context, rule: CouponRule): Pro
       reason: `${rule.code} took the right ${String(rule.percent)}% below its cap, but no cart within reach passes ${shown(context, bindsAt)}, so the cap itself was not checked.`,
     };
   }
+  await context.adapter.forget?.(context.origin);
   await context.adapter.open(context.origin, context.testCase.viewport);
   const fresh = await observeWithProbe(context);
   const kept = labelledMoney(context, fresh.visibleText, LABELS.subtotal);
@@ -3575,9 +3599,9 @@ function removeLabel(observation: Observation): string {
 async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
   const threshold = findThresholds(context.text)[0];
   const fee = statedFee(context.text, threshold?.amount, context.money.currency);
-  if (threshold === undefined || fee === null) {
+  if (threshold === undefined) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
-    return { kind: "blocked", reason: "The document does not state both a delivery threshold and a charge." };
+    return { kind: "blocked", reason: "The document does not state a delivery threshold." };
   }
 
   const target = context.testCase.target;
@@ -3598,8 +3622,21 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
   const after = await observeWithProbe(context);
   const charged = labelledMoney(context, after.visibleText, LABELS.delivery);
   const free = /free/i.test(lineWith(after.visibleText, LABELS.delivery) ?? "");
-  const expected = meetsThreshold(subtotal, threshold.amount, threshold.operator) ? 0 : fee;
+  const qualifies = meetsThreshold(subtotal, threshold.amount, threshold.operator);
+  // A cart that prints no delivery line says nothing about delivery either way.
+  if (charged === null && !free) return { kind: "interaction_failed", reason: "No delivery line was visible in the cart, so what delivery costs was never read." };
   const observed = free ? 0 : (charged ?? 0);
+  if (!qualifies && fee === null) {
+    // "Delivery is free on baskets of $40 or more" says only that a smaller
+    // basket is not free. Any charge holds; how much is not the rule's to say.
+    return compare(
+      context,
+      `a delivery charge on a subtotal of ${shown(context, subtotal)} (${threshold.phrase})`,
+      observed === 0 ? "free delivery" : `${shown(context, observed)} delivery`,
+      observed > 0,
+    );
+  }
+  const expected = qualifies ? 0 : (fee ?? 0);
   return compare(
     context,
     `${expected === 0 ? "free delivery" : `${shown(context, expected)} delivery`} on a subtotal of ${shown(context, subtotal)} (${threshold.phrase})`,
@@ -4412,6 +4449,19 @@ function distinct(entries: readonly { role: string; name: string }[]): { role: s
  * walking the page in the order it is written.
  */
 export function controlPositions(observation: Observation, controlName: string): Map<string, number> {
+  // The page's own cards say which control sits in which card: a card whose
+  // title is the product and which holds exactly one copy of the control owns
+  // that copy. Where the cards say so, that is the answer, because reading the
+  // accessibility tree in order takes whatever was named last — a "Sort"
+  // select or a "Details" link — for the product.
+  const carded = new Map<string, number>();
+  for (const item of observation.facts?.items ?? []) {
+    const own = item.controls.filter((control) => control.name === controlName);
+    const only = own[0];
+    if (only === undefined || own.length !== 1 || item.title.trim() === "") continue;
+    if (!carded.has(item.title) && ![...carded.values()].includes(only.nth)) carded.set(item.title, only.nth);
+  }
+  if (carded.size > 0) return carded;
   const positions = new Map<string, number>();
   let seen = 0;
   let owner: string | null = null;

@@ -123,7 +123,9 @@ export function redact(text: string, limit: number = DIAGNOSTIC_LIMITS.explanati
     (_match, name: string) => `${name}: (redacted)`,
   );
   // An authentication scheme and whatever follows it.
-  safe = safe.replace(/\b(?:bearer|basic|digest|token)\s+[\w.~+/=-]{4,}/giu, "(redacted)");
+  // A scheme word followed by something shaped like a credential, not by an
+  // ordinary word: "Basic plan" and "Token rewards" are prose.
+  safe = safe.replace(/\b(?:[Bb]earer|[Bb]asic|[Dd]igest|[Tt]oken|BEARER|BASIC|DIGEST|TOKEN)\s+(?=[\w.~+/=-]*(?:\d|[.~+/=]|[A-Z][\w.~+/=-]*[a-z][\w.~+/=-]*[A-Z]))[\w.~+/=-]{6,}|\b(?:[Bb]earer|[Bb]asic|[Dd]igest|[Tt]oken|BEARER|BASIC|DIGEST|TOKEN)\s+[\w.~+/=-]{16,}/gu, "(redacted)");
   // key=value and "key": "value" pairs, nested objects and arrays included.
   safe = safe.replace(
     new RegExp(`["']?\\b${ANY_KEY}\\b["']?\\s*[:=]\\s*${VALUE}`, "giu"),

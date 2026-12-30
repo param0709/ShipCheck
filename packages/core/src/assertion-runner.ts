@@ -178,7 +178,10 @@ function isPage(reading: Reading, name: string): boolean {
   // Every word of the name is in the heading, and the heading says little else.
   // "Homes to rent" is the homes page; "Find a home by the water" is not.
   const title = selfName(reading);
-  if (coverage(want, title) === 1 && stems(title).length <= want.length + 1) return true;
+  // A home page headed "Rooms by the harbour" is not the rooms page while its
+  // own menu links to one: the site says which page that is.
+  const elsewhere = pathWords(reading.seen.origin) === "" && reading.facts.menu.some((link) => !HOME.test(link.trim()) && coverage(want, link) === 1 && stems(link).length <= want.length + 1);
+  if (coverage(want, title) === 1 && stems(title).length <= want.length + 1 && !elsewhere) return true;
   return coverage(want, pathWords(reading.seen.origin)) === 1 && !isErrorPage(reading);
 }
 
@@ -232,6 +235,13 @@ interface Pressable {
 const PRESSED_ROLES = new Set(["link", "button", "tab", "menuitem"]);
 /** Controls that change something a person owns, and never open anything. */
 const CHANGES = /\b(?:add|buy|remove|delete|basket|cart|bag|save|share|compare|apply|like|favou?rite|wishlist|edit|report|subscribe|unsubscribe|cancel|close|accept|reject|cookies?|print|download|log ?(?:in|out)|sign ?(?:in|up|out))\b/iu;
+
+/**
+ * A link in the site's own menu goes to a page, so only one that signs in or
+ * out, or deletes or cancels something, is kept away from. "Compare cover" or
+ * "Basket" there is a page to read, not a button that changes anything.
+ */
+const RISKY_LINK = /\b(?:log ?(?:in|out)|sign ?(?:in|up|out)|delete|remove|unsubscribe|subscribe|cancel|download|print|add)\b/iu;
 
 function pressables(reading: Reading): readonly Pressable[] {
   const count = new Map<string, number>();
@@ -315,7 +325,10 @@ async function travel(hands: Hands, name: string, from: Reading): Promise<Step<R
   const stood = new Set<string>([whereIs(from)]);
   for (let hop = 0; hop < 4 && hands.actionsLeft() > 1; hop += 1) {
     let control = controlNamed(here, name, undefined, tried);
-    if (control !== null && CHANGES.test(control.name)) control = null;
+    // A link in the site's own menu that the rule names goes to a page: "Compare
+    // cover" there is a page of plans, not a button that compares something.
+    const menuLink = control !== null && control.role === "link" && here.facts.menu.includes(control.name) && nameFit(name, control.name) >= 2 && !RISKY_LINK.test(control.name);
+    if (control !== null && CHANGES.test(control.name) && !menuLink) control = null;
     // Nothing here leads there by name, so a section the run has already seen
     // that has to do with it is followed instead.
     if (control === null && hands.discovery !== undefined && !hands.discovery.exhausted()) {
@@ -406,8 +419,11 @@ async function seek(hands: Hands, from: Reading, about: string, has: (reading: R
   if (has(from, "")) return from;
   const words = stems(about);
   const near = (name: string): number => stems(name).filter((word) => words.includes(word)).length;
-  const sections = [...new Set(from.facts.menu)].filter((name) => !HOME.test(name.trim()) && !CHANGES.test(name) && !/^(?:contact|privacy|terms|cookies?|legal|careers|press|blog|news)\b/iu.test(name));
-  sections.sort((left, right) => near(right) - near(left));
+  // Pages about the company come last rather than never: a contact page is
+  // where an enquiry form usually is, though it is rarely what a rule is about.
+  const aside = (name: string): number => (/^(?:contact|privacy|terms|cookies?|legal|careers|press|blog|news)\b/iu.test(name) ? 1 : 0);
+  const sections = [...new Set(from.facts.menu)].filter((name) => !HOME.test(name.trim()) && !RISKY_LINK.test(name) && !/^(?:privacy|terms|cookies?|legal)\b/iu.test(name));
+  sections.sort((left, right) => near(right) - near(left) || aside(left) - aside(right));
   let here = from;
   for (const section of sections.slice(0, PAGES_SOUGHT)) {
     if (hands.actionsLeft() < 6) return null;
@@ -430,7 +446,7 @@ function listsKind(reading: Reading, items: readonly PageItem[], kind: string, s
 
 /** Whether a page has a part of its own for the thing a rule names. */
 const hasPart = (reading: Reading, name: string): boolean =>
-  reading.facts.items.some((item) => sameName(name, item.title)) || reading.facts.fields.some((field) => field.entity !== "" && sameName(name, field.entity) || sameName(name, field.label)) || (reading.seen.headings ?? []).some((heading) => stems(heading).length > 0 && sameName(name, heading));
+  reading.facts.items.some((item) => sameName(name, item.title)) || reading.facts.items.filter((item) => coverage(stems(name), item.text) === 1).length === 1 || reading.facts.fields.some((field) => field.entity !== "" && sameName(name, field.entity) || sameName(name, field.label)) || (reading.seen.headings ?? []).some((heading) => stems(heading).length > 0 && sameName(name, heading));
 
 interface Opened {
   readonly before: Reading;
@@ -1282,6 +1298,9 @@ async function runRefusal(hands: Hands, assertion: Assertion, claim: Extract<Cla
         // A message that names another field is about that field.
         if (!own && others_.length > 0) continue;
         if (TURNS_AWAY.test(line) && !/\b(?:thank you|successfully)\b/iu.test(line)) return { kind: "refused", text: line };
+        // "A library card number has exactly 10 digits": a new line about this
+        // very field, saying what it must hold, with no word of the form going through.
+        if (own && !WENT_THROUGH.test(line) && /\b(?:must|has|have|needs?|should|only|exactly|at least|at most|between|cannot|can't|is not|isn't|too)\b/iu.test(line) && !lines.some((other) => WENT_THROUGH.test(other))) return { kind: "refused", text: line };
       }
       const through = lines.find((line) => WENT_THROUGH.test(line));
       return through === undefined ? null : { kind: "through", text: through };
@@ -1327,7 +1346,15 @@ async function runState(hands: Hands, assertion: Assertion, claim: Extract<Claim
     const names = [...new Set([...pressables(reading).map((control) => control.name), ...reading.facts.inputs.map((input) => input.name), ...(reading.seen.disabledControls ?? [])])];
     return names.map((one) => ({ one, fit: nameFit(claim.control, one) })).filter((entry) => entry.fit >= 1).sort((left, right) => right.fit - left.fit)[0]?.one;
   };
-  const went = await seek(hands, begin, assertion.original, (reading) => nameIn(reading) !== undefined);
+  // A page that only links to the control ("Get my quote" on the home page) is
+  // not where it waits: the page that holds the control and something that
+  // could make the condition true is looked for first.
+  const until = (claim.until ?? "").toLowerCase();
+  const needs = (input: PageInput): boolean => !input.disabled && !isSearch(input) && (/\b(?:tick|check|accept|agree|consent|declar|confirm)/u.test(until) ? /^(?:checkbox|switch)$/u.test(input.role) : true);
+  const whole = (reading: Reading): boolean => nameIn(reading) !== undefined && (claim.until === null || reading.facts.inputs.some(needs));
+  const both = claim.until === null ? null : await seek(hands, begin, assertion.original, whole);
+  if (both !== null && stopped(both)) return both.stop;
+  const went = both ?? await seek(hands, begin, assertion.original, (reading) => nameIn(reading) !== undefined);
   if (went !== null && stopped(went)) return went.stop;
   const start = went ?? begin;
   const name = nameIn(start);
@@ -1792,7 +1819,7 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
       const sought = claims.every((claim) => claim.kind === "attribute" || claim.kind === "statement") && !WHOLE_SITE.test(place.name) ? await seek(hands, here, assertion.original, (reading) => hasPart(reading, place.name)) : null;
       if (sought !== null && stopped(sought)) return sought.stop;
       if (sought !== null) here = sought;
-      const named = here.facts.items.some((item) => sameName(place.name, item.title)) || (here.seen.headings ?? []).some((heading) => sameName(place.name, heading) && stems(heading).length > 0);
+      const named = hasPart(here, place.name);
       const everyClaim = claims.some((claim) => (claim.kind === "attribute" || claim.kind === "statement") && claim.entity === null);
       if (named && everyClaim) {
         claims = claims.map((claim) => ((claim.kind === "attribute" && claim.every === null || claim.kind === "statement") && claim.entity === null ? { ...claim, entity: place.name } : claim));
@@ -1806,7 +1833,7 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
   // No page is named, so the site is looked through for the thing that is.
   if (place === null && action.kind === "none") {
     const lists = claims.map((claim) => (claim.kind === "attribute" ? claim.every : claim.kind === "count" ? claim.of : null)).find((noun) => noun !== null) ?? null;
-    const entity = claims.map((claim) => (claim.kind === "attribute" ? claim.entity : null)).find((name) => name !== null) ?? null;
+    const entity = claims.map((claim) => (claim.kind === "attribute" || claim.kind === "statement" ? claim.entity : null)).find((name) => name !== null) ?? null;
     const went = lists !== null
       ? await seek(hands, here, assertion.original, (reading, section) => listsKind(reading, entries(reading.facts, lists), lists, section))
       : entity !== null ? await seek(hands, here, `${entity} ${assertion.original}`, (reading) => hasPart(reading, entity)) : null;
@@ -1870,6 +1897,22 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
         return conclude(hands, assertion, claims, claims.map((claim) => judge(claim, ground)), { reading: walked.last, placed }, lead);
       }
       const again = (reading: Reading): Ground => ({ reading, own, fresh: null, before: null, placed });
+      // A list shows a summary of each entry and keeps the rest for the entry's
+      // own page. A value the summary leaves out is not missing from the site
+      // while the entry can still be opened, so it is opened and judged there.
+      const summary = claims.map((claim) => judge(claim, again(here)));
+      const lacking = claims.find((claim, at) => claim.kind === "attribute" && claim.entity !== null && claim.every === null && !claim.absent && summary[at]?.state === "broken" && summary[at]?.missing === true);
+      const entity = lacking?.kind === "attribute" ? lacking.entity : null;
+      const entry = entity === null ? undefined : here.facts.items.filter(isEntry).find((item) => sameName(entity, item.title));
+      if (entity !== null && entry !== undefined && openerOf(entry) !== null) {
+        const opened = await openThing(hands, entity, false, here);
+        if (stopped(opened)) return opened.stop;
+        if (imprint(opened.before) !== imprint(opened.after) && namesWhatWasOpened(opened) && !isErrorPage(opened.after)) {
+          const there = (reading: Reading): Ground => groundAfter(opened.before, reading, opened.name);
+          return settleClaims(hands, assertion, claims, there(opened.after), there, `on “${opened.name}”, `);
+        }
+        return hands.stop("CONTROL_NOT_FOUND", `The list does not show it, and opening “${opened.name}” did not lead to a page of its own, so nothing was judged.`);
+      }
       return settleClaims(hands, assertion, claims, again(here), again, "");
     }
     case "open":

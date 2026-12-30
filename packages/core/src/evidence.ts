@@ -1,4 +1,4 @@
-import { baseUnit, formOf, periodNamed, quantitiesIn, singular, type Claim, type Quantity, type ValueForm } from "./assertion.js";
+import { baseUnit, formOf, periodNamed, quantitiesIn, singular, stateOf, type Claim, type Quantity, type ValueForm } from "./assertion.js";
 import { formatMoney } from "./money.js";
 import type { PageFacts, PageField, PageItem } from "./page-facts.js";
 
@@ -48,6 +48,8 @@ export function stem(word: string): string {
   const one = singular(word);
   const folded = FOLD.get(one);
   if (folded !== undefined) return folded;
+  // "Membership" is about members, "ownership" about owners.
+  if (/(?:ship|hood)$/u.test(one) && one.length >= 8) return stem(one.slice(0, -4));
   const cut = one.replace(/(?:ational|ations?|ions?|ings?|ed|er|ly|ment|al)$/u, "");
   const root = cut.length >= 3 ? cut.replace(/(.)\1$/u, "$1").replace(/e$/u, "") : one;
   // Knife and knives, shelf and shelves.
@@ -258,6 +260,23 @@ export function judgeAttribute(claim: AttributeClaim, scope: Scope): Finding {
   const everything = [...scope.fields.map((field) => `${field.entity} ${field.label} ${field.value}`), ...scope.statements.map((one) => `${one.entity} ${one.text}`)].join(" ");
   const entityHere = inEntity === null || scope.fields.some((field) => field.entity !== field.label && sameName(inEntity, field.label)) || scope.fields.some((field) => belongs(field.entity)) || scope.statements.some((one) => belongs(one.entity));
 
+  // 0. A table that runs the other way: one column per plan, one row per
+  // attribute. The entity is the column, and the row is the one named for it.
+  if (inEntity !== null) {
+    const column = scope.fields.filter((field) => field.entity !== "" && field.entity !== field.label && sameName(inEntity, field.label) && !sameName(inEntity, field.entity));
+    const rows = column.map((field) => ({ field, fit: labelFit(claim, field.entity) })).filter((entry) => entry.fit > 0).sort((left, right) => right.fit - left.fit);
+    const best = rows.filter((entry) => entry.fit === rows[0]?.fit);
+    const cell = best[0]?.field;
+    if (column.length >= 2 && cell !== undefined && best.length === 1) {
+      const where = `“${cell.entity}” for “${cell.label}”`;
+      if (claim.expected === null && claim.literal === null && claim.form === "any") {
+        if (/^(?:no|none|not (?:included|covered|available)|excluded|[✗×✕-]|—)$/iu.test(cell.value.trim())) return absentOr(claim, broken(`${where} reads “${cell.value}”`));
+        if (/^(?:yes|included|covered|[✓✔])$/iu.test(cell.value.trim())) return absentOr(claim, met(`${where} reads “${cell.value}”`));
+      }
+      return absentOr(claim, impliedForm(claim, cell.value, judgeValue(claim, cell.value, `${cell.entity} ${cell.label}`)));
+    }
+  }
+
   // 1. A label, in the right entity.
   const labelled = scope.fields
     .filter((field) => (entityHere ? belongs(field.entity) || (inEntity !== null && sameName(inEntity, field.label)) : false))
@@ -356,10 +375,24 @@ export function judgeAttribute(claim: AttributeClaim, scope: Scope): Finding {
     if (own.length > 0 && coverage(want, mine) < 1) return absentOr(claim, broken(`“${inEntity}” says “${own.join("; ")}”, and nothing about ${claim.attribute}`));
   }
   const entityWords = inEntity === null ? [] : stems(inEntity);
+  // "Check-in is from 3pm" gives a check-in time without the word "time": the
+  // figure is of the kind the noun names, so the noun is said by the figure.
+  const kindNoun = new Set(["time", "date", "price", "amount", "figure", "number"].map(stem));
+  const implied = claim.expected === null ? [] : want.filter((word) => !kindNoun.has(word));
+  // The rest of the name has to be there as written: "check-out" is not "check-in".
+  const phrase = claim.attribute.toLowerCase().replace(/\b(?:time|date|price|amount|figure|number)\b/gu, " ").replace(/\s+/gu, " ").trim();
+  // A telephone number needs no word "telephone" beside it: one phone-shaped
+  // figure in a sentence about the thing the rule names is that thing's number.
+  const whose = /\bfor (?:the |our |your )?(.+)$/iu.exec(claim.attribute)?.[1];
+  const whoseWords = entityWords.length > 0 ? entityWords : whose === undefined ? [] : stems(whose);
+  const shaped = claim.expected === null && (claim.form === "phone" || claim.form === "email") && whoseWords.length > 0
+    ? (text: string): boolean => coverage(whoseWords, text) === 1 && (text.match(claim.form === "phone" ? /(?:\+|\b)\d[\d\s().-]{4,}\d\b/gu : /[^\s@]+@[^\s@]+\.[^\s@]+/gu) ?? []).length === 1
+    : null;
+  const impliedHere = (text: string): boolean => shaped !== null ? shaped(text) : implied.length > 0 && implied.length < want.length && phrase !== "" && text.toLowerCase().includes(phrase) && quantitiesIn(text).filter((one) => one.type === claim.expected?.type).length === 1;
   const candidates = scope.statements.flatMap((one) => sentences(one.text).map((text) => ({ text, entity: one.entity })))
-    .filter(({ text, entity }) => !HYPOTHETICAL.test(text) && coverage(want, text) === 1 && (entityWords.length === 0 || coverage(entityWords, `${text} ${entity}`) === 1));
+    .filter(({ text, entity }) => !HYPOTHETICAL.test(text) && (coverage(want, text) === 1 || impliedHere(text)) && (entityWords.length === 0 || coverage(entityWords, `${text} ${entity}`) === 1));
   const findings = candidates.flatMap(({ text }) => {
-    const after = valueAfter(text, want);
+    const after = coverage(want, text) === 1 ? valueAfter(text, want) : shaped !== null ? text : valueAfter(text, implied);
     if (after === null) return [];
     // "Your reference number is" and then nothing, as against "Pay the £5 fee",
     // where the figure comes first and nothing is missing.
@@ -397,7 +430,9 @@ export function judgeAttribute(claim: AttributeClaim, scope: Scope): Finding {
       ? scope.statements.map((one) => one.text).concat(scope.fields.filter((field) => formOf(field.label) === "any").map((field) => field.value))
         .find((text) => !isPlaceholder(text) && fits(text, claim.form, claim.unit, ""))
       : undefined;
-    if (loose !== undefined) return open(`the page shows “${loose.slice(0, 80)}”, but nothing ties it to ${claim.attribute}`);
+    // Nothing names it, so where this is one entry of a list its siblings are
+    // what says whether the entry is missing it.
+    if (loose !== undefined) return { state: "open", saw: `the page shows “${loose.slice(0, 80)}”, but nothing ties it to ${claim.attribute}`, unnamed: true };
     return scope.fields.length + scope.statements.length === 0 ? open("nothing could be read there") : missing(`no ${claim.attribute} is shown`);
   }
   if (coverage(want, everything) > 0) return open(`${claim.attribute} is mentioned, but no value could be tied to it`);
@@ -458,12 +493,87 @@ function disagrees(claim: string, seen: string): { word: string; explicit: boole
     const wrong = has(left, one) !== undefined && has(right, one) === undefined ? has(right, other) : has(left, other) !== undefined && has(right, other) === undefined ? has(right, one) : undefined;
     if (wrong !== undefined) return { word: wrong, explicit: true };
   }
+  // "Free" against a price: "Parking is £12 a night" says it is not free.
+  const free = (set: ReadonlySet<string>): boolean => set.has("free") || set.has("complimentary");
+  if (free(left) && !free(right) && !left.has("not")) {
+    const price = quantitiesIn(seen).find((one) => one.type === "money" && one.value > 0);
+    if (price !== undefined) return { word: price.written, explicit: true };
+  }
   const negatives = (text: string): number => [...text.matchAll(NEGATIVE)].length % 2;
   return negatives(claim) === negatives(seen) ? null : { word: "it says the opposite", explicit: false };
 }
 
+/** What a page prints for each state, and what it prints instead when the state does not hold. */
+const SOLD = /\b(?:sold out|out of stock|unavailable|not available|fully booked|booked up|no longer available)\b/iu;
+const STATE_SIGNS: readonly { readonly state: RegExp; readonly yes: (text: string, controls: readonly string[]) => boolean; readonly no: (text: string, controls: readonly string[]) => boolean }[] = [
+  { state: /^(?:free|included)\b/iu, yes: (text) => /\b(?:free|included|no charge|complimentary)\b/iu.test(text) && !/\bnot (?:free|included)\b/iu.test(text), no: (text) => quantitiesIn(text).some((one) => one.type === "money" && one.value > 0) },
+  { state: /^closed\b/iu, yes: (text) => /\bclosed\b/iu.test(text), no: (text) => quantitiesIn(text).some((one) => one.type === "time") || /\bopen\b/iu.test(text) },
+  { state: /^open\b/iu, yes: (text) => /\bopen\b/iu.test(text) || quantitiesIn(text).some((one) => one.type === "time"), no: (text) => /\bclosed\b/iu.test(text) },
+  { state: /^(?:sold out|out of stock|unavailable|fully booked|booked up)\b/iu, yes: (text) => SOLD.test(text), no: (text, controls) => !SOLD.test(text) && (/\b(?:in stock|available)\b/iu.test(text) || controls.some((name) => /\b(?:add|buy|book|reserve)\b/iu.test(name))) },
+  { state: /^(?:in stock|available)\b/iu, yes: (text, controls) => !SOLD.test(text) && (/\b(?:in stock|available)\b/iu.test(text) || controls.some((name) => /\b(?:add|buy|book|reserve)\b/iu.test(name))), no: (text) => SOLD.test(text) },
+];
+
+/**
+ * One named thing in one state: a card, a row, or a row's cell under the
+ * column the rule names ("closed on Sundays" under "Sunday"). The thing has to
+ * be found as itself, in one place only, or nothing is said here and the
+ * sentence is read as prose.
+ */
+function judgeState(claim: Extract<Claim, { kind: "statement" }>, scope: Scope & { readonly items?: readonly PageItem[] }): Finding | null {
+  const parsed = claim.literal ? null : stateOf(claim.text);
+  const entity = claim.entity ?? parsed?.entity ?? null;
+  if (entity === null || parsed === null) return null;
+  const said = parsed.text;
+  const hour = /^(opens?|closes?)\s+(?:at|from|until)\s+(.+?)(?:\s+(?:on|at|every)\s+(.+))?$/iu.exec(said);
+  const shaped = hour === null ? /^(.+?)(?:\s+(?:on|at|for|during|in|every)\s+(.+))?$/iu.exec(said) : null;
+  const qualifier = (hour === null ? shaped?.[2] : hour[3]) ?? "";
+  const sign = hour === null ? STATE_SIGNS.find((one) => one.state.test(said)) : undefined;
+  if (hour === null && sign === undefined) return null;
+  const judgeText = (text: string, controls: readonly string[], where: string): Finding | null => {
+    if (hour !== null) {
+      const wanted = quantitiesIn(hour[2] ?? "").find((one) => one.type === "time");
+      if (wanted === undefined) return null;
+      const times = quantitiesIn(text).filter((one) => one.type === "time");
+      if (/\bclosed\b/iu.test(text) && times.length === 0) return broken(`${where} reads “${text}”`);
+      const at = /^open/iu.test(hour[1] ?? "") ? times[0] : times.at(-1);
+      if (at === undefined) return null;
+      return at.value === wanted.value ? met(`${where} reads “${text}”`) : broken(`${where} reads “${text}”`);
+    }
+    if (sign === undefined) return null;
+    const yes = sign.yes(text, controls);
+    const no = sign.no(text, controls);
+    if (yes && !no) return met(`${where} reads “${text}”`);
+    if (no && !yes) return broken(`${where} reads “${text}”${controls.length > 0 ? ` and offers “${controls.join("”, “")}”` : ""}`);
+    return null;
+  };
+  // 1. A table: the entity's row, and the column the qualifier names.
+  const row = scope.fields.filter((field) => field.entity !== "" && field.entity !== field.label && sameName(entity, field.entity));
+  if (qualifier !== "") {
+    const cells = row.filter((field) => stems(field.label).length > 0 && coverage(stems(field.label), qualifier) === 1);
+    const cell = cells[0];
+    if (cell !== undefined && cells.length === 1) return judgeText(cell.value, [], `“${cell.entity}” under “${cell.label}”`) ?? open(`“${cell.entity}” under “${cell.label}” reads “${cell.value}”, which does not settle it`);
+    if (row.length > 0) return open(`“${entity}” has no single entry for ${qualifier}`);
+  }
+  // 2. Its own card or line, found as itself and only once.
+  const items = scope.items ?? [];
+  const titled = items.filter((item) => item.title !== "" && sameName(entity, item.title));
+  const named = titled.length > 0 ? titled : items.filter((item) => coverage(stems(entity), item.text) === 1);
+  const item = named[0];
+  if (item !== undefined && named.length === 1 && (qualifier === "" || coverage(stems(qualifier), item.text) === 1)) {
+    const rest = item.text.replace(item.title, " ");
+    return judgeText(rest, item.controls.map((control) => control.name), `“${item.title}”`);
+  }
+  if (qualifier === "" && row.length > 0) {
+    const text = row.map((field) => `${field.label}: ${field.value}`).join("; ");
+    return judgeText(text, [], `“${row[0]?.entity ?? entity}”`);
+  }
+  return null;
+}
+
 /** Judges whether the page makes a statement, in its own words or in others. */
-export function judgeStatement(claim: Extract<Claim, { kind: "statement" }>, scope: Scope): Finding {
+export function judgeStatement(claim: Extract<Claim, { kind: "statement" }>, scope: Scope & { readonly items?: readonly PageItem[] }): Finding {
+  const state = judgeState(claim, scope);
+  if (state !== null) return state;
   const own = claim.entity;
   const pool = scope.statements.filter((one) => own === null || (one.entity !== "" && sameName(own, one.entity)) || coverage(stems(own), one.text) === 1);
   if (own !== null && pool.length === 0) return open(`which part of the page belongs to “${own}” could not be told`);
@@ -486,6 +596,7 @@ export function judgeStatement(claim: Extract<Claim, { kind: "statement" }>, sco
     .sort((left, right) => right.whole - left.whole || right.alone - left.alone);
   let contradiction: string | null = null;
   let near: string | null = null;
+  const stated = figures.length > 0 && scored.some((one) => !one.hedged && one.whole >= 0.5 && disagrees(claim.text, one.text) === null && figures.every((figure) => quantitiesIn(one.text).some((other) => other.type === figure.type && other.value === figure.value && other.unit === figure.unit)));
   for (const one of scored) {
     const against = disagrees(claim.text, one.text);
     // "Reception, Year 1 and Year 2" against "Reception and Year 1": the words
@@ -504,13 +615,19 @@ export function judgeStatement(claim: Extract<Claim, { kind: "statement" }>, sco
       return alike.some((other) => other.value === figure.value && (other.bound === figure.bound || other.bound === "equals" || figure.bound === "equals") && compareQuantity({ ...figure, bound: "equals" }, { ...other, bound: "equals" }, one.text).state === "met") ? "met" : "broken";
     });
     if (against === null && missingNumber === undefined && wrong.every((state) => state === "met") && one.whole >= (want.length <= 2 ? 1 : 0.75)) return met(`the page says “${one.text}”`);
+    // Every figure the rule states is here, in a sentence plainly on the same
+    // matter, and nothing in it disagrees: the words around them differ, and
+    // that is wording, not a difference of fact.
+    if (against === null && missingNumber === undefined && figures.length > 0 && wrong.every((state) => state === "met") && one.whole >= 0.5 && one.alone > 0) return met(`the page says “${one.text}”`);
     if (missingNumber !== undefined && one.whole >= 0.75) contradiction ??= one.text;
     // The same matter with another figure or the opposite sense is a finding.
     // It has to be the same matter: most of the claim's words, not one of them.
     // The same matter said the other way round is a finding wherever the two
     // sentences are plainly about the same thing: the word the rule leads with.
     if (against !== null && (one.whole >= 0.5 || flat)) contradiction ??= one.text;
-    else if (one.whole >= 0.5 && wrong.includes("broken")) contradiction ??= one.text;
+    // Another figure in another sentence is about something else where one
+    // sentence on the same matter already gives the very figure stated.
+    else if (one.whole >= 0.5 && wrong.includes("broken") && !stated) contradiction ??= one.text;
     else near ??= one.text;
   }
   if (contradiction !== null) return broken(`the page says “${contradiction}”`);
@@ -561,7 +678,7 @@ export function judgeEvery(claim: AttributeClaim, facts: PageFacts, pageText = "
   const list = listFor(facts, claim.every ?? "");
   if (list.length < 2) return open(`no list of ${claim.every ?? "entries"} could be read`);
   const single: AttributeClaim = { ...claim, every: null, entity: null };
-  const findings = list.map((item) => ({ item, finding: judgeAttribute(single, { fields: item.fields.filter((field) => field.label !== item.title), statements: lines(item) }) }));
+  const findings = list.map((item) => ({ item, finding: unlabelled(single, item, judgeAttribute(single, { fields: item.fields.filter((field) => field.label !== item.title), statements: lines(item) })) }));
   const good = findings.filter(({ finding }) => finding.state === "met");
   const bad = findings.filter(({ finding }) => finding.state === "broken");
   // Where the others show it, an entry with no trace of it is missing it.
@@ -575,6 +692,39 @@ export function judgeEvery(claim: AttributeClaim, facts: PageFacts, pageText = "
   if (good.length > 0 && bad.length + bare.length > 0 && bad.length > 0) return broken(`${String(good.length)} of ${String(list.length)} entries show ${claim.attribute}; “${bad[0]?.item.title ?? ""}” does not (${bad[0]?.finding.saw ?? ""})`);
   if (bad.length === list.length) return broken(`none of the ${String(list.length)} entries shows ${claim.attribute}`);
   return open(`whether every entry shows ${claim.attribute} could not be read from the list`);
+}
+
+/**
+ * A card prints its price or its date with no label: "Sourdough $6.50". Where
+ * the kind of value is all the rule asks for, one value of that kind in the
+ * entry's own words, and only one, is that entry's value. Two would leave it
+ * unknown which is meant, and none leaves the entry missing it.
+ */
+function unlabelled(claim: AttributeClaim, item: PageItem, finding: Finding): Finding {
+  const nothingBound = (finding.state === "broken" && finding.missing === true) || (finding.state === "open" && finding.unnamed === true);
+  if (!nothingBound || claim.absent || claim.literal !== null || claim.expected !== null) return finding;
+  if (claim.form === "any" || claim.form === "code") return finding;
+  // "Sleeps 3" on a card: the rule asked for a count and the entry holds one
+  // plain figure of its own, which can only be that count. Two would leave it
+  // unknown which was meant, and the entry below is judged as showing neither.
+  if (claim.form === "number") {
+    if (!claim.demanded) return finding;
+    const plain = quantitiesIn(lines(item).map((one) => one.text.replace(item.title, " ")).join(" ")).filter((one) => one.type === "number");
+    const single = plain[0];
+    if (single === undefined || plain.length !== 1) return finding;
+    return met(`“${item.title}” shows ${single.written}`);
+  }
+  const own = lines(item).map((one) => one.text.replace(item.title, " ")).join(" ");
+  const kinds: Partial<Record<ValueForm, Quantity["type"]>> = { money: "money", date: "date", time: "time", measure: "measure", percent: "percent" };
+  const kind = kinds[claim.form];
+  if (kind !== undefined) {
+    const seen = quantitiesIn(own).filter((one) => one.type === kind && (claim.form !== "measure" || claim.unit === "" || one.unit === claim.unit));
+    const only = seen[0];
+    if (only === undefined) return finding;
+    if (seen.length > 1 && !seen.every((one) => one.value === only.value)) return open(`“${item.title}” shows more than one ${claim.form}, and none is labelled ${claim.attribute}`);
+    return met(`“${item.title}” shows ${written(only)}`);
+  }
+  return fits(own, claim.form, claim.unit, claim.period) ? met(`“${item.title}” shows a ${claim.form}`) : finding;
 }
 
 function lines(item: PageItem): { entity: string; text: string }[] {

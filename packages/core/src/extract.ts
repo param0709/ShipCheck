@@ -25,6 +25,13 @@ export interface ExtractedThreshold {
    * bare dollar sign lands here rather than being taken for US dollars.
    */
   readonly ambiguous: readonly CurrencyCode[];
+  /**
+   * Which side of the line the document actually stated. "complement" means it
+   * stated only the side that does not qualify — "baskets under $40 are charged"
+   * — so what happens at or above the figure is the reader's inference, not the
+   * document's word, and nothing may be checked there.
+   */
+  readonly stated: "qualifying" | "complement";
 }
 
 /** A requirement the document holds that did not fit the execution budget. */
@@ -791,14 +798,21 @@ export function findThresholds(text: string): ExtractedThreshold[] {
     const phrase = match[0].trim().replace(/\s+/gu, " ");
     // One boundary per amount in one currency: a document usually states it
     // from both sides, and two currencies are two different rules.
-    if (
-      found.some(
-        (entry) =>
-          entry.amount === amount &&
-          entry.operator === operator &&
-          entry.currency === parsed.money.currency,
-      )
-    ) {
+    const stated: ExtractedThreshold["stated"] = inclusive || exclusive ? "qualifying" : "complement";
+    const already = found.findIndex(
+      (entry) =>
+        entry.amount === amount &&
+        entry.operator === operator &&
+        entry.currency === parsed.money.currency,
+    );
+    if (already >= 0) {
+      // The same line stated from both sides: that the document says outright
+      // what happens on the qualifying side is what matters, whichever side it
+      // said first.
+      const held = found[already];
+      if (held !== undefined && held.stated === "complement" && stated === "qualifying") {
+        found[already] = { ...held, stated };
+      }
       continue;
     }
     found.push({
@@ -807,6 +821,7 @@ export function findThresholds(text: string): ExtractedThreshold[] {
       phrase,
       currency: parsed.money.currency,
       ambiguous: parsed.ambiguous,
+      stated,
     });
   }
   return found;

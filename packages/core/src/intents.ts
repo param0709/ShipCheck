@@ -187,7 +187,7 @@ const RULES: readonly Rule[] = [
   // A code that takes a percentage off is a coupon, whatever the shop calls it.
   { intent: "coupon_cap", when: /coupon|promo|voucher|discount|\bcode\b[^.]*\b\d{1,2}\s?(?:%|per ?cent)\s+off\b/u, confidence: 0.9 },
   { intent: "field_validation", when: /(delivery|shipping).*(pincode|postcode)|(pincode|postcode).*(delivery|shipping)/u, confidence: 0.85 },
-  { intent: "delivery_charge", when: /delivery charge|delivery costs|delivery is free|free delivery|shipping is free/u, confidence: 0.9 },
+  { intent: "delivery_charge", when: /delivery charge|delivery costs|delivery is free|free delivery|shipping is free|\b(?:charged|charges?|costs?|pays?)\b[^\n]{0,30}?\bfor (?:delivery|shipping)\b|\b(?:delivery|shipping) (?:fees?|costs?|is charged)\b/u, confidence: 0.9 },
   { intent: "duplicate_line", when: /already in the cart|twice|one line/u, confidence: 0.85 },
   { intent: "cart_quantity", when: /quantity/u, requires: COMMERCE_CONTEXT, confidence: 0.8 },
   { intent: "catalogue_search", when: /search/u, requires: COMMERCE_CONTEXT, confidence: 0.75 },

@@ -265,6 +265,41 @@ export class PlaywrightAdapter implements BrowserAdapter {
     await this.settle({ timeoutMs: OPEN_SETTLE_MS, expect: "content" });
   }
 
+  /**
+   * A page opened again must be the page a newcomer sees: the site's cookies
+   * and storage from an earlier case or attempt are what a basket, a dismissed
+   * banner or a half-filled form live in, so they go before the next load.
+   */
+  async forget(origin: string): Promise<void> {
+    const page = this.#page;
+    if (page === null) return;
+    const context = page.context();
+    await context.clearCookies();
+    let target: string;
+    try {
+      target = new URL(origin).origin;
+    } catch {
+      return;
+    }
+    try {
+      if (new URL(page.url()).origin === target) {
+        await page.evaluate(() => {
+          try { window.localStorage.clear(); } catch { /* storage may be refused */ }
+          try { window.sessionStorage.clear(); } catch { /* storage may be refused */ }
+        });
+      }
+    } catch {
+      // A page that is closing or navigating has nothing left to read.
+    }
+    try {
+      const cdp = await context.newCDPSession(page);
+      await cdp.send("Storage.clearDataForOrigin", { origin: target, storageTypes: "local_storage,indexeddb,cache_storage,service_workers,websql" });
+      await cdp.detach();
+    } catch {
+      // Only Chromium speaks this; the storage cleared above is what matters.
+    }
+  }
+
   async reset(): Promise<void> {
     await this.open(this.#policy.approvedOrigin, this.#viewport);
   }
