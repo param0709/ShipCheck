@@ -2897,7 +2897,10 @@ const CATALOGUE_RUNNERS: ReadonlySet<Intent> = new Set<Intent>(["catalogue_searc
 /** Whether an assertion says enough on its own to choose how it is tested. */
 function isExact(assertion: Assertion): boolean {
   if (assertion.claims.length === 0 || assertion.unresolved.length + assertion.introduced.length > 0) return false;
-  return assertion.place !== null || assertion.action.kind !== "none" || assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity !== null && claim.expected !== null);
+  // A rule that names the thing each condition is about, and gives a figure
+  // for at least one of them, is precise enough to check as it is written.
+  return assertion.place !== null || assertion.action.kind !== "none" ||
+    (assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity !== null) && assertion.claims.some((claim) => claim.kind === "attribute" && claim.expected !== null));
 }
 
 /** The capability a resolved assertion is an instance of. */

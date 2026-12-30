@@ -417,6 +417,20 @@ async function openThing(hands: Hands, kind: string, generic: boolean, from: Rea
     const after = await press(hands, from, control, "Open");
     return stopped(after) ? after : { before: from, after, name: item?.title ?? kind, titled: item !== undefined };
   }
+  const found = await listOf(hands, kind, from);
+  if (stopped(found)) return found;
+  const { here, items } = found;
+  const item = items[0];
+  const control = item === undefined ? soleOpener(here, kind) : openerOf(item);
+  if (control === null) {
+    return { stop: hands.stop("CONTROL_NOT_FOUND", `No list of ${kind} entries that can be opened was found on “${selfName(here)}”, so no ${kind} was opened.`) };
+  }
+  const after = await press(hands, here, control, "Open");
+  return stopped(after) ? after : { before: here, after, name: item?.title ?? control.name, titled: item !== undefined };
+}
+
+/** The list of a kind of entry, wherever on the site it is, and the page that shows it. */
+async function listOf(hands: Hands, kind: string, from: Reading): Promise<Step<{ readonly here: Reading; readonly items: readonly PageItem[] }>> {
   let here = await towardsList(hands, kind, from);
   if (stopped(here)) return here;
   let lists = openable(here.facts, kind);
@@ -460,13 +474,87 @@ async function openThing(hands: Hands, kind: string, generic: boolean, from: Rea
       }
     }
   }
-  const item = lists[0]?.[0];
-  const control = item === undefined ? soleOpener(here, kind) : openerOf(item);
-  if (control === null) {
-    return { stop: hands.stop("CONTROL_NOT_FOUND", `No list of ${kind} entries that can be opened was found on “${selfName(here)}”, so no ${kind} was opened.`) };
+  return { here, items: lists[0] ?? [] };
+}
+
+/**
+ * A rule about each entry of a kind: every entry the list holds is opened and
+ * judged, one at a time. One entry proven wrong is a failure, wherever it sits
+ * in the list. A pass needs every entry opened, shown to be the entry that was
+ * meant, and shown to hold. A list that says it goes on, an entry that could
+ * not be opened or read, and a budget that ran out first all leave the rule
+ * unchecked, because what was not inspected cannot be vouched for.
+ */
+async function runEach(hands: Hands, assertion: Assertion, kind: string, claims: readonly Claim[], from: Reading): Promise<AttemptResult> {
+  const expected = `every ${kind}: ${claims.map(describeClaim).join(", and ")}`;
+  const found = await listOf(hands, kind, from);
+  if (stopped(found)) return found.stop;
+  const { here: list, items } = found;
+  const titles = [...new Set(items.map((item) => item.title).filter((title) => title !== ""))];
+  if (titles.length === 0) return hands.stop("CONTROL_NOT_FOUND", `No list of ${kind} entries that can be opened was found on “${selfName(list)}”, so no ${kind} could be checked.`);
+  if (hasMore(list.facts, list.seen.visibleText)) {
+    return hands.stop("TEST_DATA_UNAVAILABLE", `“${selfName(list)}” lists ${String(titles.length)} ${kind} entries and says there are more, so not every ${kind} can be reached from it and the rule is not reported as held.`, true);
   }
-  const after = await press(hands, here, control, "Open");
-  return stopped(after) ? after : { before: here, after, name: item?.title ?? control.name, titled: item !== undefined };
+  const address = list.seen.origin;
+  const held: string[] = [];
+  const absent: { readonly which: string; readonly reading: Reading; readonly saw: string }[] = [];
+  let here = list;
+  let last = list;
+  for (const [index, title] of titles.entries()) {
+    const which = `“${title}” (${String(index + 1)} of ${String(titles.length)})`;
+    if (index > 0) {
+      // Back to the list by its own address, to open the next one from it.
+      if (hands.actionsLeft() < 2) return incomplete(hands, kind, held, titles, "the steps allowed for one check ran out");
+      const back = await hands.act(`return to ${selfName(list)}`, async () => {
+        await hands.adapter.open(address, list.seen.viewport);
+        return { ok: true as const, observation: await hands.adapter.observe() };
+      });
+      if (back !== null) return back;
+      const seen = await hands.settled();
+      if (seen === null) return notSettled(hands, `when “${selfName(list)}” was opened again`);
+      here = readingOf(seen);
+    }
+    const entry = (openable(here.facts, kind)[0] ?? []).find((item) => item.title === title);
+    const control = entry === undefined ? null : openerOf(entry);
+    if (control === null) return incomplete(hands, kind, held, titles, `${which} could not be found again to open`);
+    const after = await press(hands, here, control, "Open");
+    if (stopped(after)) return after.stop;
+    const opened: Opened = { before: here, after, name: title, titled: true };
+    if (imprint(here) === imprint(after)) return incomplete(hands, kind, held, titles, `nothing changed when ${which} was opened`);
+    if (isErrorPage(after) || !namesWhatWasOpened(opened)) return incomplete(hands, kind, held, titles, `opening ${which} led to “${selfName(after)}”, which does not name it`);
+    const again = (reading: Reading): Ground => groundAfter(here, reading, title);
+    const judged = await settledFindings(hands, claims, again(after), again);
+    if (stopped(judged)) return judged.stop;
+    last = judged.ground.reading;
+    // One entry proven wrong settles it.
+    const wrong = judged.findings.filter((one) => one.state === "broken");
+    if (wrong.length > 0) return hands.verdict(expected, `${which}: ${wrong.map((one) => one.saw).join("; ")}`, false, last.seen);
+    const unsure = judged.findings.filter((one) => one.state !== "met");
+    // An entry that names nothing of it is judged against the others, below.
+    if (unsure.length > 0 && unsure.every((one) => one.unnamed === true)) {
+      absent.push({ which, reading: last, saw: unsure.map((one) => one.saw).join("; ") });
+      continue;
+    }
+    if (unsure.length > 0) return incomplete(hands, kind, held, titles, `${which} does not show enough to tell: ${unsure.map((one) => one.saw).join("; ")}`);
+    held.push(`“${title}”: ${judged.findings.map((one) => one.saw).join("; ")}`);
+  }
+  // Where other entries of the same kind show it, an entry that shows nothing
+  // of it is missing it. Where none does, it may simply be kept elsewhere.
+  const gap = absent[0];
+  if (gap !== undefined) {
+    if (held.length === 0) return incomplete(hands, kind, held, titles, `no ${kind} that was opened shows it (${gap.saw})`);
+    return hands.verdict(expected, `${gap.which} shows none of it (${gap.saw}), while ${String(held.length)} of ${String(titles.length)} do`, false, gap.reading.seen);
+  }
+  if (assertion.unresolved.length > 0) {
+    return hands.stop("TEST_DATA_UNAVAILABLE", `Every ${kind} held for what was checked (${held.join("; ")}), but this part of the rule could not be turned into a check, so it is not reported as passed: “${assertion.unresolved.join("” and “")}”.`, true);
+  }
+  return hands.verdict(expected, `all ${String(titles.length)} ${kind} entries were opened: ${held.join("; ")}`, true, last.seen);
+}
+
+/** A rule about every entry that could not be taken to every entry. */
+function incomplete(hands: Hands, kind: string, held: readonly string[], titles: readonly string[], why: string): AttemptResult {
+  const done = held.length === 0 ? "none had been checked yet" : `${String(held.length)} of ${String(titles.length)} held before that (${held.join("; ")})`;
+  return hands.stop("TEST_DATA_UNAVAILABLE", `The rule is about every ${kind}, and ${why}. ${done[0]?.toUpperCase() ?? ""}${done.slice(1)}, so the rule is not reported as held or broken.`, true);
 }
 
 /** A page with one thing to open and no list: "View role" on its own. */
@@ -591,7 +679,7 @@ function judge(claim: Claim, ground: Ground): Finding {
   const scope = fresh ?? mainScope(facts, ground.own);
   switch (claim.kind) {
     case "attribute": {
-      if (claim.every !== null) return judgeEvery(claim, { ...facts, items: facts.items.filter(isEntry) });
+      if (claim.every !== null) return judgeEvery(claim, { ...facts, items: facts.items.filter(isEntry) }, seen.visibleText);
       if (claim.entity !== null) return judgeAttribute(claim, fresh ?? facts);
       if (stems(claim.attribute).every((word) => CONTENT_WORDS.has(word)) && ground.before !== null) {
         const labelled = judgeAttribute(claim, { fields: scope.fields.filter((field) => sameName(claim.attribute, field.label)), statements: [] });
@@ -675,6 +763,13 @@ function groundAfter(before: Reading, after: Reading, name: string): Ground {
  * without evidence, or one sentence nobody could read, means no pass.
  */
 async function settleClaims(hands: Hands, assertion: Assertion, claims: readonly Claim[], first: Ground, again: (reading: Reading) => Ground, lead: string): Promise<AttemptResult> {
+  const judged = await settledFindings(hands, claims, first, again);
+  if (stopped(judged)) return judged.stop;
+  return conclude(hands, assertion, claims, judged.findings, judged.ground, lead);
+}
+
+/** Judges every claim, with one bounded wait for a page that does not meet them yet. */
+async function settledFindings(hands: Hands, claims: readonly Claim[], first: Ground, again: (reading: Reading) => Ground): Promise<Step<{ readonly ground: Ground; readonly findings: readonly Finding[] }>> {
   let ground = first;
   let findings = claims.map((claim) => judge(claim, ground));
   if (findings.some((one) => one.state !== "met") && hands.adapter.settle !== undefined) {
@@ -685,13 +780,13 @@ async function settleClaims(hands: Hands, assertion: Assertion, claims: readonly
       const seen = await hands.observe();
       if (imprint(readingOf(seen)) === was) continue;
       const settled = await hands.settled();
-      if (settled === null) return notSettled(hands, "while it was being read");
+      if (settled === null) return { stop: notSettled(hands, "while it was being read") };
       ground = again(readingOf(settled));
       findings = claims.map((claim) => judge(claim, ground));
       break;
     }
   }
-  return conclude(hands, assertion, claims, findings, ground, lead);
+  return { ground, findings };
 }
 
 async function conclude(hands: Hands, assertion: Assertion, claims: readonly Claim[], findings: readonly Finding[], ground: Pick<Ground, "reading" | "placed">, lead: string): Promise<AttemptResult> {
@@ -1472,11 +1567,18 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
     }
   }
 
-  /* 2. The entry that has to be opened to get there. */
+  /* 2. The entry that has to be opened to get there: every one, where the rule says each. */
+  if (place?.entry === true && place.each === true) {
+    if (action.kind !== "none" || claims.some((claim) => claim.kind !== "attribute" && claim.kind !== "statement")) {
+      return hands.stop("TEST_DATA_UNAVAILABLE", `The rule is about every ${place.name}, and what it asks of each one cannot be checked entry by entry, so it is not reported as held.`, true);
+    }
+    return runEach(hands, assertion, place.name, claims, here);
+  }
   if (place?.entry === true) {
     const opened = await openThing(hands, place.name, true, here);
     if (stopped(opened)) return opened.stop;
     if (imprint(opened.before) === imprint(opened.after)) return hands.stop("AMBIGUOUS_CONTROL", `Nothing changed when “${opened.name}” was opened, so the ${place.name} the rule is about was never on screen.`);
+    if (!namesWhatWasOpened(opened)) return hands.stop("CONTROL_NOT_FOUND", `Opening “${opened.name}” led to “${selfName(opened.after)}”, which does not name it, so nothing on that page can be read as belonging to “${opened.name}”.`);
     if (action.kind === "none" && !claims.some((claim) => claim.kind === "state" || claim.kind === "refusal")) {
       const again = (reading: Reading): Ground => groundAfter(opened.before, reading, opened.name);
       return settleClaims(hands, assertion, claims, again(opened.after), again, `on “${opened.name}”, `);
@@ -1541,6 +1643,12 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
         if (stopped(after)) return after.stop;
         const findings = claims.map((claim) => (claim.kind === "arrival" ? judgeArrival(claim.at, control.name, before, after) : judge(claim, groundAfter(before, after, action.target))));
         return conclude(hands, assertion, claims, findings, { reading: after, placed: true }, `pressing “${control.name}”: `);
+      }
+      if (action.kind === "open" && action.generic && action.each === true) {
+        if (arrival !== undefined || claims.some((claim) => claim.kind !== "attribute" && claim.kind !== "statement")) {
+          return hands.stop("TEST_DATA_UNAVAILABLE", `The rule is about every ${action.target}, and what it asks of each one cannot be checked entry by entry, so it is not reported as held.`, true);
+        }
+        return runEach(hands, assertion, action.target, claims, here);
       }
       const opened = action.kind === "press" && !action.generic
         ? await pressNamed(hands, action.target, here)

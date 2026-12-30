@@ -18,6 +18,12 @@ export interface Finding {
   readonly saw: string;
   /** Set where the finding is that nothing was there, rather than that it was wrong. */
   readonly missing?: true;
+  /**
+   * Set on an open finding where the page named nothing of the attribute at
+   * all. Alone that proves nothing; beside entries of the same kind that do
+   * show it, it is the entry that is missing it.
+   */
+  readonly unnamed?: true;
 }
 
 const met = (saw: string): Finding => ({ state: "met", saw });
@@ -398,7 +404,7 @@ export function judgeAttribute(claim: AttributeClaim, scope: Scope): Finding {
   // Free prose may say it in words that do not match, so only a page of plain
   // labelled facts is evidence that one of them is missing.
   const prose = scope.statements.some((one) => stems(one.text).length > 6);
-  return prose || scope.fields.length < 2 ? open(`nothing that names ${claim.attribute} was found`) : missing(`no ${claim.attribute} is shown`);
+  return prose || scope.fields.length < 2 ? { state: "open", saw: `nothing that names ${claim.attribute} was found`, unnamed: true } : missing(`no ${claim.attribute} is shown`);
 }
 
 /**
@@ -538,7 +544,7 @@ export function hasMore(facts: PageFacts, pageText: string): boolean {
 }
 
 /** Judges an attribute every entry of a list must show. */
-export function judgeEvery(claim: AttributeClaim, facts: PageFacts): Finding {
+export function judgeEvery(claim: AttributeClaim, facts: PageFacts, pageText = ""): Finding {
   const list = listFor(facts, claim.every ?? "");
   if (list.length < 2) return open(`no list of ${claim.every ?? "entries"} could be read`);
   const single: AttributeClaim = { ...claim, every: null, entity: null };
@@ -547,6 +553,8 @@ export function judgeEvery(claim: AttributeClaim, facts: PageFacts): Finding {
   const bad = findings.filter(({ finding }) => finding.state === "broken");
   // Where the others show it, an entry with no trace of it is missing it.
   const bare = findings.filter(({ finding }) => finding.state === "open");
+  // Every entry shown holds, but the page says there are more: not every one was seen.
+  if (good.length === list.length && hasMore(facts, pageText)) return open(`all ${String(list.length)} entries shown here show ${claim.attribute}, but the page says its list goes on`);
   if (good.length === list.length) return met(`all ${String(list.length)} entries show ${claim.attribute}`);
   if (good.length > 0 && bad.length === 0 && good.length + bare.length === list.length) {
     return broken(`${String(good.length)} of ${String(list.length)} entries show ${claim.attribute}; “${bare[0]?.item.title ?? ""}” shows nothing of it`);

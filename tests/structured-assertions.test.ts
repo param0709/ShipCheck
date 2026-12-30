@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canCheck,
+  clausesOf,
   describeClaim,
   echoesLabel,
   isPlaceholder,
@@ -24,6 +25,7 @@ import {
   sameName,
   compareQuantity,
   quantitiesIn,
+  hasMore,
   type Claim,
   type PageFacts,
   type PageItem,
@@ -262,5 +264,85 @@ describe("a field is tried with what the rule itself says it must refuse", () =>
     if (claim?.kind !== "state") return;
     expect(claim.disabled).toBe(true);
     expect(claim.until).toContain("terms");
+  });
+});
+
+describe("7E.1A: every condition of a compound requirement is kept", () => {
+  it("F1 splits conditions that share a subject, and restates the subject", () => {
+    expect(clausesOf("The Team plan costs $29 per month and includes unlimited storage")).toEqual([
+      "The Team plan costs $29 per month", "The Team plan includes unlimited storage",
+    ]);
+    expect(clausesOf("Opening a role shows its salary, lists its closing date and gives a contact")).toEqual([
+      "Opening a role shows its salary", "Opening a role lists its closing date", "Opening a role gives a contact",
+    ]);
+  });
+
+  it("F2 leaves a list of nouns, and a noun that looks like a verb, as one condition", () => {
+    expect(clausesOf("Opening a home shows its bedrooms and its energy rating")).toHaveLength(1);
+    expect(clausesOf("The programme shows the dates and names of the speakers")).toHaveLength(1);
+    expect(clausesOf("The page says “Shows and talks” and nothing else")).toHaveLength(1);
+  });
+
+  it("F3 reads a price and a feature as two claims about the same plan", () => {
+    const assertion = read("The Team plan costs $29 per month and includes unlimited storage.");
+    expect(assertion.claims).toHaveLength(2);
+    expect(assertion.claims.every((claim) => claim.kind === "attribute" && claim.entity === "Team plan")).toBe(true);
+    expect(assertion.unresolved).toHaveLength(0);
+    expect(canCheck(assertion)).toBe(true);
+  });
+
+  it("F4 keeps a condition it cannot check as unresolved, so the rule cannot pass", () => {
+    const joined = read("The Team plan costs $29 per month and allows up to 5 users.");
+    expect(joined.claims).toHaveLength(1);
+    expect(joined.unresolved).toEqual(["The Team plan allows up to 5 users"]);
+    const trailing = read("The Team plan costs $29 per month for up to 5 users.");
+    expect(trailing.unresolved).toEqual(["for up to 5 users"]);
+    expect(read("The adult ticket is £12 for weekend visits.").unresolved).toEqual(["for weekend visits"]);
+  });
+
+  it("F5 still reads whose figure it is where the subject is the attribute", () => {
+    const claim = first("The price is £12 for adults.");
+    expect(claim?.kind === "attribute" && claim.entity).toBe("adults");
+    expect(read("The price is £12 for adults.").unresolved).toHaveLength(0);
+    expect(read("Parking costs £4 per hour on the visit page.").unresolved).toHaveLength(0);
+  });
+
+  it("F6 leaves a refusal and its message as one condition", () => {
+    const assertion = read("The email field rejects an address with no at sign, and shows a message.");
+    expect(assertion.claims).toHaveLength(1);
+    expect(assertion.claims[0]?.kind).toBe("refusal");
+    expect(assertion.unresolved).toHaveLength(0);
+  });
+
+  it("F7 judges each condition on its own: one met and one not is no pass", () => {
+    const [price, storage] = read("The Team plan costs $29 per month and includes unlimited storage.").claims;
+    if (price === undefined || storage === undefined) throw new Error("two claims expected");
+    const tile = (lines: readonly string[]): Scope => scope([], lines.map((text) => says("Team plan", text)));
+    expect(judgeAttribute(price, tile(["$29 per month", "Unlimited storage"])).state).toBe("met");
+    expect(judgeAttribute(storage, tile(["$29 per month", "Unlimited storage"])).state).toBe("met");
+    expect(judgeAttribute(price, tile(["$29 per month", "5 GB storage"])).state).toBe("met");
+    expect(judgeAttribute(storage, tile(["$29 per month", "5 GB storage"])).state).not.toBe("met");
+  });
+});
+
+describe("7E.1A: a rule about each entry is about every entry", () => {
+  it("G1 keeps each, every and all on the entries to open", () => {
+    expect(read("Each team member's profile shows their registration number.").place).toMatchObject({ name: "team member", entry: true, each: true });
+    expect(read("All staff profiles show a registration number.").place).toMatchObject({ entry: true, each: true });
+    expect(read("Every course page shows its fee.").place).toMatchObject({ name: "course", entry: true, each: true });
+    expect(read("Opening each role shows its salary.").action).toMatchObject({ kind: "open", generic: true, each: true });
+  });
+
+  it("G2 leaves one entry, opened by example, as one entry", () => {
+    expect(read("Opening a role shows its salary.").action.each).toBeUndefined();
+    expect(read("A role's page shows its salary.").place?.each).toBeUndefined();
+  });
+
+  it("G3 does not call a list complete where the page says it goes on", () => {
+    const stock: Claim = { kind: "attribute", entity: null, attribute: "stock", expected: null, literal: null, form: "number", demanded: true, unit: "", period: "", every: "bike", absent: false };
+    const listed = facts(["Roadster In stock: 3", "Tourer In stock: 1"].map((text, index) => item({ title: text.split(" ")[0] ?? "", text, under: "Our bikes", controls: [{ role: "link", name: "Details", nth: index }] })));
+    expect(judgeEvery(stock, listed, "").state).toBe("met");
+    expect(judgeEvery(stock, listed, "Showing 1–2 of 6 bikes").state).toBe("open");
+    expect(hasMore(listed, "Showing 1–2 of 6 bikes")).toBe(true);
   });
 });

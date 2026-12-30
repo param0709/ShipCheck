@@ -219,12 +219,16 @@ export interface AssertedAction {
   readonly value: string | null;
   /** True for "a vacancy" or "any vacancy": one of a kind, not one by name. */
   readonly generic: boolean;
+  /** True for "each vacancy" or "every vacancy": every one of the kind, not one. */
+  readonly each?: boolean;
 }
 
 export interface Place {
   readonly name: string;
   /** "On a vacancy": an entry has to be opened to get there. */
   readonly entry: boolean;
+  /** "Each vacancy's page": every entry of the kind has to be opened, not one. */
+  readonly each?: boolean;
 }
 
 export interface Assertion {
@@ -266,6 +270,8 @@ function placeOf(phrase: string): Place | null {
 }
 
 const isGeneric = (phrase: string): boolean => /^(?:an?|any|one|each|every)\s/iu.test(phrase.trim());
+/** "Each", "every" and "all": the rule is about every one of a kind. */
+const isUniversal = (phrase: string): boolean => /^(?:each|every|all)\s/iu.test(phrase.trim());
 
 /* Verbs ------------------------------------------------------------------- */
 
@@ -299,7 +305,7 @@ function actionIn(phrase: string): AssertedAction | null {
     const object = text.slice(verb[0].length).trim();
     if (object === "" && kind !== "search") return null;
     const named = (part: string): string => /[“"]([^”"]+)[”"]/u.exec(part)?.[1] ?? bare(part);
-    const make = (target: string, value: string | null): AssertedAction => ({ kind, target: named(target), value: value === null ? null : named(value), generic: isGeneric(target) });
+    const make = (target: string, value: string | null): AssertedAction => ({ kind, target: named(target), value: value === null ? null : named(value), generic: isGeneric(target), ...(isUniversal(target) ? { each: true } : {}) });
     if (kind === "search") {
       const quoted = /[“"]([^”"]+)[”"]/u.exec(object)?.[1] ?? null;
       const split = /^(.*?)\s*\bfor\s+(.+)$/iu.exec(object);
@@ -522,7 +528,15 @@ function plainer(sentence: string): string {
 }
 
 /** Reads one sentence. Returns null where it asserts nothing a page can show. */
-function readSentence(sentence: string): Omit<Assertion, "original" | "unresolved" | "introduced"> | null {
+/** What one sentence says, and any part of it that no claim covers. */
+type SentenceReading = Omit<Assertion, "original" | "unresolved" | "introduced"> & { readonly left?: readonly string[] };
+
+/**
+ * Reads one sentence. `shared` marks a clause whose subject was carried over
+ * from an earlier clause of the same sentence, where the subject is the thing
+ * the condition is about rather than a page to look for.
+ */
+function readSentence(sentence: string, shared = false): SentenceReading | null {
   let text = plainer(sentence.trim().replace(/\s+/gu, " ").replace(/[.!]+$/u, ""));
   let place: Place | null = null;
   let action: AssertedAction = NOTHING;
@@ -679,8 +693,16 @@ function readSentence(sentence: string): Omit<Assertion, "original" | "unresolve
       const subject = bare((fact[1] ?? "").replace(/^(?:\p{L}+ing)\s+/iu, ""));
       const owner = costs ? /^(.+?)\s+(?:from|for|on)\s+(.+)$/iu.exec(subject) : null;
       if (owner !== null) return { place, action, claims: [attributeClaim(bare(owner[2] ?? ""), owner[1] ?? "", { form: FORM_OF_QUANTITY[amount.type], demanded: true, expected: amount, period: amount.period })] };
-      const about = costs ? subject : split === null ? null : bare(split[2] ?? "");
-      return { place, action, claims: [attributeClaim(about, costs ? "price" : split?.[1] ?? fact[1] ?? "", { form: FORM_OF_QUANTITY[amount.type], demanded: true, expected: amount, period: amount.period })] };
+      // What follows the figure is part of the condition: a thing it is for is
+      // whose figure it is, and anything else is left for no claim to cover.
+      const after = (fact[2] ?? "").slice(amount.at + amount.written.length).replace(/^\s*(?:\/\s*|(?:per|an?|each|every)\s+)\p{L}+/iu, "").trim();
+      // "The price is £12 for adults": the subject is an attribute, so what it is
+      // for is whose it is. "Costs $29 for up to 5 users" is a further condition.
+      const named = /^(?:for|on)\s+(.+)$/iu.exec(after)?.[1];
+      const tailOwner = !costs && split === null && named !== undefined && formOf(bare(fact[1] ?? "")) !== "any" ? named : undefined;
+      const about = costs ? subject : split === null ? (tailOwner === undefined ? null : bare(tailOwner)) : bare(split[2] ?? "");
+      const left = tailOwner === undefined && /\p{L}{2}/u.test(after) ? [after] : [];
+      return { place, action, claims: [attributeClaim(about, costs ? "price" : split?.[1] ?? fact[1] ?? "", { form: FORM_OF_QUANTITY[amount.type], demanded: true, expected: amount, period: amount.period })], ...(left.length > 0 ? { left } : {}) };
     }
   }
 
@@ -743,10 +765,16 @@ function readSentence(sentence: string): Omit<Assertion, "original" | "unresolve
   const messenger = /^(?:an?|the|some)\s+(?:[\p{L}-]+\s+){0,2}(?:message|notice|note|confirmation|banner|alert|warning)$/iu.test(subject);
   if (subject !== "" && !messenger && !/^(?:it|this|the page|page|the site|the website|the screen)$/iu.test(subject)) {
     const each = /^(?:every|each|all)\s+(?:of\s+)?(?:the\s+)?(.+?)(?:\s+(?:in|on)\s+(?:the|this|its)\s+(.+))?$/iu.exec(subject);
-    const profile = /^(?:each|every)\s+(.+?)[’']s?\s+(?:own\s+)?(?:page|profile|details?|entry|record)$/iu.exec(subject);
+    const profile = /^(?:each|every|all)\s+(?:of\s+)?(?:the\s+)?(.+?)(?:[’']s?|s[’'])\s+(?:own\s+)?(?:pages?|profiles?|details?|entry|entries|records?)$/iu.exec(subject);
+    // "Every course page shows its fee": the page of each course, one by one.
+    const pages = profile === null && each !== null && each[2] === undefined ? /^(.+?)\s+(?:web ?page|page|profile|details? page)s?$/iu.exec(each[1] ?? "") : null;
     const belongs = /^(?:the|an?)\s+(?:listing|entry|card|row|page|profile|record|panel|details?)\s+(?:for|of)\s+(.+)$/iu.exec(subject);
     if (profile !== null && place === null && action.kind === "none") {
-      place = { name: bare(profile[1] ?? ""), entry: true };
+      // "Each team member's profile": every member's, not the first one found.
+      place = { name: singular(bare(profile[1] ?? "")), entry: true, each: true };
+      listing = true;
+    } else if (pages !== null && place === null && action.kind === "none") {
+      place = { name: singular(bare(pages[1] ?? "")), entry: true, each: true };
       listing = true;
     } else if (each !== null) {
       every = bare(each[1] ?? "");
@@ -764,8 +792,12 @@ function readSentence(sentence: string): Omit<Assertion, "original" | "unresolve
       if (/^(?:has|have|makes?|keeps?|leaves?|returns?|gives?)$/u.test(word) || !/s$/u.test(subject)) return null;
       every = singular(bare(subject));
     } else if (action.kind === "none") {
-      if (isGeneric(subject) && place === null) place = { name: bare(subject), entry: true };
-      else if (place === null) {
+      if (isGeneric(subject) && place === null) place = { name: bare(subject), entry: true, ...(isUniversal(subject) ? { each: true } : {}) };
+      else if (place === null && shared) {
+        // "… and includes unlimited storage": the subject of the sentence's
+        // first condition, which is the thing this one is about too.
+        entity = bare(subject);
+      } else if (place === null) {
         // "The live demo shows …" may name a page or an entity. It is looked
         // for as a page first; where the site has none, as an entity here.
         place = { name: bare(subject), entry: false };
@@ -790,6 +822,39 @@ function readSentence(sentence: string): Omit<Assertion, "original" | "unresolve
   if (/^(?:that|this|its|the) (?:own )?page$/iu.test(object) && action.target !== "" && !action.generic) return { place, action, claims: [{ kind: "arrival", at: action.target }] };
   const claims = shownClaims(object, entity, every, absent, listing || /^lists?$/u.test(word));
   return claims === null ? null : { place, action, claims };
+}
+
+/** Verbs that can open a second condition about the same subject: "costs $29 and includes …". */
+const PREDICATE = "(?:(?:must|should|shall|will|can|does|do)\\s+(?:also\\s+)?)?(?:also\\s+)?(?:costs?|is|are|includes?|shows?|displays?|lists?|has|have|gives?|says?|states?|offers?|provides?|contains?|comes? with|names?|carries|carry|allows?|supports?|charges?|lasts?|takes?|requires?|needs?|lets?|links?|stays?|remains?)";
+/** "… and includes", ", offers", "… but has": a coordinated predicate. A noun such as "names of" is not one. */
+const COORDINATED = new RegExp(`(?:\\s*,\\s*(?:and\\s+|but\\s+)?|\\s+(?:and|but)\\s+)(?=${PREDICATE}\\s+(?!(?:of|and|or|for)\\b)\\S)`, "giu");
+const PREDICATE_AT = new RegExp(`(?<=\\s)${PREDICATE}(?=\\s)`, "giu");
+
+/**
+ * Splits a sentence that states several conditions about one subject into one
+ * clause per condition, each with the subject restated: "The Team plan costs
+ * $29 per month and includes unlimited storage" is two conditions, and a page
+ * that meets one of them has not met the requirement.
+ */
+export function clausesOf(sentence: string): readonly string[] {
+  const masked = sentence.replace(/[“"][^”"]*[”"]/gu, (quote) => "\u0001".repeat(quote.length));
+  const cuts = [...masked.matchAll(COORDINATED)];
+  const firstCut = cuts[0];
+  if (firstCut === undefined) return [sentence];
+  // The subject is everything before the last verb of the first clause.
+  const verb = [...masked.slice(0, firstCut.index).matchAll(PREDICATE_AT)].at(-1);
+  if (verb === undefined) return [sentence];
+  const subject = sentence.slice(0, verb.index).trim();
+  if (subject === "" || !/\p{L}{2}/u.test(subject)) return [sentence];
+  const parts: string[] = [];
+  let from = 0;
+  for (const cut of cuts) {
+    parts.push(sentence.slice(from, cut.index).trim());
+    from = (cut.index ?? 0) + cut[0].length;
+  }
+  parts.push(sentence.slice(from).trim());
+  const [head = "", ...rest] = parts;
+  return [head, ...rest.filter((part) => part !== "").map((part) => `${subject} ${part}`)];
 }
 
 /** A document's sentences, leaving decimals and quotations whole. */
@@ -842,12 +907,23 @@ export function readAssertion(text: string, expected = ""): Assertion {
   let action = NOTHING;
   const claims: Claim[] = [];
   const unresolved: string[] = [];
-  for (const sentence of sentences) {
-    const read = readSentence(sentence);
+  // Each condition of a sentence is read on its own, so none can be lost. A
+  // field that refuses an entry "and shows a message" is one condition: the
+  // refusal check itself looks for the message.
+  const clauses = sentences.flatMap((sentence) => {
+    const parts = clausesOf(sentence);
+    if (parts.length === 1) return [{ text: sentence, shared: false }];
+    const whole = readSentence(sentence);
+    if (whole !== null && whole.claims.length > 0 && whole.claims.every((claim) => claim.kind === "refusal")) return [{ text: sentence, shared: false }];
+    return parts.map((text, index) => ({ text, shared: index > 0 }));
+  });
+  for (const { text: sentence, shared } of clauses) {
+    const read = readSentence(sentence, shared);
     if (read === null || read.claims.length === 0) {
       unresolved.push(sentence);
       continue;
     }
+    unresolved.push(...(read.left ?? []));
     const alike = read.action.kind === action.kind || (opens(read.action.kind) && opens(action.kind) && read.claims.every((claim) => claims.some((other) => same(other, claim))));
     if (alike && read.action.kind !== action.kind) continue;
     if (claims.length > 0 && read.action.kind !== "none" && action.kind !== "none" && (read.action.kind !== action.kind || (read.action.value ?? "") !== (action.value ?? "") && action.value !== null && read.action.value !== null)) {
