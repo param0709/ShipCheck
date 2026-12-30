@@ -1,3 +1,5 @@
+import type { PageView, ViewElement } from "./agent/page-view.js";
+import type { AgentStep, PerformResult } from "./agent/steps.js";
 import type { Observation, Viewport } from "./contracts.js";
 
 /**
@@ -53,6 +55,13 @@ export interface BrowserAdapter {
    * it leaves such blocks to be pressed like any other disclosure.
    */
   openDetails?(): Promise<number>;
+  /**
+   * The page as the agent reads it, with a reference on every control.
+   * Optional: without it, and `perform`, no agent run is made on this adapter.
+   */
+  view?(): Promise<PageView>;
+  /** Takes one step on an element that `view` handed out. */
+  perform?(step: AgentStep, element?: ViewElement): Promise<PerformResult>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }

@@ -112,6 +112,7 @@ export async function runCloudJob(runId: string, deps: CloudWorkerDeps): Promise
       cases: request.cases,
       requirements: request.requirements,
       allowModelPlanning: request.allowModelPlanning,
+      ...(request.allowPageContext === true ? { allowPageContext: true } : {}),
     }),
   };
 

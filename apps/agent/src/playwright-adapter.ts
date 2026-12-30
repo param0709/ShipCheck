@@ -7,8 +7,13 @@ import {
   VIEWPORT_SIZES,
   checkOrigin,
   checkTargetIsSafe,
+  readAgentView,
   readPageFacts,
   type ActionPolicy,
+  type AgentStep,
+  type PageView,
+  type PerformResult,
+  type ViewElement,
   type ActionResult,
   type BrowserAdapter,
   type CaptureOptions,
@@ -125,6 +130,8 @@ const CLICK_TIMEOUT_MS = 5_000;
 
 /** The most a freshly opened page is given to finish arriving. */
 const OPEN_SETTLE_MS = 5_000;
+/** The most lines one agent reading of a page holds. */
+const VIEW_LINES = 700;
 
 const EDITABLE = [
   'input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"])',
@@ -896,6 +903,50 @@ export class PlaywrightAdapter implements BrowserAdapter {
    * The page the browser is actually showing, asked for immediately before a
    * screenshot so one that moved since the last observation is never kept.
    */
+  async view(): Promise<PageView> {
+    let reading = await this.page.evaluate(readAgentView, VIEW_LINES);
+    // A page still drawing is given a moment, once, before it is believed.
+    if (reading.busy) {
+      await this.settle({ timeoutMs: 3_000, expect: "content" });
+      reading = await this.page.evaluate(readAgentView, VIEW_LINES);
+    }
+    return reading;
+  }
+
+  async perform(step: AgentStep, element?: ViewElement): Promise<PerformResult> {
+    const page = this.page;
+    const locate = () => page.locator(`[data-sc-ref="${element?.ref.replace(/[^a-z0-9]/giu, "") ?? ""}"]`);
+    try {
+      if (step.op === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 6_000 });
+      else if (step.op === "viewport") {
+        const viewport = step.value === "phone" ? "mobile" : "desktop";
+        this.#viewport = viewport;
+        await page.setViewportSize(VIEWPORT_SIZES[viewport]);
+      } else if (step.op === "wait") await page.waitForTimeout(1_500);
+      else {
+        const target = locate();
+        if ((await target.count()) !== 1) return { ok: false, detail: "That element is no longer on the page." };
+        if (step.op === "click") await target.click({ timeout: 4_000 });
+        else if (step.op === "type") await target.fill(step.value, { timeout: 4_000 });
+        else if (step.op === "press_enter") await target.press("Enter", { timeout: 4_000 });
+        else {
+          await target.selectOption({ label: step.value }, { timeout: 4_000 }).catch(async () => {
+            await target.selectOption(step.value, { timeout: 2_000 });
+          });
+        }
+      }
+    } catch (error) {
+      return { ok: false, detail: `The page did not take that step: ${error instanceof Error ? error.message.split("\n")[0] ?? "" : "unknown"}`.slice(0, 200) };
+    }
+    await this.settle({ timeoutMs: 4_000, expect: "content" });
+    const left = checkOrigin(this.#policy, page.url());
+    if (left !== null) {
+      await page.goBack({ timeout: 6_000 }).catch(() => undefined);
+      return { ok: false, detail: left.detail };
+    }
+    return { ok: true, detail: "" };
+  }
+
   async currentOrigin(): Promise<string> {
     const page = this.page;
     await Promise.resolve();

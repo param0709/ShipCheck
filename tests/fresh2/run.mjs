@@ -115,7 +115,7 @@ async function runCopy(site, flip, prepared, cases, traced) {
     await service.start({
       origin: copy.url,
       envelope: { projectId: `fresh-${site}`, revision: 1, approvedOrigin: new URL(copy.url).origin, caseIds: cases.map((item) => item.id), viewports: ["desktop"], allowedActions: ACTIONS, maxInitialCases: BUDGET.maxInitialCases, maxAdaptiveCases: BUDGET.maxAdaptiveCases, maxTotalCases: BUDGET.maxTotalCases, caseTimeLimitMs: BUDGET.caseTimeLimitMs, runTimeLimitMs: BUDGET.runTimeLimitMs },
-      cases, requirements: prepared.extraction.requirements, allowModelPlanning: MODEL_PLANNING,
+      cases, requirements: prepared.extraction.requirements, allowModelPlanning: MODEL_PLANNING, allowPageContext: MODEL_PLANNING,
     });
     let view = service.since(0);
     while (view.snapshot === null && view.error === null) {

@@ -1,4 +1,6 @@
 import { checkTargetIsSafe, isIrreversible } from "./actions.js";
+import type { ViewElement } from "./agent/page-view.js";
+import type { AgentStep, PerformResult } from "./agent/steps.js";
 import type { ActionResult, BrowserAdapter, SemanticTarget } from "./browser-adapter.js";
 import type { Observation } from "./contracts.js";
 
@@ -25,11 +27,22 @@ export function guardAdapter(adapter: BrowserAdapter): BrowserAdapter {
       if (sender !== null) return refuse(`Pressing Enter in “${target.name}” would send its form with “${sender}”, which commits something that cannot be taken back. ShipCheck never does.`);
       return (adapter.enter as (one: SemanticTarget) => Promise<ActionResult>).call(adapter, target);
     };
+  const perform = adapter.perform === undefined
+    ? undefined
+    : async (step: AgentStep, element?: ViewElement): Promise<PerformResult> => {
+      if (step.op === "click" || step.op === "press_enter") {
+        if (element === undefined) return { ok: false, detail: "No element was given for that step." };
+        const unsafe = checkTargetIsSafe({ role: element.kind === "link" ? "link" : "button", name: element.name });
+        if (unsafe !== null) return { ok: false, detail: unsafe.detail };
+      }
+      return (adapter.perform as (one: AgentStep, two?: ViewElement) => Promise<PerformResult>).call(adapter, step, element);
+    };
   return new Proxy(adapter, {
     get(original, property, receiver) {
       if (property === "guarded") return true;
       if (property === "click") return click;
       if (property === "enter") return enter;
+      if (property === "perform") return perform;
       const value: unknown = Reflect.get(original, property, receiver);
       return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(original) : value;
     },

@@ -11,6 +11,8 @@ export interface ExecutionRequest {
   readonly cases: readonly unknown[];
   readonly requirements: readonly unknown[];
   readonly allowModelPlanning: boolean;
+  /** Separate approval to send page content to a model. Absent means denied. */
+  readonly allowPageContext?: boolean;
 }
 
 export interface RunRecord {

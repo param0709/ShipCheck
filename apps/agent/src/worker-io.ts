@@ -17,6 +17,8 @@ export const workerJobSchema = z.object({
   requirements: z.array(requirementSchema).min(1),
   /** The person's own approval for AI planning. Absent means denied. */
   allowModelPlanning: z.boolean().default(false),
+  /** Separate approval to send page content to a model. Absent means denied. */
+  allowPageContext: z.boolean().optional(),
 });
 
 export type WorkerJob = z.infer<typeof workerJobSchema>;

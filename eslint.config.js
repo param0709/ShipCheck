@@ -26,6 +26,11 @@ export default tseslint.config(
     },
   },
   {
+    // The frozen benchmark sites are hashed, so their one extra global is declared here.
+    files: ["tests/fresh3/**/*.mjs"],
+    languageOptions: { globals: { URLSearchParams: "readonly" } },
+  },
+  {
     files: ["**/*.tsx"],
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
     rules: { "no-undef": "off" },

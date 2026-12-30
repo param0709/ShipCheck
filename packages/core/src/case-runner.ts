@@ -1665,6 +1665,30 @@ interface CaptureGate {
 }
 
 /**
+ * A verdict screenshot for a runner outside this module, under exactly the same
+ * policy: trusted content only, the approved origin, a masked capture and a
+ * bounded wait.
+ */
+export async function captureVerdictEvidence(options: {
+  readonly adapter: BrowserAdapter;
+  readonly policy: ActionPolicy;
+  readonly trust: EvidenceTrust;
+  readonly deadline: number;
+  readonly now?: () => number;
+}): Promise<EvidenceOutcome> {
+  return captureEvidence({
+    adapter: options.adapter,
+    probe: { ownership: "owned", stage: "comparison" },
+    policy: options.policy,
+    trust: options.trust,
+    deadline: options.deadline,
+    now: options.now ?? Date.now,
+    cancelled: () => false,
+    recoveriesLeft: 0,
+  });
+}
+
+/**
  * The only way a screenshot is ever taken, whatever the verdict: a match, a
  * mismatch, a confirmation, a recovery or a diagnostic all come through here.
  * Every condition is checked at the moment of capture rather than remembered

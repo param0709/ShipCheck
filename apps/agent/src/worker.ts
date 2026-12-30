@@ -104,6 +104,7 @@ export async function runJob(options: {
       cases: job.cases,
       requirements: job.requirements,
       allowModelPlanning: job.allowModelPlanning,
+      ...(job.allowPageContext === true ? { allowPageContext: true } : {}),
     });
     jobLog.info("execution started", { runId });
 

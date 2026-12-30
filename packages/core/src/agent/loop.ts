@@ -1,0 +1,333 @@
+import type { BrowserAdapter } from "../browser-adapter.js";
+import { type AgentModel, readJsonReply } from "./model.js";
+import type { PageView, ViewElement } from "./page-view.js";
+import type { RequirementSpec } from "./spec.js";
+import { type AgentStep, refuseStep } from "./steps.js";
+import { type Opinion, auditOpinion, normalise, readOpinion } from "./verify.js";
+
+/**
+ * Observe → Plan → Validate → Execute → Verify → Replan, bounded.
+ *
+ * The model plans from what the page shows and says when it has seen enough.
+ * Every step it asks for is checked against the reading it was made from, and a
+ * verdict stands only where a second, independent review of the same record
+ * reaches it too and the quoted evidence is really there.
+ */
+
+const MAX_TURNS = 7;
+const MAX_ACTIONS_PER_TURN = 4;
+const VIEW_CHARS = 9_000;
+const RESERVE_MS = 12_000;
+
+export interface ReplayStep {
+  readonly op: AgentStep["op"];
+  readonly kind?: ViewElement["kind"];
+  readonly name?: string;
+  readonly nth?: number;
+  readonly value?: string;
+}
+
+export interface Investigation {
+  readonly verdict: "pass" | "fail" | "unsure";
+  readonly reason: string;
+  readonly quotes: readonly string[];
+  /** What was done, in plain words. */
+  readonly actions: readonly string[];
+  readonly replay: readonly ReplayStep[];
+  readonly turns: number;
+  /** Set where no model could be had, so nothing was decided either way. */
+  readonly unavailable?: boolean;
+}
+
+export interface LoopInput {
+  readonly spec: RequirementSpec;
+  readonly requirement: string;
+  /** The exact input this case was planned around, where it names one. */
+  readonly caseNote: string;
+  readonly adapter: BrowserAdapter;
+  readonly model: AgentModel;
+  readonly origin: string;
+  readonly deadline: number;
+  readonly now: () => number;
+  readonly cancelled: () => boolean;
+}
+
+const PLAN_INSTRUCTION = `You are testing a website against ONE requirement, as an anonymous visitor. You see the page as text; every control has a reference like [e7].
+Reply with JSON only:
+{"note":"<=25 words: what you learned and what you will do","actions":[{"op":"click|type|select|press_enter|back|viewport|wait","ref":"e7","value":"..."}],"finish":null}
+or, when the evidence is in:
+{"note":"","actions":[],"finish":{"verdict":"pass|fail|unsure","reason":"<=40 words","quotes":["exact text copied from a PAGE"],"check":null}}
+Rules:
+- Use only refs from the current PAGE. Up to ${String(MAX_ACTIONS_PER_TURN)} actions per turn; stop the list after an action that changes the page.
+- Look for the thing before judging it: follow menu links, open tabs and closed sections, page through lists, search. Never judge "missing" from the first page alone.
+- For behaviour (search, filter, sort, calculate, refuse bad input) actually DO it, then read the result. For bad input type a clearly invalid value and submit the form.
+- To test a limit or a threshold, choose inputs on the side the requirement describes.
+- For phone-screen rules use {"op":"viewport","value":"phone"} first.
+- A control shown as (disabled) is evidence in itself. Do not try to press it.
+- Never pay, order, book, buy, subscribe, delete, cancel or send real applications. They are refused.
+- If an action was refused or changed nothing, try a DIFFERENT route. Never repeat it.
+- fail only when the page clearly shows the requirement is broken (wrong value, wrong order, item that should not be there, bad input accepted, the thing absent after you reached where it belongs). unsure when you could not get the evidence. Never guess.
+- check (optional): {"type":"order","values":[values in the order shown],"direction":"asc|desc"} or {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n}. Compare numbers as numbers.`;
+
+const JUDGE_INSTRUCTION = `You independently audit a website test. You get ONE requirement, the steps a tester took with what changed, and the page as it ended. Decide from this record only.
+Reply with JSON only: {"verdict":"pass|fail|unsure","reason":"<=40 words","quotes":["exact page text"],"check":null}
+- quotes: text that was on a page (including what appeared or disappeared), never a step description.
+- A step marked NOT TAKEN was stopped by the tester's own rules or because the control is disabled. It is no fault of the site.
+- pass: EVERY stated condition is shown to hold by the record. A similar or partial thing is not enough. A control being present does not show that it works.
+- fail: the record clearly shows a condition is broken. Check exact figures, names, units, order (compare numbers as numbers, watch for 1,100 sorting before 850), every item for "every/all/only" rules, and whether bad input was really refused (a success message or acceptance is a failure).
+- unsure: the needed page, action or data is not in the record, a list has more pages that were not read, or the step that shows the behaviour did not happen.
+- check (optional): {"type":"order","values":[...],"direction":"asc|desc"} or {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n}.`;
+
+function renderView(view: PageView, limit: number): string {
+  const path = (() => {
+    try {
+      const url = new URL(view.url);
+      return `${url.pathname}${url.search}${url.hash}`;
+    } catch {
+      return view.url;
+    }
+  })();
+  const head = `Address: ${path}  Title: ${view.title.slice(0, 120)}  Screen width: ${String(view.width)}px${view.overflowPx > 0 ? `  SIDEWAYS OVERFLOW ${String(view.overflowPx)}px` : "  no sideways overflow"}${view.busy ? "  (still loading)" : ""}`;
+  let body = view.lines.join("\n");
+  if (body.length > limit) body = view.lines.map((line) => (line.length > 120 ? `${line.slice(0, 119)}…` : line)).join("\n");
+  if (body.length > limit) body = `${body.slice(0, limit)}\n… (page continues, not shown)`;
+  return `${head}\n${body}`;
+}
+
+const stripped = (view: PageView): string[] => view.lines.map((line) => line.replace(/\[e\d+\]\s*/gu, "").trim());
+
+function difference(before: PageView, after: PageView): string {
+  const had = new Set(stripped(before));
+  const has = new Set(stripped(after));
+  const added = [...has].filter((line) => !had.has(line));
+  const removed = [...had].filter((line) => !has.has(line));
+  const moved = before.url !== after.url ? `went to ${new URL(after.url).pathname}${new URL(after.url).hash}; ` : "";
+  if (added.length === 0 && removed.length === 0) {
+    return stripped(before).join("|") === stripped(after).join("|") ? `${moved}no visible change` : `${moved}the same lines in a different order: ${stripped(after).slice(0, 25).join(" / ").slice(0, 700)}`;
+  }
+  const list = (lines: readonly string[]): string => lines.slice(0, 14).map((line) => line.slice(0, 140)).join(" / ");
+  return `${moved}${added.length > 0 ? `appeared: ${list(added)}` : ""}${removed.length > 0 ? `${added.length > 0 ? " ; " : ""}disappeared: ${list(removed.slice(0, 6))}` : ""}`.slice(0, 1_200);
+}
+
+function specBlock(input: LoopInput): string {
+  const spec = input.spec;
+  return [
+    `REQUIREMENT: ${input.requirement}`,
+    `MUST ALL HOLD:\n${spec.assertions.map((one) => `- ${one}`).join("\n")}`,
+    spec.preconditions.length > 0 ? `PRECONDITIONS: ${spec.preconditions.join("; ")}` : "",
+    spec.constraints.length > 0 ? `CONSTRAINTS: ${spec.constraints.join("; ")}` : "",
+    input.caseNote === "" ? "" : `THIS CASE: ${input.caseNote}`,
+  ].filter((one) => one !== "").join("\n");
+}
+
+const toStep = (raw: Record<string, unknown>): AgentStep | null => {
+  const op = raw["op"];
+  const ref = typeof raw["ref"] === "string" ? raw["ref"].replace(/[[\]]/gu, "") : "";
+  const value = typeof raw["value"] === "string" ? raw["value"] : typeof raw["value"] === "number" ? String(raw["value"]) : "";
+  if (op === "click" || op === "press_enter") return ref === "" ? null : { op, ref };
+  if (op === "type" || op === "select") return ref === "" ? null : { op, ref, value };
+  if (op === "back" || op === "wait") return { op };
+  if (op === "viewport") return { op, value: value === "desktop" ? "desktop" : "phone" };
+  return null;
+};
+
+const describe = (step: AgentStep, element: ViewElement | undefined): string => {
+  const named = element === undefined ? "" : ` “${element.name.slice(0, 60)}”`;
+  switch (step.op) {
+    case "click": return `Press the ${element?.kind ?? "control"}${named}.`;
+    case "type": return `Type “${step.value.slice(0, 60)}” into${named}.`;
+    case "select": return `Choose “${step.value.slice(0, 60)}” in${named}.`;
+    case "press_enter": return `Press Enter in${named}.`;
+    case "back": return "Go back.";
+    case "viewport": return `View at ${step.value} width.`;
+    case "wait": return "Wait for the page.";
+  }
+};
+
+export interface Review {
+  readonly agrees: boolean;
+  readonly unavailable: boolean;
+}
+
+/**
+ * One independent reading of what a rule-based test did and where it ended.
+ * It is told the steps and shown the page, never the verdict, so agreement
+ * means something.
+ */
+export async function review(input: LoopInput, actions: readonly string[], verdict: "pass" | "fail"): Promise<Review> {
+  const view = await input.adapter.view!();
+  const phone = view.width <= 500;
+  if (input.spec.needsPhoneViewport && !phone) return { agrees: false, unavailable: false };
+  if (input.spec.needsInteraction && actions.length === 0) return { agrees: false, unavailable: false };
+  const shown = renderView(view, VIEW_CHARS);
+  const reply = await input.model.ask({
+    role: "judge",
+    instruction: JUDGE_INSTRUCTION,
+    prompt: [
+      specBlock(input),
+      actions.length === 0 ? "The tester took no steps." : `STEPS TAKEN:\n${actions.join("\n")}`,
+      `PAGE AT THE END:\n${shown}`,
+    ].join("\n\n"),
+    maxOutputTokens: 900,
+    deadline: input.deadline,
+  });
+  if (reply.kind !== "text") return { agrees: false, unavailable: true };
+  const opinion = readOpinion(readJsonReply(reply.text));
+  if (opinion === null || opinion.verdict !== verdict) return { agrees: false, unavailable: false };
+  const corpus = [normalise(view.title), normalise(view.lines.join("\n")), normalise(shown.split("\n")[0]!), view.overflowPx > 0 ? `sideways overflow ${String(view.overflowPx)}px` : "no sideways overflow"].join("\n");
+  return { agrees: auditOpinion(opinion, corpus).problem === null, unavailable: false };
+}
+
+export async function investigate(input: LoopInput): Promise<Investigation> {
+  const { adapter, model, spec } = input;
+  const view0 = await adapter.view!();
+  let view = view0;
+  const corpus: string[] = [];
+  const read = (page: PageView): void => {
+    corpus.push(normalise(page.title), normalise(page.lines.join("\n")));
+    corpus.push(normalise(renderView(page, 0).split("\n")[0]!));
+    corpus.push(page.overflowPx > 0 ? `sideways overflow ${String(page.overflowPx)}px` : "no sideways overflow");
+  };
+  read(view);
+  const history: string[] = [];
+  const actions: string[] = [];
+  const replay: ReplayStep[] = [];
+  const tried = new Set<string>();
+  const typedForms = new Set<number>();
+  let performed = 0;
+  let phone = view.width <= 500;
+  let turns = 0;
+  let stale = 0;
+  let pagesSeen = 1;
+  const addresses = new Set<string>([view.url]);
+
+  let unavailable = false;
+  const give = (verdict: Investigation["verdict"], reason: string, quotes: readonly string[] = []): Investigation => ({ verdict, reason, quotes, actions, replay, turns, ...(unavailable ? { unavailable: true } : {}) });
+
+  /** Plans and acts until the planner finishes or the bounds are met. */
+  const plan = async (turnLimit: number, objection: string): Promise<Opinion | string> => {
+    let note = objection;
+    for (let turn = 0; turn < turnLimit; turn += 1) {
+      if (input.cancelled()) return "the run was cancelled";
+      const last = turn === turnLimit - 1 || input.deadline - input.now() < RESERVE_MS || stale >= 3;
+      turns += 1;
+      const reply = await model.ask({
+        role: "plan",
+        instruction: PLAN_INSTRUCTION,
+        prompt: [
+          specBlock(input),
+          history.length === 0 ? "" : `DONE SO FAR:\n${history.slice(-10).join("\n")}`,
+          note === "" ? "" : `REVIEWER OBJECTION (investigate with a different approach): ${note}`,
+          `PAGE:\n${renderView(view, VIEW_CHARS)}`,
+          last ? "No more actions are possible. You MUST reply with finish now." : `Turns left: ${String(turnLimit - turn - 1)}.`,
+        ].filter((one) => one !== "").join("\n\n"),
+        maxOutputTokens: 900,
+        deadline: input.deadline,
+      });
+      note = "";
+      if (reply.kind !== "text") {
+        unavailable = true;
+        return `no model was available (${reply.reason})`;
+      }
+      const parsed = readJsonReply(reply.text) as { actions?: unknown; finish?: unknown } | null;
+      if (parsed === null) {
+        history.push("(a reply could not be read)");
+        stale += 1;
+        continue;
+      }
+      const wanted = Array.isArray(parsed.actions) ? (parsed.actions as Record<string, unknown>[]).slice(0, MAX_ACTIONS_PER_TURN) : [];
+      if (wanted.length === 0 || last) {
+        const opinion = readOpinion(parsed.finish);
+        if (opinion !== null) return opinion;
+        if (last) return "no conclusion was reached within the step limit";
+        stale += 1;
+        continue;
+      }
+      const before = view;
+      const done: string[] = [];
+      for (const raw of wanted) {
+        const step = toStep(raw);
+        if (step === null) { done.push("(an unreadable step was ignored)"); continue; }
+        const element = "ref" in step ? before.elements.find((entry) => entry.ref === step.ref) : undefined;
+        const refusal = refuseStep(step, before, { expectsRejection: spec.expectsRejection, typedForms, origin: input.origin });
+        if (refusal !== null) { done.push(`${describe(step, element)} → NOT TAKEN: ${refusal}`); break; }
+        const key = `${stripped(before).join("|")}#${step.op}#${element?.name ?? ""}#${element?.ref ?? ""}#${"value" in step ? step.value : ""}`;
+        if (tried.has(key)) { done.push(`${describe(step, element)} → SKIPPED: already done on this same page.`); break; }
+        tried.add(key);
+        const result = await adapter.perform!(step, element);
+        if (!result.ok) { done.push(`${describe(step, element)} → failed: ${result.detail}`); break; }
+        performed += 1;
+        if (step.op === "viewport") phone = step.value === "phone";
+        if (step.op === "type" && element !== undefined) typedForms.add(element.form);
+        actions.push(describe(step, element));
+        const nth = element === undefined ? 0 : before.elements.filter((entry) => entry.kind === element.kind && entry.name === element.name).indexOf(element);
+        replay.push({ op: step.op, ...(element === undefined ? {} : { kind: element.kind, name: element.name, nth }), ...("value" in step ? { value: step.value } : {}) });
+        done.push(describe(step, element));
+        if (step.op === "click" || step.op === "back" || step.op === "press_enter") {
+          const here = await adapter.currentOrigin?.();
+          if (here !== undefined && here !== input.origin) break;
+          // A navigation throws the references away, so the rest would miss.
+          if (element?.kind === "link" || step.op === "back") break;
+        }
+      }
+      view = await adapter.view!();
+      read(view);
+      if (!addresses.has(view.url)) { addresses.add(view.url); pagesSeen += 1; }
+      const changed = difference(before, view);
+      stale = changed === "no visible change" ? stale + 1 : 0;
+      history.push(`${String(history.length + 1)}. ${done.join(" Then ")} ⇒ ${changed}`);
+    }
+    return "no conclusion was reached within the step limit";
+  };
+
+  const judge = async (): Promise<Opinion | string> => {
+    turns += 1;
+    const start = renderView(view0, performed === 0 ? 0 : 3_500);
+    const reply = await model.ask({
+      role: "judge",
+      instruction: JUDGE_INSTRUCTION,
+      prompt: [
+        specBlock(input),
+        performed === 0 ? "The tester took no steps." : `PAGE AT THE START:\n${start}\n\nSTEPS TAKEN AND WHAT CHANGED:\n${history.join("\n")}`,
+        `PAGE AT THE END:\n${renderView(view, VIEW_CHARS)}`,
+        `Pages visited: ${String(pagesSeen)}.`,
+      ].join("\n\n"),
+      maxOutputTokens: 900,
+      deadline: input.deadline,
+    });
+    if (reply.kind !== "text") {
+      unavailable = true;
+      return `no second reviewer was available (${reply.reason})`;
+    }
+    return readOpinion(readJsonReply(reply.text)) ?? "the second review could not be read";
+  };
+
+  /** Conditions no opinion can talk its way past. */
+  const barred = (verdict: "pass" | "fail"): string | null => {
+    if (spec.needsPhoneViewport && !phone) return "the rule is about a phone screen and the page was never viewed at that width";
+    if (spec.needsInteraction && performed === 0) return "the behaviour was never exercised";
+    if (verdict === "pass" && spec.expectsRejection && replay.every((one) => one.op !== "type" && one.op !== "select" && one.op !== "click" && one.op !== "press_enter")) return "no bad entry was ever tried";
+    return null;
+  };
+
+  let objection = "";
+  for (let round = 0; round < 2; round += 1) {
+    const planned = await plan(round === 0 ? MAX_TURNS : 3, objection);
+    if (typeof planned === "string") return give("unsure", `The check stopped because ${planned}.`);
+    const text = corpus.join("\n");
+    const first = auditOpinion(planned, text);
+    if (planned.verdict === "unsure") return give("unsure", planned.reason === "" ? "The evidence needed could not be reached." : planned.reason, first.quotes);
+    const second = await judge();
+    if (typeof second === "string") return give("unsure", `The check stopped because ${second}.`, first.quotes);
+    const audit = auditOpinion(second, text);
+    const problem = first.problem ?? audit.problem ?? barred(planned.verdict);
+    if (second.verdict === planned.verdict && problem === null) {
+      const quotes = [...new Set([...audit.quotes, ...first.quotes])].slice(0, 4);
+      return give(planned.verdict, second.reason || planned.reason, quotes);
+    }
+    if (process.env["SHIPCHECK_AGENT_DEBUG"] === "true") console.error(`[agent] disagreement ${spec.id}: plan=${JSON.stringify(planned)} judge=${JSON.stringify(second)} problem=${String(problem)}`);
+    objection = problem ?? `it judged this "${second.verdict}" because: ${second.reason}`;
+    if (input.deadline - input.now() < RESERVE_MS * 1.5) break;
+  }
+  return give("unsure", `The test and its independent review did not agree on sound evidence (${objection}).`);
+}

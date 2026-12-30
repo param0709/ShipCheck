@@ -149,6 +149,7 @@ export class Orchestrator {
       cases: parsed.data.cases,
       requirements: parsed.data.requirements,
       allowModelPlanning: parsed.data.allowModelPlanning,
+      ...(parsed.data.allowPageContext === true ? { allowPageContext: true } : {}),
     };
 
     // The envelope's approved origin and the run's origin must agree, or the
@@ -562,6 +563,7 @@ export function fingerprint(ownerId: string, request: ExecutionRequest, attempt?
         // Consent is part of what was asked for: the same plan with consent
         // given is not the same submission as one without it.
         request.allowModelPlanning,
+        ...(request.allowPageContext === true ? ["page-context"] : []),
       ]),
     )
     .digest("hex")
