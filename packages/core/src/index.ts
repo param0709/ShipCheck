@@ -24,3 +24,5 @@ export * from "./assistant.js";
 export * from "./portable-plan.js";
 export * from "./control-families.js";
 export * from "./code-control.js";
+export * from "./safety-guard.js";
+export * from "./recovery.js";

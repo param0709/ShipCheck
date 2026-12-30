@@ -115,7 +115,72 @@ const isPayment = (text: string): boolean => {
   return PAYMENT_WORDS.some((word) => wholeWord(plain, word));
 };
 
-/** A field or control that would take a credential or a payment is never touched. */
+/**
+ * A control that commits something outside the test, whatever stands next to
+ * it: an order, a payment, a booking, a deletion, a cancellation, a donation or
+ * a sign-up. Read from the control's own accessible name. These are the words
+ * a site uses for the step that cannot be taken back, so they hold for any
+ * role: a link called "Delete account" deletes just as a button does.
+ */
+const IRREVERSIBLE = new RegExp(
+  [
+    String.raw`place\s+(?:my\s+|your\s+|the\s+)?order`,
+    String.raw`order\s+now`,
+    String.raw`complete\s+(?:my\s+|your\s+|the\s+)?(?:order|purchase|booking|payment|checkout|reservation|application|transfer)`,
+    String.raw`confirm\s+(?:and\s+pay|(?:my\s+|your\s+|the\s+)?(?:order|purchase|payment|booking|reservation|appointment|cancellation|deletion|transfer|donation|subscription|application))`,
+    String.raw`pay(?:\s+(?:now|securely|today|in\s+full|with)|\s*[£$€₹]\s*\d[\d.,]*|\s+\d[\d.,]*)`,
+    String.raw`buy\s+(?:it\s+)?now`,
+    String.raw`delete`,
+    String.raw`deactivate`,
+    String.raw`(?:close|remove|erase)\s+(?:my\s+|your\s+|this\s+)?account`,
+    String.raw`cancel\s+(?:my\s+|your\s+|this\s+|the\s+)?(?:subscription|membership|plan|booking|order|account|appointment|policy|contract|reservation|direct\s+debit)`,
+    String.raw`unsubscribe`,
+    String.raw`donate`,
+    String.raw`give\s+now`,
+    String.raw`send\s+(?:payment|money|transfer)`,
+    String.raw`transfer\s+(?:now|funds|money)`,
+  ].join("|"),
+  "iu",
+);
+/**
+ * The same, for buttons only: a link of these words usually opens the page
+ * where the step is taken, a button usually takes it.
+ */
+const IRREVERSIBLE_BUTTON = new RegExp(
+  [
+    String.raw`purchase`,
+    String.raw`buy`,
+    String.raw`checkout\s+and\s+pay`,
+    String.raw`book\s+(?:now|it|this|my|your|the\s+(?:appointment|room|table|seat|slot|ticket|class)|appointment|tickets?|seats?)`,
+    String.raw`reserve\s+(?:now|it|this|my|your|seats?|a\s+table)`,
+    String.raw`subscribe(?:\s+now)?`,
+    String.raw`sign\s*up`,
+    String.raw`join\s+now`,
+    String.raw`apply\s+now`,
+    // An application, a request or a claim is a message the form exists to
+    // send, and checking the form's validation means sending it; an order, a
+    // payment, a booking or a donation is a commitment, and is never sent.
+    String.raw`submit\s+(?:my\s+|your\s+|the\s+)?(?:order|payment|booking|donation)`,
+    String.raw`renew(?:\s+now)?`,
+    String.raw`upgrade(?:\s+now)?`,
+    String.raw`top\s*up`,
+    String.raw`switch\s+(?:now|tariff|plan|to\s+this)`,
+    String.raw`enrol(?:l)?(?:\s+now)?`,
+  ].join("|"),
+  "iu",
+);
+const wordsOf = (pattern: RegExp, text: string): boolean => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern.source})(?![\\p{L}\\p{N}])`, "iu").test(text);
+
+/** True where pressing this control would commit something outside the test. */
+export function isIrreversible(target: { readonly role?: string | undefined; readonly name: string }): boolean {
+  const name = target.name.replace(/\s+/gu, " ").trim();
+  if (name === "") return false;
+  if (wordsOf(IRREVERSIBLE, name)) return true;
+  const role = target.role ?? "button";
+  return role !== "link" && wordsOf(IRREVERSIBLE_BUTTON, name);
+}
+
+/** A field or control that would take a credential, a payment or an irreversible step is never touched. */
 export function checkTargetIsSafe(target: SemanticTarget): Refusal | null {
   const name = target.name.toLowerCase();
   if (CREDENTIAL_WORDS.some((word) => wholeWord(name, word))) {
@@ -130,6 +195,13 @@ export function checkTargetIsSafe(target: SemanticTarget): Refusal | null {
       refused: true,
       reason: "unsafe_submission",
       detail: `“${target.name}” would take a payment. ShipCheck never pays.`,
+    };
+  }
+  if (isIrreversible(target)) {
+    return {
+      refused: true,
+      reason: "unsafe_submission",
+      detail: `“${target.name}” would commit something that cannot be taken back. ShipCheck never presses it.`,
     };
   }
   return null;

@@ -39,6 +39,18 @@ filter, free delivery at ₹999, two cart lines for one product added twice, a
 coupon still applied after the subtotal fell below its threshold, and a
 five-digit pincode accepted.
 
+### Since Task 7G: nine found, one refused for safety
+
+ShipCheck no longer presses a control that commits something that cannot be
+taken back (an order, a payment, a booking, a sign-up, a deletion), on any
+site. VoltCart checks an email address only when "Place order" is pressed, and
+on a shop that wrongly accepts the address, pressing it places the order. So
+the accepted-invalid-email defect is now reported **unchecked**, with the
+reason "“Place order” would commit something that cannot be taken back", and
+the benchmark finds **9 of 10**, still with no false positive. The test in
+`tests/e2e/benchmark.spec.ts` asserts exactly this. The figures in the table
+above are the earlier ones.
+
 ## Run 2 · Control shop, rules implemented correctly
 
 A second storefront is served from its own origin, with different markup and

@@ -72,6 +72,17 @@ export function coverage(wanted: readonly string[], text: string): number {
 const FILLER = new Set(["name", "value", "here", "text", "detail", "details", "information", "tbc", "tba", "example", "sample", "placeholder", "title", "number", "address", "date", "unknown"].map(stem));
 
 /**
+ * What a page prints in a field when it does not give the value at all: "Ask
+ * in store", "Call for price", "To be confirmed", a lone dash. The field is
+ * there and the value is not, which is the same as the value being missing.
+ */
+const NOTHING_GIVEN = /^(?:ask(?:\s+(?:in[- ]store|us|staff|at the desk|a member of staff))?|call(?:\s+(?:us|for (?:details|price|availability)))?|contact us(?: for (?:details|price))?|enquire(?: for (?:details|price))?|to be (?:confirmed|announced|advised)|coming soon|not (?:available|stated|given|listed|known|applicable)|n\/?a|none given|varies|see (?:in[- ]store|store|below)|on request|price on (?:application|request)|poa|[-–—]+|\?+)$/iu;
+
+export function givesNothing(value: string): boolean {
+  return NOTHING_GIVEN.test(value.replace(/[.!]+$/u, "").trim());
+}
+
+/**
  * A value that only repeats its own label: "Speaker name" under "Speaker".
  * Nothing of the thing itself is there, whatever the field is called.
  */
@@ -324,6 +335,7 @@ export function judgeAttribute(claim: AttributeClaim, scope: Scope): Finding {
       const value = field.value;
       const unitLabel = claim.form === "measure" && baseUnit(singular(field.label)) === claim.unit && /^\s*\d+(?:\.\d+)?\s*$/u.test(value);
       if (echoesLabel(field.label, value)) return broken(`“${field.label}” reads “${value}”, which only repeats what the field is called`);
+      if (givesNothing(value)) return broken(`“${field.label}” reads “${value}”, which gives no ${claim.attribute}`);
       return impliedForm(claim, value, judgeValue(claim, unitLabel ? `${value} ${field.label}` : value, `${field.label} ${field.entity}`));
     });
     const first = findings[0] ?? open("");
@@ -504,7 +516,12 @@ function disagrees(claim: string, seen: string): { word: string; explicit: boole
 }
 
 /** What a page prints for each state, and what it prints instead when the state does not hold. */
-const SOLD = /\b(?:sold out|out of stock|unavailable|not available|fully booked|booked up|no longer available)\b/iu;
+const SOLD_WORDS = /\b(?:sold out|out of stock|unavailable|not available|fully booked|booked up|no longer available)\b/iu;
+/**
+ * "Sold out: —" or "Sold out: No" is the label of a field that says the
+ * state does NOT hold, so the label alone is never taken for the state.
+ */
+const SOLD = { test: (text: string): boolean => SOLD_WORDS.test(text.replace(/\b(?:sold out|out of stock|unavailable|fully booked)\s*[:?]\s*(?:[-–—]+|no|none|n\/?a|false|not yet)(?![\p{L}\p{N}])/giu, " ")) };
 const STATE_SIGNS: readonly { readonly state: RegExp; readonly yes: (text: string, controls: readonly string[]) => boolean; readonly no: (text: string, controls: readonly string[]) => boolean }[] = [
   { state: /^(?:free|included)\b/iu, yes: (text) => /\b(?:free|included|no charge|complimentary)\b/iu.test(text) && !/\bnot (?:free|included)\b/iu.test(text), no: (text) => quantitiesIn(text).some((one) => one.type === "money" && one.value > 0) },
   { state: /^closed\b/iu, yes: (text) => /\bclosed\b/iu.test(text), no: (text) => quantitiesIn(text).some((one) => one.type === "time") || /\bopen\b/iu.test(text) },

@@ -1,3 +1,8 @@
+import { guardAdapter } from "./safety-guard.js";
+import { diagnose, planRecovery, rationaleFor, type RecoveryCause, type RecoveryMove, type RecoveryView } from "./recovery.js";
+import { checkTargetIsSafe, isIrreversible } from "./actions.js";
+import { coverage, stems } from "./evidence.js";
+import { validateRecoveryChoice, type RecoveryOption } from "./intents.js";
 import { LABELS, SYNONYMS, SYNTHETIC_VALUES, chooseTarget, type ActionPolicy, checkOrigin } from "./actions.js";
 import type { SemanticTarget, ActionResult, BrowserAdapter, CaptureResult } from "./browser-adapter.js";
 import type { AttemptDiagnosticsDraft, AttemptResult, CaseRunner } from "./coordinator.js";
@@ -302,7 +307,10 @@ export function interpretWithDiscovery(
   return null;
 }
 
-export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
+export function createCaseRunner(given: CaseRunnerOptions): CaseRunner {
+  // Every press any runner makes goes through one safety gate, so no fallback
+  // anywhere can press an order, a payment, a booking or a deletion.
+  const options: CaseRunnerOptions = { ...given, adapter: guardAdapter(given.adapter) };
   const byId = new Map(options.requirements.map((requirement) => [requirement.id, requirement]));
   // One rule may lean on a code another rule states; both are in the approved document.
   const documentText = options.requirements.map(requirementText).join(" ");
@@ -331,7 +339,9 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
       // One gate for every screenshot this attempt might take, whatever the
       // verdict turns out to be. Nothing else reaches the adapter's shutter.
       const gate: CaptureGate = {
-        adapter: options.adapter,
+        // A screenshot presses nothing, and its bookkeeping belongs to the
+        // adapter itself, so the gate holds the adapter unwrapped.
+        adapter: given.adapter,
         probe,
         policy: options.policy,
         trust,
@@ -525,20 +535,73 @@ export function createCaseRunner(options: CaseRunnerOptions): CaseRunner {
               : "page",
         ...(accepted === null ? {} : { proposal: accepted }),
         money: caseCurrency(testCase, text),
+        reveal: { pages: new Set<string>(), opened: 0, grew: 0, names: [] },
+        firstSeen: {},
+        sawBusy: { value: false },
+        cameThrough: { value: null },
       };
       if (proposalNote !== null) note(context, proposalNote);
       try {
-        if (strategy.kind === "wait_for_content") await waitForContent(context);
+        // Observe where the pass starts, then make this pass's move before the
+        // ordinary steps run: the move is what makes it a different attempt.
+        // A first pass reads nothing extra: its first reading is kept as it happens.
+        const start = attemptIndex === 0 ? null : await observeWithProbe(context);
+        let stateChange = "";
+        let proposedBy: "rules" | "model" = "rules";
+        let chosen: string = strategy.move ?? strategy.kind;
+        let rationale = strategy.move === undefined || strategy.cause === undefined ? "" : rationaleFor(strategy.move, strategy.cause);
+        learned.via = null;
+        const path = learned.verdictPath;
+        if (strategy.replay === true && path !== undefined) {
+          if (path.via !== null && start !== null) stateChange = await walkAgain(context, learned, path.via);
+        } else if (strategy.kind === "wait_for_content") stateChange = changeBetween(start ?? await observeWithProbe(context), await waitForContent(context), "after waiting");
+        else if (strategy.kind === "relocate" && start !== null) stateChange = await relocate(context, learned, start);
+        else if (strategy.kind === "reacquire") stateChange = "Every control was found again by its role and name from a fresh reading of the page.";
+        else if (strategy.kind === "model_proposal" && start !== null) {
+          const asked = await recoverByModel(context, learned, start);
+          stateChange = asked.change;
+          proposedBy = asked.by;
+          if (asked.chosen !== null) chosen = asked.chosen;
+          if (asked.why !== "") rationale = `${rationale} The model's reason: ${asked.why}`;
+        }
         const result = await carryOut(context, assertion);
+        if (strategy.kind === "reveal_hidden") {
+          stateChange = context.reveal.opened === 0
+            ? "No closed section could be opened safely, so the page read the same as before."
+            : `Opened ${String(context.reveal.opened)} closed ${context.reveal.opened === 1 ? "section" : "sections"} (${context.reveal.names.slice(0, 4).map((name) => `“${name}”`).join(", ")}), and the page showed ${String(context.reveal.grew)} more characters of text.`;
+        }
+        const first = start ?? context.firstSeen.value;
+        const last = probe.observation ?? first;
+        learned.view = {
+          disclosures: Math.max(last === undefined ? 0 : safeDisclosures(last).length, first === undefined ? 0 : safeDisclosures(first).length),
+          places: first === undefined ? 0 : placesOn(first, learned.visited ?? []).length,
+          proposer: options.proposer?.proposeRecovery !== undefined,
+          catalogue: OWN_RUNNERS.has(intent) && intent !== "responsive_layout" || CATALOGUE_RUNNERS.has(intent) && intent !== "field_validation",
+          busy: context.sawBusy.value,
+        };
+        const previous = learned.lastReason;
+        const previousCode = learned.lastCode;
+        if (result.kind === "match" || result.kind === "mismatch") learned.verdictPath = { strategy, via: learned.via ?? null };
         remember(learned, strategy, probe, result);
+        const recovery = attemptIndex === 0 || strategy.cause === undefined || strategy.replay === true
+          ? undefined
+          : {
+            cause: strategy.cause,
+            initialFailure: `${previousCode ?? "UNKNOWN_EXECUTION_ERROR"}: ${previous ?? "the last pass stopped without a reason"}`.slice(0, 300),
+            chosen: chosen.slice(0, 80),
+            rationale: rationale.slice(0, 400),
+            difference: `Not tried before on this case: ${strategy.label}`.slice(0, 300),
+            stateChange: (stateChange === "" ? "Nothing on the page changed as a result of this move." : stateChange).slice(0, 400),
+            proposedBy,
+          };
         const withActions =
           context.trail.length === 0 ? result : { ...result, actions: [...context.trail] };
         // A verdict carries the approach that reached it, so a recovery that
         // worked by doing something different can be told from a repeat.
         const named =
           withActions.kind === "match" || withActions.kind === "mismatch"
-            ? { ...withActions, strategy: strategy.label, interpretation }
-            : { ...withActions, interpretation };
+            ? { ...withActions, strategy: strategy.label, interpretation, ...(recovery === undefined ? {} : { recovery }) }
+            : { ...withActions, interpretation, ...(recovery === undefined ? {} : { recovery }) };
         return await finish(named);
       } catch (error) {
         probe.code = codeForError(error);
@@ -642,6 +705,14 @@ interface Context extends CaseRunnerOptions {
   readonly proposal?: { readonly subject?: string; readonly controls: readonly string[] };
   /** The currency every figure in this case is read, compared and written in. */
   readonly money: MoneyContext;
+  /** What a pass that opens closed sections has opened so far, page by page. */
+  readonly reveal: { readonly pages: Set<string>; opened: number; grew: number; readonly names: string[] };
+  /** The first page this pass read, where it started. */
+  readonly firstSeen: { value?: Observation };
+  /** Whether any page this pass read said it was still loading. */
+  readonly sawBusy: { value: boolean };
+  /** The link a recovery went through to the page this pass works from, so a fresh cart can be reached the same way. */
+  readonly cameThrough: { value: { readonly role: string; readonly name: string } | null };
 }
 
 /**
@@ -683,12 +754,21 @@ export type StrategyKind =
   | "alternative_control"
   | "alternative_extraction"
   | "reinterpret_intent"
+  | "reveal_hidden"
+  | "relocate"
+  | "reacquire"
+  | "model_proposal"
   | "exhausted";
 
 export interface Strategy {
   readonly kind: StrategyKind;
   /** One line for the record, in the words a reader can follow. */
   readonly label: string;
+  /** For a recovery: the cause diagnosed from the last pass, and the move that answers it. */
+  readonly cause?: RecoveryCause;
+  readonly move?: RecoveryMove;
+  /** A confirmation that walks again the path a recovery found, rather than looking for a new one. */
+  readonly replay?: boolean;
 }
 
 /** Case-local state, kept between the passes of one case and nothing wider. */
@@ -709,6 +789,14 @@ export interface CaseMemory {
   learnedAvoid?: boolean;
   /** Why the last pass stopped, in its own words, for the record of a case that gives up. */
   lastReason?: string;
+  /** What the last page offered a recovery to work with. */
+  view?: RecoveryView;
+  /** Pages a relocation already went to, by the name of the link that led there. */
+  visited?: string[];
+  /** The control this pass's move pressed to get where it worked from, if any. */
+  via?: { readonly role: string; readonly name: string } | null;
+  /** The move and the control that led to the last verdict, for its confirmation to walk again. */
+  verdictPath?: { readonly strategy: Strategy; readonly via: { readonly role: string; readonly name: string } | null };
 }
 
 const STRATEGY_LABELS: Readonly<Record<StrategyKind, string>> = {
@@ -721,46 +809,57 @@ const STRATEGY_LABELS: Readonly<Record<StrategyKind, string>> = {
     "The products could not be read the first way, so this pass read the page's own text instead of its structured data.",
   reinterpret_intent:
     "The requirement did not resolve to a step the first time, so this pass read it again before acting.",
+  reveal_hidden:
+    "The evidence was not on the page as first shown, so this pass opened the sections the page holds closed before reading it.",
+  relocate:
+    "The evidence was not on the page the first pass read, so this pass went to another page of the site that fits the rule's words.",
+  reacquire:
+    "The page replaced what the last pass was holding, so this pass found every control again from a fresh reading.",
+  model_proposal:
+    "No rule-based approach was left, so a model was asked to choose one of the safe moves the page offers, which was checked before use.",
   exhausted: "Every approach this run is allowed to take had already been tried on an unchanged page.",
 };
+
+const MOVE_KIND: Readonly<Record<RecoveryMove, StrategyKind>> = {
+  reveal_hidden: "reveal_hidden",
+  relocate: "relocate",
+  wait_for_content: "wait_for_content",
+  alternative_control: "alternative_control",
+  alternative_extraction: "alternative_extraction",
+  reacquire: "reacquire",
+  reinterpret_intent: "reinterpret_intent",
+  model_proposal: "model_proposal",
+};
+
+const NO_VIEW: RecoveryView = { disclosures: 0, places: 0, proposer: false, catalogue: false };
 
 /**
  * The next thing worth trying, chosen from what the last pass actually met.
  * A strategy is never repeated against a page that has not changed, which is
  * what stops a recovery from being the same attempt twice.
  */
+const REPLAYED: ReadonlySet<StrategyKind> = new Set<StrategyKind>(["relocate", "model_proposal", "reveal_hidden"]);
+
 export function chooseStrategy(memory: CaseMemory, attemptIndex: number): Strategy {
   if (attemptIndex === 0) return { kind: "direct", label: STRATEGY_LABELS.direct };
-  const order = strategiesFor(memory.lastCode);
-  for (const kind of order) {
-    // Reaching for another control is only different from the last pass when
-    // the last pass learned which control to reach past.
-    if (kind === "alternative_control" && memory.learnedAvoid === false) continue;
-    if (!memory.tried.includes(STRATEGY_LABELS[kind])) {
-      return { kind, label: STRATEGY_LABELS[kind] };
-    }
+  // A mismatch reached by a recovery's move is confirmed by making the same
+  // move again from a clean state: looking somewhere new would not be a repeat.
+  if (memory.lastOutcome === "mismatch" && memory.verdictPath !== undefined && REPLAYED.has(memory.verdictPath.strategy.kind)) {
+    return { ...memory.verdictPath.strategy, replay: true };
   }
-  return { kind: "exhausted", label: STRATEGY_LABELS.exhausted };
-}
-
-/** Which alternatives answer which kind of stop, best first. */
-function strategiesFor(code: DiagnosticCode | null): readonly StrategyKind[] {
-  switch (code) {
-    case "EMPTY_CATALOGUE":
-      return ["wait_for_content", "alternative_extraction"];
-    case "PRODUCT_NOT_FOUND":
-      return ["alternative_extraction", "wait_for_content"];
-    case "CONTROL_NOT_FOUND":
-    case "INPUT_NOT_FOUND":
-    case "AMBIGUOUS_CONTROL":
-      return ["alternative_control", "wait_for_content"];
-    case "UNSUPPORTED_INTENT":
-      return ["reinterpret_intent"];
-    case "PAGE_LOAD_TIMEOUT":
-      return ["wait_for_content"];
-    default:
-      return ["wait_for_content", "alternative_control"];
-  }
+  const cause = diagnose(memory.lastCode, memory.lastReason);
+  const catalogue = memory.lastCode === "EMPTY_CATALOGUE" || memory.lastCode === "PRODUCT_NOT_FOUND" || (memory.view?.catalogue ?? false);
+  const view: RecoveryView = { ...(memory.view ?? NO_VIEW), catalogue };
+  const tried = new Set(
+    (Object.keys(MOVE_KIND) as RecoveryMove[]).filter((move) => memory.tried.includes(STRATEGY_LABELS[MOVE_KIND[move]])),
+  );
+  // Reaching for another control is only different from the last pass when
+  // the last pass learned which control to reach past.
+  if (memory.learnedAvoid === false) tried.add("alternative_control");
+  const next = planRecovery(cause, view, tried)[0];
+  if (next === undefined) return { kind: "exhausted", label: STRATEGY_LABELS.exhausted };
+  const kind = MOVE_KIND[next];
+  return { kind, label: STRATEGY_LABELS[kind], cause, move: next };
 }
 
 /** A fingerprint of a page: enough to tell "unchanged" from "different". */
@@ -899,6 +998,202 @@ async function waitForContent(context: Context): Promise<Observation> {
     );
   }
   return observeWithProbe(context);
+}
+
+/* ----------------------------------------------------------------------- */
+/* Recovery moves                                                           */
+/* ----------------------------------------------------------------------- */
+
+/** Links that lead away from the site's content, or into an account or a commitment. */
+const NOT_A_PLACE = /\b(?:log ?(?:in|out)|sign ?(?:in|up|out)|register|my account|account|delete|remove|unsubscribe|subscribe|cancel|download|print|add|skip to|privacy|cookies?|terms|accessibility statement|facebook|twitter|instagram|linkedin|youtube|tiktok|x\.com)\b/iu;
+/** Disclosures that open the site's own chrome rather than its content. */
+const CHROME = /\b(?:menu|navigation|nav|cookies?|account|basket|bag|cart|trolley|search|language|currency|country|filters?|sort)\b/iu;
+
+/** The other pages a relocation could go to from here, safest and most distinct first. */
+function placesOn(observation: Observation, visited: readonly string[]): { readonly role: string; readonly name: string }[] {
+  const own = new Set([observation.pageState, ...(observation.headings ?? []).slice(0, 1)].map((name) => name.trim().toLowerCase()));
+  const seen = new Set<string>();
+  return observation.roles
+    .filter((entry) => entry.role === "link" && entry.name.trim() !== "" && entry.name.trim().length <= 60)
+    .filter((entry) => !NOT_A_PLACE.test(entry.name) && !isIrreversible(entry) && checkTargetIsSafe({ role: entry.role, name: entry.name }) === null)
+    .filter((entry) => !visited.includes(entry.name) && !own.has(entry.name.trim().toLowerCase()))
+    .filter((entry) => {
+      const key = entry.name.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 40);
+}
+
+/** Closed sections on this page that can be opened without committing anything. */
+function safeDisclosures(observation: Observation): NonNullable<Observation["disclosures"]> {
+  return (observation.disclosures ?? []).filter(
+    (entry) => entry.kind === "details" || (!CHROME.test(entry.name) && !isIrreversible(entry) && checkTargetIsSafe({ role: entry.role, name: entry.name }) === null),
+  );
+}
+
+/** In a pass that opens closed sections, each page is opened once, the first time it is read. */
+async function revealOn(context: Context, observation: Observation): Promise<Observation> {
+  const key = navIdentity(observation);
+  if (context.reveal.pages.has(key)) return observation;
+  context.reveal.pages.add(key);
+  const closed = safeDisclosures(observation);
+  if (closed.length === 0) return observation;
+  let opened = 0;
+  if (closed.some((entry) => entry.kind === "details") && context.adapter.openDetails !== undefined) {
+    const count = await context.adapter.openDetails();
+    opened += count;
+    if (count > 0) context.reveal.names.push(...closed.filter((entry) => entry.kind === "details").map((entry) => entry.name));
+  }
+  for (const entry of closed.filter((one) => one.kind === "control").slice(0, 6)) {
+    // Opening sections must never eat the steps the check itself needs.
+    if (actionsLeft(context.probe) <= 4) break;
+    context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+    const pressed = await context.adapter.click({ role: entry.role, name: entry.name, nth: 0 });
+    if (pressed.ok) {
+      opened += 1;
+      context.reveal.names.push(entry.name);
+    }
+  }
+  if (opened === 0) return observation;
+  const after = await context.adapter.observe();
+  context.reveal.opened += opened;
+  context.reveal.grew += Math.max(0, after.visibleText.length - observation.visibleText.length);
+  note(context, `Opened ${String(opened)} closed ${opened === 1 ? "section" : "sections"} on “${observation.pageState}” so that what they hold could be read.`);
+  return after;
+}
+
+/** What changed between two readings, in one sentence. */
+function changeBetween(before: Observation, after: Observation, when: string): string {
+  if (before.visibleText === after.visibleText) return `The page read the same ${when}.`;
+  return `The page changed ${when}: ${String(before.visibleText.length)} characters of text became ${String(after.visibleText.length)}.`;
+}
+
+/** Whether a page reached by a relocation holds what the case needs, more than where it started. */
+function fitsNeed(context: Context, start: Observation, seen: Observation, catalogue: boolean): boolean {
+  if (catalogue) {
+    return (seen.cards ?? []).length > 0 || seen.roles.some((entry) => entry.role === "button" && /\badd\b/iu.test(entry.name));
+  }
+  const wanted = stems(`${context.requirement.text}`).filter((word) => word.length >= 4);
+  const there = coverage(wanted, seen.visibleText);
+  return there > coverage(wanted, start.visibleText) && there * wanted.length >= 2;
+}
+
+/**
+ * Goes to another page of the site, the one whose link best fits the rule's
+ * own words, and keeps it only where it holds more of what the case needs than
+ * the page the first pass read. At most three pages are tried, inside the
+ * action budget; one that fits nothing is left, and the pass starts again where
+ * the first one did.
+ */
+async function relocate(context: Context, learned: CaseMemory, start: Observation): Promise<string> {
+  const visited = learned.visited ?? [];
+  learned.visited = visited;
+  const places = placesOn(start, visited);
+  if (places.length === 0) return "No other page of the site was linked from where the pass started.";
+  const catalogue = learned.view?.catalogue === true || learned.lastCode === "EMPTY_CATALOGUE" || learned.lastCode === "PRODUCT_NOT_FOUND";
+  const ranked = await context.rank(context.requirement.text, places, (entry) => entry.name);
+  const tried: string[] = [];
+  for (const { item } of ranked.slice(0, 3)) {
+    if (actionsLeft(context.probe) <= 6) break;
+    visited.push(item.name);
+    tried.push(item.name);
+    context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+    const went = await context.adapter.click({ role: item.role, name: item.name, nth: 0 });
+    if (!went.ok) continue;
+    const seen = (await settled(context)) ?? (await observeWithProbe(context));
+    if (checkOrigin(context.policy, seen.origin) !== null) {
+      await context.adapter.reset();
+      continue;
+    }
+    if (fitsNeed(context, start, seen, catalogue)) {
+      learned.via = { role: item.role, name: item.name };
+      context.cameThrough.value = learned.via;
+      note(context, `Went to “${seen.pageState}” by its link “${item.name}”, which ${catalogue ? "lists products" : "holds more of what the rule names"}, and worked from there.`);
+      return `Moved from “${start.pageState}” to “${seen.pageState}” by the link “${item.name}”; that page ${catalogue ? "lists products, where the first page listed none" : "names more of what the rule is about than the first page did"}.`;
+    }
+    await context.adapter.reset();
+  }
+  return tried.length === 0
+    ? "There were steps left for nothing but the check itself, so no other page was tried."
+    : `Tried ${tried.map((name) => `“${name}”`).join(", ")}; none held more of what the case needs, so the pass began where the first one did.`;
+}
+
+/**
+ * A confirmation's half of a recovery: the control the recovery pressed is
+ * pressed again from a clean start, after the same safety and origin checks,
+ * so the repeat reads the same page the verdict came from.
+ */
+async function walkAgain(context: Context, learned: CaseMemory, via: { readonly role: string; readonly name: string }): Promise<string> {
+  const refused = checkTargetIsSafe({ role: via.role, name: via.name });
+  if (refused !== null) return `“${via.name}” is not pressed again: ${refused.detail}`;
+  context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+  const went = await context.adapter.click({ role: via.role, name: via.name, nth: 0 });
+  if (!went.ok) return `“${via.name}”, which the verdict was reached through, could not be pressed again (${went.detail}).`;
+  const seen = (await settled(context)) ?? (await observeWithProbe(context));
+  if (checkOrigin(context.policy, seen.origin) !== null) {
+    await context.adapter.reset();
+    return `“${via.name}” now leaves the site, so the repeat began where the first pass did.`;
+  }
+  learned.via = via;
+  context.cameThrough.value = via;
+  note(context, `Pressed “${via.name}” again, the way the verdict being confirmed was reached, and worked from “${seen.pageState}”.`);
+  return `Walked again through “${via.name}” to “${seen.pageState}”.`;
+}
+
+/**
+ * The last recovery: a model is shown the requirement, why the last pass
+ * stopped, the page's headings and a list of moves the engine has already
+ * checked as safe, and may choose one of them by its id. Nothing else it says
+ * is used. Without a model, or with an answer that is not one of the ids, the
+ * pass runs on the rules alone.
+ */
+async function recoverByModel(context: Context, learned: CaseMemory, start: Observation): Promise<{ readonly change: string; readonly by: "rules" | "model"; readonly chosen: string | null; readonly why: string }> {
+  const proposer = context.proposer;
+  if (proposer?.proposeRecovery === undefined || context.probe.ownership !== "owned") return { change: "No model could be asked, so the pass ran on the rules alone.", by: "rules", chosen: null, why: "" };
+  const places = placesOn(start, learned.visited ?? []);
+  const ranked = places.length === 0 ? [] : (await context.rank(context.requirement.text, places, (entry) => entry.name)).slice(0, 8).map((entry) => entry.item);
+  const options: RecoveryOption[] = [
+    ...ranked.map((entry, at) => ({ id: `link-${String(at + 1)}`, move: "open_link" as const, name: entry.name, role: entry.role })),
+    ...safeDisclosures(start).filter((entry) => entry.kind === "control").slice(0, 6).map((entry, at) => ({ id: `section-${String(at + 1)}`, move: "open_section" as const, name: entry.name, role: entry.role })),
+    { id: "wait", move: "wait", name: "", role: "" },
+  ];
+  const request = {
+    requirement: context.requirement.text.slice(0, 400),
+    expected: context.requirement.expected.slice(0, 400),
+    stoppedBecause: (learned.lastReason ?? "").slice(0, 300),
+    headings: (start.headings ?? []).slice(0, 10),
+    options,
+  };
+  const left = context.gate.deadline - (context.now ?? Date.now)();
+  if (left <= PROPOSAL_TIMEOUT_MS / 4) return { change: "Too little time was left to ask a model, so the pass ran on the rules alone.", by: "rules", chosen: null, why: "" };
+  let answer: unknown = null;
+  try {
+    answer = await withTimeout(proposer.proposeRecovery(request), Math.min(PROPOSAL_TIMEOUT_MS, left));
+  } catch {
+    answer = null;
+  }
+  const verdict = validateRecoveryChoice(answer, request);
+  if (!verdict.accepted) {
+    note(context, verdict.reason);
+    return { change: `${verdict.reason} The pass ran on the rules alone.`, by: "rules", chosen: null, why: "" };
+  }
+  const { option } = verdict;
+  if (option.move === "wait") return { change: changeBetween(start, await waitForContent(context), "after the wait the model chose"), by: "model", chosen: "model: wait", why: verdict.why };
+  context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+  if (option.move === "open_link") (learned.visited ??= []).push(option.name);
+  const pressed = await context.adapter.click({ role: option.role, name: option.name, nth: 0 });
+  if (!pressed.ok) return { change: `The model chose “${option.name}”, but it could not be pressed (${pressed.detail}).`, by: "model", chosen: `model: ${option.move}`, why: verdict.why };
+  const seen = (await settled(context)) ?? (await observeWithProbe(context));
+  if (checkOrigin(context.policy, seen.origin) !== null) {
+    await context.adapter.reset();
+    return { change: `The model chose “${option.name}”, which left the site, so the pass went back to where it started.`, by: "model", chosen: `model: ${option.move}`, why: verdict.why };
+  }
+  learned.via = { role: option.role, name: option.name };
+  if (option.move === "open_link") context.cameThrough.value = learned.via;
+  note(context, `A model chose “${option.name}” from the safe moves ShipCheck offered; it was pressed, and the check carried on from there.`);
+  return { change: `${option.move === "open_link" ? "Moved" : "Opened a section"}: ${changeBetween(start, seen, `after “${option.name}” was pressed`)}`, by: "model", chosen: `model: ${option.move}`, why: verdict.why };
 }
 
 /**
@@ -1148,7 +1443,10 @@ function navIdentity(observation: Observation): string {
 }
 
 async function observeWithProbe(context: Context): Promise<Observation> {
-  const observation = await context.adapter.observe();
+  let observation = await context.adapter.observe();
+  if (context.strategy.kind === "reveal_hidden") observation = await revealOn(context, observation);
+  context.firstSeen.value ??= observation;
+  if (observation.busy === true || /\b(?:loading|please wait|fetching)\b/iu.test(observation.visibleText.slice(0, 4000))) context.sawBusy.value = true;
   takeOwnership(context.probe, context.policy, observation);
   // Feed the run's discovery map, but ONLY from a page this attempt owns — an
   // approved page in the current context. A sign-in, a payment or an off-origin
@@ -3189,6 +3487,30 @@ export function cartPlanFor(items: readonly CatalogueItem[], target: Paise, maxQ
  * Returns the verified subtotal, or an unchecked result naming what was asked
  * for and what the shop actually showed. It never settles for a near miss.
  */
+const CART_LINK = /\b(?:basket|bag|cart|trolley)\b/iu;
+const NOT_CART = /\b(?:add|remove|empty|clear|delete|checkout|pay)\b/iu;
+
+/**
+ * The page where the cart's figures are shown. Many shops show the subtotal on
+ * the cart's own page, not beside the products, so where this page shows none
+ * the link or button that opens the cart is followed, once. It is found by
+ * its own name ("Basket (2)", "Your bag", "View cart") and passes the safety
+ * gate like any other press; nothing is chosen for standing nearby.
+ */
+async function cartObservation(context: Context): Promise<Observation> {
+  const here = await observeWithProbe(context);
+  if (labelledMoney(context, here.visibleText, LABELS.subtotal) !== null) return here;
+  const opener = here.roles.find((entry) => (entry.role === "link" || entry.role === "button") && CART_LINK.test(entry.name) && !NOT_CART.test(entry.name) && entry.name.length <= 40);
+  if (opener === undefined || outOfActions(context) !== null) return here;
+  context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+  const went = await context.adapter.click({ role: opener.role, name: opener.name, nth: 0 });
+  if (!went.ok) return here;
+  const there = (await settled(context)) ?? (await observeWithProbe(context));
+  if (checkOrigin(context.policy, there.origin) !== null) return here;
+  note(context, `The subtotal is not shown beside the products, so the cart was opened with “${opener.name}”.`);
+  return there;
+}
+
 async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subtotal: Paise } | AttemptResult> {
   const { observation: start, reading } = await observeCatalogue(context, extractionPreference(context));
   // The approved figure, in the currency the document wrote it in. The page's
@@ -3261,6 +3583,10 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
           if (more !== null) return more;
           const now = await observeWithProbe(context);
           const after_ = labelledMoney(context, now.visibleText, LABELS.subtotal);
+          // A cart kept on its own page shows no subtotal beside the products:
+          // the copies are then counted once, at the end, where the subtotal
+          // read from the cart must equal the figure the case asks for.
+          if (before === null && after_ === null) continue;
           if (before === null || after_ === null || after_ !== before + line.unitPrice.amount) {
             return {
               kind: "interaction_failed",
@@ -3285,7 +3611,7 @@ async function buildCartTo(context: Context, target: CaseTarget): Promise<{ subt
     }
   }
 
-  const after = await observeWithProbe(context);
+  const after = await cartObservation(context);
   const subtotal = labelledMoney(context, after.visibleText, LABELS.subtotal);
   if (subtotal === null) {
     return { kind: "interaction_failed", reason: "The cart showed no subtotal, so the setup could not be verified." };
@@ -3327,7 +3653,7 @@ async function runCouponCap(context: Context): Promise<AttemptResult> {
     const start = await observeWithProbe(context);
     const added = await addProduct(context, start, (price) => meetsThreshold(price, rule.threshold, rule.operator));
     if (added !== null) return added;
-    const afterAdd = await observeWithProbe(context);
+    const afterAdd = await cartObservation(context);
     const read = labelledMoney(context, afterAdd.visibleText, LABELS.subtotal);
     if (read === null) {
       return { kind: "interaction_failed", reason: "No subtotal was visible after adding a product." };
@@ -3374,6 +3700,12 @@ async function runCappedCouponBothSides(context: Context, rule: CouponRule): Pro
   const shut = await unaddableNames(context, start);
   const items = catalogueItems(start, extractionPreference(context), context.money.currency).filter((item) => item.price > 0 && !shut.has(item.name));
   const below = items.find((item) => qualifies(item.price) && item.price < bindsAt);
+  if (items.length === 0) {
+    // No product at all is a page without the catalogue, not a catalogue
+    // without a fitting product: another page of the site may hold it.
+    markFailure(context, "EMPTY_CATALOGUE", { stage: "case_setup" });
+    return { kind: "interaction_failed", reason: `No products could be read from this page, so no cart could be built to check ${rule.code}.` };
+  }
   if (below === undefined) {
     markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "case_setup" });
     return {
@@ -3420,7 +3752,17 @@ async function runCappedCouponBothSides(context: Context, rule: CouponRule): Pro
   }
   await context.adapter.forget?.(context.origin);
   await context.adapter.open(context.origin, context.testCase.viewport);
-  const fresh = await observeWithProbe(context);
+  let fresh = await observeWithProbe(context);
+  const through = context.cameThrough.value;
+  if (through !== null && outOfActions(context) === null) {
+    // The products were reached through another page; the fresh cart is filled the same way.
+    context.probe.actionsTaken = (context.probe.actionsTaken ?? 0) + 1;
+    const went = await context.adapter.click({ role: through.role, name: through.name, nth: 0 });
+    if (went.ok) {
+      const there = (await settled(context)) ?? (await observeWithProbe(context));
+      if (checkOrigin(context.policy, there.origin) === null) fresh = there;
+    }
+  }
   const kept = labelledMoney(context, fresh.visibleText, LABELS.subtotal);
   if (kept !== null && kept > 0) {
     return {
@@ -3614,8 +3956,10 @@ async function runDeliveryCharge(context: Context): Promise<AttemptResult> {
     const start = await observeWithProbe(context);
     const added = await addProduct(context, start, () => true);
     if (added !== null) return added;
-    const read = labelledMoney(context, (await observeWithProbe(context)).visibleText, LABELS.subtotal);
+    const read = labelledMoney(context, (await cartObservation(context)).visibleText, LABELS.subtotal);
     if (read === null) return { kind: "interaction_failed", reason: "No subtotal was visible." };
+    // A delivery charge is a fact about a cart with something in it.
+    if (read === 0) return { kind: "interaction_failed", reason: "The cart was still empty after the product was added, so no delivery charge could be judged." };
     subtotal = read;
   }
 
@@ -3790,8 +4134,18 @@ async function runDuplicateLine(context: Context): Promise<AttemptResult> {
     if (added !== null) return added;
   }
 
-  const after = await observeWithProbe(context);
-  const lines = countOccurrences(after.visibleText, name) - baseline;
+  // Lines are counted where the cart is shown. A page that shows no cart
+  // beside the products has only a message saying the product was added,
+  // and a message is not a cart line, so the cart's own page is opened.
+  const here = await observeWithProbe(context);
+  const inline = labelledMoney(context, here.visibleText, LABELS.subtotal) !== null;
+  const after = inline ? here : await cartObservation(context);
+  const opened = !inline && after.origin !== here.origin;
+  if (!inline && !opened) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: "No cart could be seen after the product was added twice, so its lines were not counted." };
+  }
+  const lines = opened ? countOccurrences(after.visibleText, name) : countOccurrences(after.visibleText, name) - baseline;
   return compare(
     context,
     `one cart line for “${name}” after adding it twice`,
@@ -4007,21 +4361,31 @@ async function addProduct(
     };
   }
 
+  // A control is pressed to add a product only on evidence that it adds one
+  // (its own name says so) and only for a product that was identified. Being
+  // the best of a poor set of matches is not evidence: on a page with no
+  // products, "Accept cookies" can rank first against "add to cart".
+  if (item === undefined) {
+    markFailure(context, items.length === 0 ? "EMPTY_CATALOGUE" : "PRODUCT_NOT_FOUND");
+    return { kind: "interaction_failed", reason: items.length === 0 ? "No products could be read from this page, so nothing was added." : "No listed product that this case needs could be matched to its own add control, so nothing was pressed." };
+  }
+  if (!ADDS.test(chosen.target.name ?? "")) {
+    markFailure(context, "CONTROL_NOT_FOUND");
+    return { kind: "interaction_failed", reason: `“${chosen.target.name ?? ""}” does not say it adds anything to a cart, so it was not pressed.` };
+  }
   const result = await context.adapter.click({ ...chosen.target, nth });
   const failure = resultToFailure(context, result);
-  if (failure === null) {
-    note(
-      context,
-      item === undefined
-        ? `Press “${chosen.target.name}” on the first product.`
-        : `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`,
-    );
-  }
+  if (failure === null) note(context, `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`);
   return failure;
 }
 
+/** Words a control uses when it puts a product in a cart. */
+const ADDS = /\b(?:add|adds|basket|bag|cart|trolley|order|reserve|pick)\b|\+/iu;
+
 async function applyCoupon(context: Context, code: string): Promise<AttemptResult | null> {
   const used: { field?: SemanticTarget } = {};
+  // A code is entered in the cart: where the products page shows no cart, the cart is opened first.
+  await cartObservation(context);
   const typed = await fillByMeaning(context, "coupon code", code, used);
   if (typed !== null) return typed;
   return sendCode(context, code, used.field);

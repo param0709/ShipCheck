@@ -44,6 +44,8 @@ export type AttemptResult =
       strategy?: string;
       /** How the requirement was interpreted into this action. */
       interpretation?: Interpretation;
+      /** For a recovery pass: what was diagnosed, chosen and observed. */
+      recovery?: AttemptDiagnostic["recovery"];
     }
   | {
       kind: "mismatch";
@@ -54,6 +56,8 @@ export type AttemptResult =
       actions?: readonly string[];
       strategy?: string;
       interpretation?: Interpretation;
+      /** For a recovery pass: what was diagnosed, chosen and observed. */
+      recovery?: AttemptDiagnostic["recovery"];
     }
   | {
       kind: "interaction_failed";
@@ -61,6 +65,8 @@ export type AttemptResult =
       actions?: readonly string[];
       diagnostics?: AttemptDiagnosticsDraft;
       interpretation?: Interpretation;
+      /** For a recovery pass: what was diagnosed, chosen and observed. */
+      recovery?: AttemptDiagnostic["recovery"];
     }
   | {
       kind: "blocked";
@@ -68,6 +74,8 @@ export type AttemptResult =
       actions?: readonly string[];
       diagnostics?: AttemptDiagnosticsDraft;
       interpretation?: Interpretation;
+      /** For a recovery pass: what was diagnosed, chosen and observed. */
+      recovery?: AttemptDiagnostic["recovery"];
     };
 
 /** How an attempt was reached, and what was actually done differently. */
@@ -116,6 +124,7 @@ function attemptRecord(
     ...(draft?.evidenceUnavailableReason === undefined
       ? {}
       : { evidenceUnavailableReason: draft.evidenceUnavailableReason }),
+    ...(result?.recovery === undefined || kind !== "recovery" ? {} : { recovery: redactStructured(result.recovery) }),
   };
 }
 
@@ -223,6 +232,7 @@ function leanAttempt(entry: AttemptDiagnostic): AttemptDiagnostic {
     ...(entry.stage === undefined ? {} : { stage: entry.stage }),
     ...(entry.explanation === undefined ? {} : { explanation: entry.explanation }),
     ...(entry.durationMs === undefined ? {} : { durationMs: entry.durationMs }),
+    ...(entry.recovery === undefined ? {} : { recovery: entry.recovery }),
   };
 }
 

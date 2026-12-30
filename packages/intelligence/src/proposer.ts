@@ -1,6 +1,6 @@
-import type { Intent, IntentProposer, ProposalRequest } from "@shipcheck/core";
+import type { Intent, IntentProposer, ProposalRequest, RecoveryRequest } from "@shipcheck/core";
 
-import { PROPOSAL_INSTRUCTION } from "./ai-contract.js";
+import { PROPOSAL_INSTRUCTION, RECOVERY_INSTRUCTION } from "./ai-contract.js";
 
 /**
  * The production intent proposer.
@@ -31,6 +31,8 @@ export type ProposalReply =
 
 export interface ProposalCall {
   readonly instruction: string;
+  /** What is being asked: the capability for a requirement, or the next recovery move. */
+  readonly purpose?: "intent" | "recovery";
   readonly request: ProposalRequest;
   /** The whole prompt, already assembled, for a transport that wants text. */
   readonly prompt: string;
@@ -67,6 +69,26 @@ export function buildProposalPrompt(request: ProposalRequest): string {
   ].join("\n");
 }
 
+/** The recovery question, held to names, headings and the engine's own list of moves. */
+export function buildRecoveryPrompt(request: RecoveryRequest): string {
+  const moves = request.options.slice(0, 16).map((option) =>
+    option.move === "wait"
+      ? `- ${option.id}: wait for the page to finish showing its content`
+      : `- ${option.id}: ${option.move === "open_link" ? "open the link" : "open the closed section"} “${option.name.slice(0, 80)}”`,
+  );
+  return [
+    "=== REQUIREMENT ===",
+    request.requirement.slice(0, 400),
+    request.expected.slice(0, 400),
+    "=== WHY THE LAST ATTEMPT STOPPED ===",
+    request.stoppedBecause.slice(0, 300),
+    "=== HEADINGS ON THE PAGE ===",
+    request.headings.slice(0, 10).map((name) => `- ${name.slice(0, 120)}`).join("\n") || "(none)",
+    "=== SAFE MOVES (choose one id) ===",
+    moves.join("\n"),
+  ].join("\n");
+}
+
 /**
  * Reads a model's answer as JSON, allowing for the two things models do even
  * when told not to: wrap the object in a code fence, or put a sentence either
@@ -92,7 +114,40 @@ export function readProposalText(text: string): unknown {
  */
 export function createIntentProposer(options: ProposerOptions): IntentProposer {
   const timeoutMs = Math.max(500, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const ask = async (call: ProposalCall): Promise<unknown> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, timeoutMs);
+    try {
+      const reply = await options.transport.ask(call, controller.signal);
+      if (reply.kind === "unavailable") {
+        options.onOutcome?.({ ok: false, reason: reply.reason });
+        return null;
+      }
+      const parsed = readProposalText(reply.text);
+      options.onOutcome?.({ ok: parsed !== null, ...(parsed === null ? { reason: "The provider's answer was not a structured proposal." } : {}) });
+      return parsed;
+    } catch (error) {
+      options.onOutcome?.({ ok: false, reason: error instanceof Error && error.name === "AbortError" ? "The provider did not answer in time." : "The provider could not be reached." });
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   return {
+    async proposeRecovery(request: RecoveryRequest): Promise<unknown> {
+      // The transport carries an intent-shaped request for the endpoints that
+      // log it; only names, headings and the move list travel.
+      const shaped: ProposalRequest = {
+        requirement: request.requirement,
+        expected: request.expected,
+        controls: request.options.filter((option) => option.name !== "").map((option) => option.name),
+        headings: request.headings,
+        permitted: [],
+      };
+      return ask({ instruction: RECOVERY_INSTRUCTION, purpose: "recovery", request: shaped, prompt: buildRecoveryPrompt(request) });
+    },
     async propose(request: ProposalRequest): Promise<unknown> {
       const controller = new AbortController();
       const timer = setTimeout(() => {
@@ -147,6 +202,9 @@ export function createHttpProposalTransport(
 ): ProposalTransport {
   return {
     async ask(call, signal): Promise<ProposalReply> {
+      // The deployment's endpoint answers the capability question only, with
+      // its own instruction; a recovery question is not sent there at all.
+      if (call.purpose === "recovery") return { kind: "unavailable", reason: "This deployment's planning endpoint does not answer recovery questions." };
       const response = await fetchImpl(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json", ...(options.headers?.() ?? {}) },

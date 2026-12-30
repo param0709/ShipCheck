@@ -712,6 +712,52 @@ export interface ProposalRequest {
 export interface IntentProposer {
   /** Answers with whatever the provider returned, parsed as JSON or not. */
   propose(request: ProposalRequest): Promise<unknown>;
+  /**
+   * Asked only when every rule-based recovery is spent: which ONE of the safe
+   * moves the engine listed should be tried next. Optional; a proposer without
+   * it leaves recovery deterministic.
+   */
+  proposeRecovery?(request: RecoveryRequest): Promise<unknown>;
+}
+
+/** One safe move the engine found on the page, already checked against the safety gate. */
+export interface RecoveryOption {
+  readonly id: string;
+  readonly move: "open_link" | "open_section" | "wait";
+  /** The control's accessible name, exactly as the page gives it. Empty for a wait. */
+  readonly name: string;
+  readonly role: string;
+}
+
+/** What a model is told when it is asked to choose a recovery: names and headings, never page text. */
+export interface RecoveryRequest {
+  readonly requirement: string;
+  readonly expected: string;
+  /** Why the last pass stopped, in the engine's own words. */
+  readonly stoppedBecause: string;
+  readonly headings: readonly string[];
+  readonly options: readonly RecoveryOption[];
+}
+
+/**
+ * A model's recovery answer is accepted only as the id of one option the
+ * engine itself listed. It cannot name a control, a page or a value of its
+ * own, cannot widen what is safe, and says nothing about the verdict.
+ */
+export function validateRecoveryChoice(
+  answer: unknown,
+  request: RecoveryRequest,
+): { readonly accepted: true; readonly option: RecoveryOption; readonly why: string } | { readonly accepted: false; readonly reason: string } {
+  if (typeof answer !== "object" || answer === null) return { accepted: false, reason: "The model gave no structured answer, so no move was taken on its word." };
+  const record = answer as Record<string, unknown>;
+  const choice = typeof record["choice"] === "string" ? record["choice"].trim() : "";
+  const option = request.options.find((entry) => entry.id === choice);
+  if (option === undefined) return { accepted: false, reason: `The model chose “${choice.slice(0, 40)}”, which is not one of the moves offered, so it was ignored.` };
+  if (option.move !== "wait" && checkTargetIsSafe({ role: option.role, name: option.name }) !== null) {
+    return { accepted: false, reason: `“${option.name}” is a control ShipCheck never touches, so the choice was ignored.` };
+  }
+  const why = typeof record["why"] === "string" ? record["why"].replace(/\s+/gu, " ").trim().slice(0, 200) : "";
+  return { accepted: true, option, why };
 }
 
 /** The request for a page, holding it to names and headings alone. */

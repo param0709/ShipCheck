@@ -342,7 +342,17 @@ async function travel(hands: Hands, name: string, from: Reading): Promise<Step<R
     if (stopped(next)) return next;
     // The site's own menu calls the page we already stand on by this name.
     if (here.facts.menu.includes(control.name) && control.role === "link" && nameFit(name, control.name) >= 2 && imprint(here) === imprint(next) && !isErrorPage(next)) return next;
-    if (isPage(next, name) || (!samePage(here, next) && !isErrorPage(next) && nameFit(name, control.name) >= 2 && coverage(stems(name), headingsOf(next)) > 0)) return next;
+    if (isPage(next, name)) return next;
+    if (!samePage(here, next) && !isErrorPage(next) && nameFit(name, control.name) >= 2 && coverage(stems(name), headingsOf(next)) > 0) {
+      // A page that names part of it ("Tariffs" for "the EV Night tariff page")
+      // may be the list the page is reached from: where that page links to
+      // something that names more of it, the journey goes on there.
+      const closer = controlNamed(next, name, undefined, tried);
+      if (closer === null || nameFit(name, closer.name) <= nameFit(name, control.name) || CHANGES.test(closer.name)) return next;
+      stood.add(whereIs(next));
+      here = next;
+      continue;
+    }
     // A tab or a panel on the same page: what it opened has to carry the name.
     if (samePage(here, next) && (next.seen.headings ?? []).some((heading) => !(here.seen.headings ?? []).includes(heading) && coverage(stems(name), heading) === 1)) return next;
     // An error page, or a page this journey already stood on, is a dead end:
@@ -1061,7 +1071,12 @@ async function conclude(hands: Hands, assertion: Assertion, claims: readonly Cla
   if (certain.length > 0) return hands.verdict(expected, certain.map((one) => one.saw).join("; "), false, ground.reading.seen);
   const unsure = findings.filter((one) => one.state !== "met");
   if (unsure.length > 0) {
-    return hands.stop("TEST_DATA_UNAVAILABLE", `The page was read, but it does not show enough to say whether this holds: ${unsure.map((one) => (one.missing === true ? `${one.saw}, and the document does not say which page it should be on` : one.saw)).join("; ")}.`, true);
+    // Evidence that was simply not found may be on another page, or in a
+    // section the page holds closed, so a different pass may still find it.
+    // Evidence that was found but could not be bound will read the same way
+    // however often it is read, so that stop is final.
+    const absent = unsure.some((one) => one.missing === true || one.state === "broken");
+    return hands.stop("TEST_DATA_UNAVAILABLE", `The page was read, but it does not show enough to say whether this holds: ${unsure.map((one) => (one.missing === true ? `${one.saw}, and the document does not say which page it should be on` : one.saw)).join("; ")}.`, !absent);
   }
   if (assertion.unresolved.length > 0) {
     return hands.stop("TEST_DATA_UNAVAILABLE", `Part of this requirement was checked and held (${findings.map((one) => one.saw).join("; ")}), but this part of it could not be turned into a check, so it is not reported as passed: “${assertion.unresolved.join("” and “")}”.`, true);
@@ -1901,8 +1916,10 @@ export async function runAssertion(hands: Hands, assertion: Assertion): Promise<
       // own page. A value the summary leaves out is not missing from the site
       // while the entry can still be opened, so it is opened and judged there.
       const summary = claims.map((claim) => judge(claim, again(here)));
-      const lacking = claims.find((claim, at) => claim.kind === "attribute" && claim.entity !== null && claim.every === null && !claim.absent && summary[at]?.state === "broken" && summary[at]?.missing === true);
-      const entity = lacking?.kind === "attribute" ? lacking.entity : null;
+      // A statement about one entry ("the EV Night tariff page says …") is
+      // looked for on that entry's own page too, never only on the list.
+      const lacking = claims.find((claim, at) => (claim.kind === "attribute" && claim.entity !== null && claim.every === null && !claim.absent || claim.kind === "statement" && claim.entity !== null) && summary[at]?.state === "broken" && summary[at]?.missing === true);
+      const entity = lacking?.kind === "attribute" || lacking?.kind === "statement" ? lacking.entity : null;
       const entry = entity === null ? undefined : here.facts.items.filter(isEntry).find((item) => sameName(entity, item.title));
       if (entity !== null && entry !== undefined && openerOf(entry) !== null) {
         const opened = await openThing(hands, entity, false, here);

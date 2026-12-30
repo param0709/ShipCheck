@@ -607,6 +607,16 @@ export class PlaywrightAdapter implements BrowserAdapter {
         .filter((name) => name !== "")
         .slice(0, 30);
 
+      const disclosures = [
+        ...[...document.querySelectorAll<HTMLElement>("[aria-expanded='false'], [role='tab'][aria-selected='false']")]
+          .filter(seen)
+          .map((element) => ({ role: roleOf(element), name: capped(nameOf(element)), kind: "control" as const })),
+        ...[...document.querySelectorAll<HTMLElement>("details:not([open]) > summary")]
+          .filter(seen)
+          .map((element) => ({ role: "summary", name: capped(element.innerText ?? ""), kind: "details" as const })),
+      ]
+        .filter((entry) => entry.name !== "")
+        .slice(0, 30);
 
       // Groups of repeated siblings: a result list, a catalogue, a set of
       // cards. These are the items a search or a filter has to be judged on.
@@ -643,6 +653,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
         headings,
         messages,
         disabledControls,
+        disclosures,
         text: document.body.innerText,
         title: document.title,
         roles: visible
@@ -684,6 +695,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       headings: snapshot.headings,
       messages: snapshot.messages,
       disabledControls: snapshot.disabledControls,
+      disclosures: snapshot.disclosures,
       repeatedGroups: snapshot.repeatedGroups,
       facts,
     };
@@ -841,6 +853,16 @@ export class PlaywrightAdapter implements BrowserAdapter {
       return { ok: false, refusal: "out_of_scope_origin", detail: landed.detail };
     }
     return { ok: true, observation: await this.observe() };
+  }
+
+  async openDetails(): Promise<number> {
+    return this.page
+      .evaluate(() => {
+        const closed = [...document.querySelectorAll("details:not([open])")];
+        for (const block of closed) (block as HTMLDetailsElement).open = true;
+        return closed.length;
+      })
+      .catch(() => 0);
   }
 
   async selectOption(target: SemanticTarget, value: string): Promise<ActionResult> {

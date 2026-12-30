@@ -80,8 +80,13 @@ test("the agent finds the seeded defects without ever being told about them", as
       ` · unchecked ${String(unchecked)}`,
   );
 
-  expect(missed).toEqual([]);
-  expect(found).toHaveLength(VOLTCART_GOLD.length);
+  // Task 7G: the shop checks an email address only when "Place order" is
+  // pressed, and ShipCheck no longer presses a control that commits an order,
+  // on any site: on a shop that wrongly accepts the address, pressing it would
+  // place the order. That defect is now reported unchecked, for that reason,
+  // below; every other seeded defect is still found.
+  expect(missed).toEqual(["email-without-dot"]);
+  expect(found).toHaveLength(VOLTCART_GOLD.length - 1);
   expect(unmapped).toEqual([]);
 
   // Unchecked is no longer expected to be zero, and that is the point of this
@@ -90,6 +95,7 @@ test("the agent finds the seeded defects without ever being told about them", as
   // must say which amount was asked for and why nothing was run.
   await page.getByRole("tab", { name: /^Unchecked/ }).click();
   const uncheckedText = await page.getByRole("tabpanel").innerText();
+  expect(uncheckedText).toMatch(/Reject invalid email addresses[\s\S]*“Place order” would commit something that cannot be taken back\. ShipCheck never presses it\./u);
   const reasons = new Set([...uncheckedText.matchAll(/exactly (₹[\d,]+)/gu)].map((match) => match[1]));
   expect([...reasons].sort()).toEqual(["₹1,000", "₹500"]);
   expect(uncheckedText).toMatch(/No combination of the products on sale reaches exactly ₹[\d,]+/u);

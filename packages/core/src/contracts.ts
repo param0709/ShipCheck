@@ -242,6 +242,12 @@ export const observationSchema = z.object({
   /** Controls the page shows as disabled, by accessible name. */
   disabledControls: z.array(z.string().max(200)).max(60).optional(),
   /**
+   * Controls that show content the page is holding back: a collapsed section
+   * (aria-expanded false), an unselected tab, a closed details block. Pressing
+   * one changes what is shown and commits nothing.
+   */
+  disclosures: z.array(z.object({ role: z.string().max(40), name: z.string().max(200), kind: z.enum(["control", "details"]) })).max(30).optional(),
+  /**
    * Groups of repeated siblings the page shows: a result list, a catalogue, a
    * set of cards. A search or a filter is judged against these items, so that
    * a verdict rests on the list itself rather than on the page's whole text,
@@ -363,6 +369,23 @@ export const attemptDiagnosticSchema = z.object({
   evidenceRef: z.string().optional(),
   evidenceUnavailableReason: z.string().max(300).optional(),
   page: pageDiagnosticsSchema.optional(),
+  /**
+   * For a recovery pass: why the pass before it stopped, what was chosen in
+   * its place and why, how it differs from everything already tried, and what
+   * the page did when it was tried. Written from what was observed, never
+   * from what was hoped.
+   */
+  recovery: z
+    .object({
+      cause: z.enum(["content_absent", "control_absent", "ambiguous", "not_settled", "stale", "data_unusable", "unsupported", "unknown"]),
+      initialFailure: z.string().max(300),
+      chosen: z.string().max(80),
+      rationale: z.string().max(400),
+      difference: z.string().max(300),
+      stateChange: z.string().max(400),
+      proposedBy: z.enum(["rules", "model"]),
+    })
+    .optional(),
 });
 
 /** Everything known about why one case ended without a verdict. */

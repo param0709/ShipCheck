@@ -47,6 +47,12 @@ export interface BrowserAdapter {
   leave?(target: SemanticTarget): Promise<ActionResult>;
   /** Presses Enter in a search field, for a search with no button. Optional. */
   enter?(target: SemanticTarget): Promise<ActionResult>;
+  /**
+   * Opens every closed details block on the page, which shows what it holds and
+   * sends nothing. Returns how many were opened. Optional: an adapter without
+   * it leaves such blocks to be pressed like any other disclosure.
+   */
+  openDetails?(): Promise<number>;
   reset(): Promise<void>;
   close(): Promise<void>;
 }

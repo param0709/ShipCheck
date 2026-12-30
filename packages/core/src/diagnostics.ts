@@ -270,7 +270,8 @@ export const CODE_SUMMARIES: Readonly<Record<DiagnosticCode, string>> = {
   AMBIGUOUS_CONTROL: "Two controls were equally plausible, and ShipCheck never guesses between them.",
   TEST_DATA_UNAVAILABLE: "The document does not state a figure this check depends on.",
   PAGE_LOAD_TIMEOUT: "The page did not settle in time.",
-  NAVIGATION_BLOCKED: "The step would have left the approved origin, so it was stopped.",
+  NAVIGATION_BLOCKED:
+    "The step would have left the approved origin, or pressed a control that commits something that cannot be taken back, so it was stopped.",
   AUTHENTICATION_REQUIRED: "The step reached a sign-in or credential prompt, which ShipCheck never fills.",
   EXECUTION_TIMEOUT: "The time limit for this case ran out before it reached a verdict.",
   CART_TARGET_UNREACHABLE:
@@ -291,7 +292,8 @@ export const CODE_NEXT_STEPS: Readonly<Record<DiagnosticCode, string>> = {
   AMBIGUOUS_CONTROL: "Give the two controls different accessible names, then run the case again.",
   TEST_DATA_UNAVAILABLE: "Add the missing figure to the document and re-approve the plan.",
   PAGE_LOAD_TIMEOUT: "Try a page that finishes loading faster, or run the case again when the site is quiet.",
-  NAVIGATION_BLOCKED: "Approve the origin the step needed, or keep the journey inside one origin.",
+  NAVIGATION_BLOCKED:
+    "If the step left the site, approve the origin it needed or keep the journey inside one origin. If it would have placed an order, paid, booked, signed up or deleted something, check it by hand on a test copy of the site: ShipCheck never takes that step.",
   AUTHENTICATION_REQUIRED: "Test a page that does not require signing in.",
   EXECUTION_TIMEOUT: "Reduce the number of approved cases, or test a faster page.",
   CART_TARGET_UNREACHABLE:
@@ -429,7 +431,7 @@ const OWNERSHIP_REASONS: Readonly<Record<Exclude<PageOwnership, "owned">, string
   left_origin:
     "The step left the approved origin, so no screenshot was taken: the page on screen was not the one under test.",
   unsafe_context:
-    "The step reached a sign-in or payment context, which ShipCheck never photographs.",
+    "The step reached a sign-in, payment or other irreversible step, which ShipCheck never photographs.",
   browser_gone: "The browser was no longer open, so no screenshot could be taken.",
   cancelled: "The run was cancelled, so no screenshot was taken.",
 };

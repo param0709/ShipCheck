@@ -618,12 +618,12 @@ function readSentence(sentence: string, shared = false): SentenceReading | null 
   }
   // "The enquiry form refuses an arrival date in the past and says why": the
   // form names where, and the entry it turns away names the field.
-  const formRefuses = /^(?:the\s+)?(?:[\p{L}' -]+?\s+)?form\s+(?:must\s+|should\s+)?(?:rejects?|refuses?|does not accept|will not accept|turns? away)\s+(.+?)(?:\s*,?\s+and\s+(?:shows?|displays?|gives?|says?|explains?|tells?)\b.*)?$/iu.exec(text);
+  const formRefuses = /^(?:the\s+)?(?:[\p{L}' -]+?\s+)?(?:form|calculator|checker|estimator|planner|quote tool|tool|finder)\s+(?:must\s+|should\s+)?(?:rejects?|refuses?|does not accept|will not (?:accept|send|submit|take)|won[’']t (?:accept|send|submit|take)|cannot be sent with|turns? away)\s+(.+?)(?:\s*,?\s+(?:and\s+(?:shows?|displays?|gives?|says?|explains?|tells?)\b.*|with\s+(?:a|an)\s+(?:message|error|warning|explanation)\b.*))?$/iu.exec(text);
   if (formRefuses !== null && acted === null && refuses === null) {
     const given = (formRefuses[1] ?? "").trim();
-    const noun = given.replace(/^(?:an?|any|the)\s+/iu, "");
+    const noun = given.replace(/^(?:an?|any|the)\s+/iu, "").replace(/^(?:empty|blank|missing)\s+/iu, "");
     // "an applicant aged under 18" is turned away by the age asked for.
-    const field = /\baged?\b/iu.test(noun) ? "age" : noun.split(/\s+(?:in the|that|which|who|with|without|before|after|older|younger|under|over|below|above|of (?:fewer|more|less)|shorter|longer|from|earlier|later)\b/iu)[0] ?? noun;
+    const field = /\baged?\b/iu.test(noun) ? "age" : noun.split(/\s+(?:in the|that|which|who|with|without|before|after|older|younger|under|over|below|above|of (?:fewer|more|less)|shorter|longer|from|earlier|later|of(?=\s+[\d£$€-]))\b/iu)[0] ?? noun;
     if (field.trim() !== "") return { place: null, action, claims: [{ kind: "refusal", field: bare(field), given, inverse: false }] };
   }
   const refused = /^(an?\s+(?:invalid|incorrect|malformed|empty|missing|blank)\s+(.+?)|(.+?)\s+with(?:out)?\s+.+?)\s+(?:is|are|must be|should be)\s+(?:refused|rejected|turned away|not accepted)\b/iu.exec(text);
@@ -932,6 +932,49 @@ export function stateOf(sentence: string): { readonly entity: string; readonly t
   return null;
 }
 
+/**
+ * Tidies a claim the sentence reader bound too loosely, in ways that hold for
+ * any site: a possessive names the thing and its attribute ("the Flex tariff's
+ * standing charge"), "the name of its director" asks for the director, a
+ * price stated "from £34" belongs to what comes before "from", and "the
+ * Continue button on the details form" names the button, not the form.
+ */
+function refine(claim: Claim): Claim {
+  if (claim.kind === "attribute" && claim.entity === null && claim.every === null) {
+    const owned = /^(?:the\s+)?(.+?)[’']s\s+(.+)$/iu.exec(claim.attribute);
+    if (owned !== null && (owned[1] ?? "").trim() !== "" && (owned[2] ?? "").trim() !== "") return { ...claim, entity: (owned[1] ?? "").trim(), attribute: (owned[2] ?? "").trim() };
+    const from = /^(?:the\s+)?(.+?)\s+(?:from|at|for just|for only|only)$/iu.exec(claim.attribute);
+    if (from !== null && claim.expected?.type === "money") return { ...claim, entity: (from[1] ?? "").trim(), attribute: "price" };
+  }
+  if (claim.kind === "attribute" && claim.expected === null && claim.form === "any" && claim.entity === null) {
+    // "Lists the current power cut in Hexham": what is listed is named by Hexham.
+    const anchored = /^(?:the\s+)?(?:\p{Ll}[\p{L}-]*\s+){1,4}(?:in|at|for|from|near|on)\s+(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*)*)$/u.exec(claim.attribute);
+    if (anchored !== null) return { ...claim, attribute: (anchored[1] ?? "").trim() };
+  }
+  if (claim.kind === "attribute") {
+    const named = /^(?:the\s+)?(?:full\s+)?(?:name|title)\s+of\s+(?:its|their|his|her|the)\s+(.+)$/iu.exec(claim.attribute);
+    if (named !== null && (named[1] ?? "").trim() !== "") return { ...claim, attribute: (named[1] ?? "").trim() };
+  }
+  if (claim.kind === "state") {
+    const on = /^(?:the\s+)?(.+?)\s+(?:button|link|checkbox|toggle|switch)\s+(?:on|in|of|at the (?:foot|bottom|end) of)\s+(?:the\s+)?.+$/iu.exec(claim.control);
+    if (on !== null && (on[1] ?? "").trim() !== "") return { ...claim, control: (on[1] ?? "").trim() };
+  }
+  return claim;
+}
+
+/** "The Estate seats 5 people": a count stated with a verb, read as that thing's attribute. */
+function countedAttribute(sentence: string): Claim | null {
+  const read = /^(?:the\s+|an?\s+)?(.+?)\s+(seats|sleeps|holds|carries|fits|serves|accommodates|takes|has|offers)\s+(?:up to\s+)?(\d{1,4})\s+(people|persons|guests|passengers|adults|children|seats|bedrooms|rooms|doors|bags|suitcases|pets|places|users|devices|lines|courts|screens|pitches)$/iu.exec(sentence.trim());
+  if (read === null) return null;
+  const figure = quantitiesIn(read[3] ?? "")[0];
+  if (figure === undefined) return null;
+  const verb = (read[2] ?? "").toLowerCase();
+  const noun = (read[4] ?? "").toLowerCase();
+  // "seats 5 people" is about its seats; "has 3 bedrooms" is about its bedrooms.
+  const attribute = /^(?:has|offers|takes)$/u.test(verb) ? noun : verb;
+  return { kind: "attribute", entity: (read[1] ?? "").trim(), attribute, expected: figure, literal: null, form: "number", demanded: true, unit: "", period: "", every: null, absent: false };
+}
+
 export function readAssertion(text: string, expected = ""): Assertion {
   // A document's layout can break a sentence between its title and its body.
   if (runsOn(text, expected)) return readAssertion(`${text.trim()} ${expected.trim()}`);
@@ -956,7 +999,10 @@ export function readAssertion(text: string, expected = ""): Assertion {
     const plain = readSentence(sentence, shared);
     const state = stateOf(sentence);
     // "The Baguette is shown as sold out": a state of one named thing.
-    const read = (plain === null || plain.claims.length === 0) && state !== null
+    const counted = plain === null || plain.claims.length === 0 ? countedAttribute(sentence) : null;
+    const read = counted !== null
+      ? { place: null, action: NOTHING, claims: [counted] }
+      : (plain === null || plain.claims.length === 0) && state !== null
       ? { place: null, action: NOTHING, claims: [{ kind: "statement" as const, entity: state.entity, text: sentence.replace(/^the\s+/iu, ""), literal: false }] }
       : plain === null ? null : { ...plain, claims: plain.claims.flatMap((claim): Claim[] => {
         // "The fines page states that overdue adult books cost 20p per day": a
@@ -967,7 +1013,14 @@ export function readAssertion(text: string, expected = ""): Assertion {
         }
         // "The home page shows that the Central branch opens at 9:00 on Saturdays."
         const inner = claim.kind === "statement" && claim.entity === null && !claim.literal ? stateOf(claim.text) : null;
-        return [inner === null || claim.kind !== "statement" ? claim : { ...claim, entity: inner.entity }];
+        // "Shows the name of its director": the reader keeps "name"; the rule asks for the director.
+        const whose = claim.kind === "attribute" && /^(?:name|title)$/iu.test(claim.attribute) ? /\b(?:name|title)\s+of\s+(?:its|their|his|her|the)\s+([\p{L}-]+(?:\s+[\p{L}-]+)?)/iu.exec(sentence) : null;
+        // "States its fuel policy": what is asked for is a value under that
+        // name, not the name printed with nothing beside it.
+        const its = claim.kind === "statement" && !claim.literal ? /^(?:its|their)\s+(\p{L}[\p{L} -]{1,40})$/u.exec(claim.text.trim()) : null;
+        if (its !== null && claim.kind === "statement") return [{ kind: "attribute", entity: claim.entity, attribute: (its[1] ?? "").trim(), expected: null, literal: null, form: "any", demanded: false, unit: "", period: "", every: null, absent: false }];
+        const owned = whose === null || claim.kind !== "attribute" ? claim : { ...claim, attribute: (whose[1] ?? "").trim() };
+        return [refine(inner === null || owned.kind !== "statement" ? owned : { ...owned, entity: inner.entity })];
       }) };
     if (read === null || read.claims.length === 0) {
       unresolved.push(sentence);

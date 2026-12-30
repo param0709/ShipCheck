@@ -50,6 +50,16 @@ export const PROPOSAL_INSTRUCTION = [
   "Write no prose, no explanation outside the object, and no code fences.",
 ].join(" ");
 
+export const RECOVERY_INSTRUCTION = [
+  "You help a website testing tool recover after a check stopped without a result.",
+  "You are given one approved requirement, why the last attempt stopped, the page's headings, and a numbered list of safe moves the tool has already checked.",
+  "Answer with one JSON object and nothing else.",
+  'The object has: "choice" (exactly one id from the list of moves, copied exactly) and "why" (one short sentence, optional).',
+  "Choose the move most likely to reach the evidence the requirement talks about, judged only from the names and headings you were given.",
+  "Never invent an id, a control, a page or a value. Never answer with a verdict, a pass, a failure or a judgement of the website.",
+  "Write no prose outside the object, and no code fences.",
+].join(" ");
+
 export const ASSISTANT_INSTRUCTION = [
   "You are ShipCheck's reporting assistant.",
   "Answer only from the project records given to you, and say plainly when the records do not say.",
