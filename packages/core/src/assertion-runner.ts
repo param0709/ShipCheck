@@ -1828,6 +1828,18 @@ async function runOrder(hands: Hands, assertion: Assertion, claim: Extract<Claim
   const read = inOrder(items);
   if (read === null) return hands.stop("TEST_DATA_UNAVAILABLE", `After “${option.label}” was chosen, what the ${String(items.length)} entries are ordered by could not be read from every one of them, so their order was not judged.`, true);
   const shown = items.slice(0, 4).map((item) => `“${item.title}”${claim.sort === "text" ? "" : ` (${orderText(item, claim)})`}`).join(", ");
+  // A sorted list afterwards is no evidence of a working control when the list
+  // already stood in that order and choosing the option changed nothing: a
+  // broken control that does nothing would leave exactly this. Where the list
+  // could not be disturbed first (its order was unreadable before the choice),
+  // this is the only guard, so the verdict is unchecked, not a pass.
+  if (read.sorted && texts(before) === texts(items) && inOrder(before)?.sorted === true) {
+    return hands.stop(
+      "TEST_DATA_UNAVAILABLE",
+      `The list already stood in that order before “${option.label}” was chosen, and choosing it changed nothing, so a sorted order afterwards does not show whether the control orders the list or leaves an already-ordered one untouched.`,
+      true,
+    );
+  }
   if (read.sorted) return conclude(hands, assertion, [claim], [met(`the list reads ${shown}, in the right order`)], { reading: after, placed: true }, "");
   return hands.verdict(expected, `${texts(before) === texts(items) ? "the order did not change, and " : ""}the list reads ${shown}, which is not that order`, false, after.seen);
 }

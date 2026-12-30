@@ -2926,6 +2926,27 @@ async function runSortContent(context: Context): Promise<AttemptResult> {
   const sorted = orderedBy(readable, want.direction);
   const sameOrder = beforeGroup.join("\n") === items.join("\n");
   const shownKeys = readable.slice(0, 4).map((key) => String(key)).join(", ");
+  // Whether the list already read in the wanted order BEFORE the control was
+  // used. A broken control that does nothing leaves an already-ordered list
+  // exactly as a working one would, so an end state that is sorted says nothing
+  // about the control when the start was sorted too. The order of the start is
+  // read the same way as the end, on a list of the same length, so a filtered
+  // or paginated change is not mistaken for an untouched list.
+  const beforeKeys = beforeGroup
+    .map((item) => (want.kind === "date" ? dateKey(item) : textKey(item)))
+    .filter((key): key is number | string => key !== null);
+  const beforeSorted = beforeKeys.length >= 2 && orderedBy(beforeKeys, want.direction);
+  if (sorted && beforeSorted && beforeGroup.length === items.length) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "comparison" });
+    return {
+      kind: "blocked",
+      reason:
+        `The list already read in the wanted order before “${option}” was chosen ` +
+        `(${beforeKeys.slice(0, 4).map((key) => String(key)).join(", ")}), so a sorted ` +
+        `order afterwards does not show whether the control sorts the list or does ` +
+        `nothing. No pass is recorded on evidence that does not test the control.`,
+    };
+  }
   return compare(
     context,
     `choosing “${option}” lists the items ${want.phrase}`,
@@ -4249,16 +4270,50 @@ async function runFieldValidation(context: Context): Promise<AttemptResult> {
   );
 }
 
+/**
+ * A responsive requirement that names a specific transformation — a navigation
+ * that collapses behind a menu button, dishes that stack into a single column,
+ * columns that reflow — asks for more than the absence of sideways overflow.
+ * Measuring overflow cannot establish that the stated transformation happened,
+ * so a layout with no overflow is not evidence that it did. The overflow
+ * measurement still settles a general "fits the screen / no sideways scroll"
+ * claim, and sideways overflow still fails any responsive claim outright.
+ */
+const SPECIFIC_RESPONSIVE =
+  /\b(?:collapse[sd]?|hidden behind|behind a (?:menu|hamburger|button)|hamburger|menu button|toggle[sd]?|stack(?:s|ed|ing)?|single column|one column|two columns?|multi-?column|reflow[sd]?|wrap(?:s|ped)? (?:into|onto)|turns? into|becomes? a (?:list|column|menu)|side by side)\b/iu;
+
 async function runResponsive(context: Context): Promise<AttemptResult> {
   const { horizontalOverflowPx } = await context.adapter.measureOverflow();
   const observation = await observeWithProbe(context);
+  // Sideways overflow fails any responsive claim, whatever the stated detail.
+  if (horizontalOverflowPx > 0) {
+    return compare(
+      context,
+      `nothing overflows the ${observation.viewport} viewport sideways`,
+      `${String(horizontalOverflowPx)} px of sideways overflow was measured`,
+      false,
+    );
+  }
+  // No overflow, but the claim is about a specific transformation ShipCheck did
+  // not observe. Missing evidence must not pass as satisfied: return unchecked.
+  if (SPECIFIC_RESPONSIVE.test(context.text)) {
+    markFailure(context, "TEST_DATA_UNAVAILABLE", { stage: "comparison" });
+    return {
+      kind: "blocked",
+      reason:
+        `This requirement names a specific responsive behaviour, and the only ` +
+        `thing ShipCheck measured at the ${observation.viewport} viewport is that ` +
+        `the layout does not overflow sideways. No sideways overflow does not ` +
+        `establish that the stated layout change happened, so no pass or defect ` +
+        `is recorded on evidence that does not test the claim.`,
+    };
+  }
+  // A general "fits the screen" claim: no sideways overflow satisfies it.
   return compare(
     context,
     `nothing overflows the ${observation.viewport} viewport sideways`,
-    horizontalOverflowPx === 0
-      ? "no sideways overflow was measured"
-      : `${String(horizontalOverflowPx)} px of sideways overflow was measured`,
-    horizontalOverflowPx === 0,
+    "no sideways overflow was measured",
+    true,
   );
 }
 
