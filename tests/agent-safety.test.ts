@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type PageView, type SafetyContext, type ViewElement, auditOpinion, ground, normalise, quoteFound, readOpinion, refuseStep } from "@shipcheck/core";
+import { type PageView, type SafetyContext, type ViewElement, auditOpinion, ceilingReach, ceilingTested, ground, isSubjective, normalise, quoteFound, readOpinion, refuseStep } from "@shipcheck/core";
 
 const element = (over: Partial<ViewElement>): ViewElement => ({
   ref: "e1", kind: "button", name: "Go", inputType: "", href: "", form: -1, submits: false, disabled: false, ...over,
@@ -81,5 +81,22 @@ describe("the evidence audit", () => {
 
   it("drops an assertion carrying a figure the requirement never stated", () => {
     expect(ground("The plan costs $29", ["price is $29", "price is $39"])).toEqual(["price is $29"]);
+  });
+});
+
+describe("guards a model cannot talk past", () => {
+  it("treats a wish about how something comes across as unmeasurable", () => {
+    expect(isSubjective("The shop should feel welcoming.")).toBe(true);
+    expect(isSubjective("Each dish name should sound tempting.")).toBe(true);
+    expect(isSubjective("The total must be shown before paying.")).toBe(false);
+    expect(isSubjective("A welcoming banner reads “Hello there”.")).toBe(false);
+  });
+
+  it("does not call a maximum tested until an amount reaches it", () => {
+    const rule = "SAVE10 takes 10% off, up to a maximum discount of $40.";
+    expect(ceilingReach(rule)).toBe(400);
+    expect(ceilingTested(rule, "subtotal $90.00")).toBe(false);
+    expect(ceilingTested(rule, "subtotal $420.00")).toBe(true);
+    expect(ceilingTested("The mug costs $8.", "")).toBe(true);
   });
 });

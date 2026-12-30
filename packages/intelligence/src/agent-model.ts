@@ -209,6 +209,8 @@ export function createAgentModel(config: ProviderChainConfig, options: AgentMode
           // The operator's log: which limit was met and how long it asks for.
           const limit = [...body.matchAll(/"(?:quotaId|quotaValue|retryDelay)"\s*:\s*"([^"]*)"/gu)].map((found) => found[1]).join(" ");
           console.error(`[agent] ${chosen.model} ${String(status)}: ${limit === "" ? body.replace(/\s+/gu, " ").slice(0, 160) : limit}`);
+          // Too large for this model's minute allowance: nothing to wait out.
+          if (status === 429 && body.includes("Request too large")) continue;
           if (status === 429) {
             const asked = retryAfter ?? seconds(body);
             if (/PerDay|per day|\(RPD\)|\(TPD\)/u.test(body) || (asked ?? 0) > 600) state.off = true;

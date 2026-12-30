@@ -3,7 +3,7 @@ import { type AgentModel, readJsonReply } from "./model.js";
 import type { PageView, ViewElement } from "./page-view.js";
 import type { RequirementSpec } from "./spec.js";
 import { type AgentStep, refuseStep } from "./steps.js";
-import { type Opinion, auditOpinion, normalise, readOpinion } from "./verify.js";
+import { type Opinion, auditOpinion, ceilingTested, needsChangedList, normalise, readOpinion } from "./verify.js";
 
 /**
  * Observe → Plan → Validate → Execute → Verify → Replan, bounded.
@@ -61,7 +61,9 @@ Rules:
 - Use only refs from the current PAGE. Up to ${String(MAX_ACTIONS_PER_TURN)} actions per turn; stop the list after an action that changes the page.
 - Look for the thing before judging it: follow menu links, open tabs and closed sections, page through lists, search. Never judge "missing" from the first page alone.
 - For behaviour (search, filter, sort, calculate, refuse bad input) actually DO it, then read the result. For bad input type a clearly invalid value and submit the form.
-- To test a limit or a threshold, choose inputs on the side the requirement describes.
+- To test a limit, threshold or maximum, make the amount large (or small) enough for the limit to apply before judging.
+- For a value or price rule, check it where the thing is listed AND on its own page if it has one. Two different values for one thing is a failure.
+- After a search, filter or sort, the list must actually have changed before it can show anything. If nothing changed, try a different entry.
 - For phone-screen rules use {"op":"viewport","value":"phone"} first.
 - A control shown as (disabled) is evidence in itself. Do not try to press it.
 - Never pay, order, book, buy, subscribe, delete, cancel or send real applications. They are refused.
@@ -75,6 +77,7 @@ Reply with JSON only: {"verdict":"pass|fail|unsure","reason":"<=40 words","quote
 - A step marked NOT TAKEN was stopped by the tester's own rules or because the control is disabled. It is no fault of the site.
 - pass: EVERY stated condition is shown to hold by the record. A similar or partial thing is not enough. A control being present does not show that it works.
 - fail: the record clearly shows a condition is broken. Check exact figures, names, units, order (compare numbers as numbers, watch for 1,100 sorting before 850), every item for "every/all/only" rules, and whether bad input was really refused (a success message or acceptance is a failure).
+- A search, filter or sort that changed nothing proves nothing. A limit is untested until an amount large enough to meet it has been tried.
 - unsure: the needed page, action or data is not in the record, a list has more pages that were not read, or the step that shows the behaviour did not happen.
 - check (optional): {"type":"order","values":[...],"direction":"asc|desc"} or {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n}.`;
 
@@ -175,7 +178,8 @@ export async function review(input: LoopInput, actions: readonly string[], verdi
   const opinion = readOpinion(readJsonReply(reply.text));
   if (opinion === null || opinion.verdict !== verdict) return { agrees: false, unavailable: false };
   const corpus = [normalise(view.title), normalise(view.lines.join("\n")), normalise(shown.split("\n")[0]!), view.overflowPx > 0 ? `sideways overflow ${String(view.overflowPx)}px` : "no sideways overflow"].join("\n");
-  return { agrees: auditOpinion(opinion, corpus).problem === null, unavailable: false };
+  const holds = auditOpinion(opinion, corpus).problem === null && (verdict === "fail" || ceilingTested(input.requirement, corpus));
+  return { agrees: holds, unavailable: false };
 }
 
 export async function investigate(input: LoopInput): Promise<Investigation> {
@@ -199,6 +203,8 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
   let turns = 0;
   let stale = 0;
   let pagesSeen = 1;
+  let entered = false;
+  let listChanged = false;
   const addresses = new Set<string>([view.url]);
 
   let unavailable = false;
@@ -259,6 +265,7 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
         performed += 1;
         if (step.op === "viewport") phone = step.value === "phone";
         if (step.op === "type" && element !== undefined) typedForms.add(element.form);
+        if (step.op === "type" || step.op === "select" || element?.kind === "checkbox" || element?.kind === "radio" || element?.kind === "button") entered = true;
         actions.push(describe(step, element));
         const nth = element === undefined ? 0 : before.elements.filter((entry) => entry.kind === element.kind && entry.name === element.name).indexOf(element);
         replay.push({ op: step.op, ...(element === undefined ? {} : { kind: element.kind, name: element.name, nth }), ...("value" in step ? { value: step.value } : {}) });
@@ -274,6 +281,8 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
       read(view);
       if (!addresses.has(view.url)) { addresses.add(view.url); pagesSeen += 1; }
       const changed = difference(before, view);
+      // Lines gone or moved after an entry: a list was narrowed or reordered.
+      if (entered && (changed.includes("disappeared:") || changed.includes("different order"))) listChanged = true;
       stale = changed === "no visible change" ? stale + 1 : 0;
       history.push(`${String(history.length + 1)}. ${done.join(" Then ")} ⇒ ${changed}`);
     }
@@ -306,6 +315,8 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
   const barred = (verdict: "pass" | "fail"): string | null => {
     if (spec.needsPhoneViewport && !phone) return "the rule is about a phone screen and the page was never viewed at that width";
     if (spec.needsInteraction && performed === 0) return "the behaviour was never exercised";
+    if (verdict === "pass" && !ceilingTested(input.requirement, corpus.join("\n"))) return "no amount large enough to reach the stated maximum was tried";
+    if (verdict === "pass" && !spec.expectsRejection && needsChangedList(input.requirement) && !listChanged) return "the search, filter or sort changed nothing, so it shows nothing";
     if (verdict === "pass" && spec.expectsRejection && replay.every((one) => one.op !== "type" && one.op !== "select" && one.op !== "click" && one.op !== "press_enter")) return "no bad entry was ever tried";
     return null;
   };

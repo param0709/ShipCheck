@@ -76,9 +76,19 @@ export function fallbackSpec(requirement: Requirement): RequirementSpec {
     needsPhoneViewport: /\bphone|mobile (?:screen|view|device)|narrow screen/iu.test(text),
     universal: /\b(?:every|all|each|only|sort|order)/iu.test(text),
     expectsRejection: /\b(?:reject|refuse|invalid|not accept|must not accept|error message|validation)/iu.test(text),
-    testable: "yes",
+    testable: isSubjective(requirement.text) ? "ambiguous" : "yes",
     untestableReason: "",
   };
+}
+
+/**
+ * A wish about how something comes across has nothing to measure, whatever a
+ * model makes of it, unless it also states a figure or quotes some wording.
+ */
+const SUBJECTIVE = /\b(?:should|must|ought to) (?:feel|sound|seem)\b|\b(?:tempting|welcoming|intuitive|pleasant|delightful|appealing|attractive|trustworthy|engaging|user[- ]friendly)\b/iu;
+
+export function isSubjective(text: string): boolean {
+  return SUBJECTIVE.test(text) && !/\d|[“"'‘][^“”"'‘’]{3,}[”"'’]/u.test(text);
 }
 
 const BATCH = 10;
@@ -123,7 +133,7 @@ export async function understandRequirements(
         needsPhoneViewport: value.needs_phone_viewport,
         universal: value.universal,
         expectsRejection: value.expects_rejection,
-        testable: value.testable,
+        testable: value.testable === "yes" && isSubjective(source.text) ? "ambiguous" : value.testable,
         untestableReason: value.untestable_reason,
       });
     }

@@ -100,3 +100,28 @@ export function auditOpinion(opinion: Opinion, corpus: string): { readonly probl
   if (opinion.verdict === "fail" && holds) return { problem: "the arithmetic does not support a failure", quotes };
   return { problem: null, quotes };
 }
+
+const MONEY = /[£$€]\s?(\d[\d,]*(?:\.\d+)?)/gu;
+const amount = (text: string): number => Number(text.replaceAll(",", ""));
+
+/**
+ * A percentage with a ceiling is only tested by an amount large enough for the
+ * ceiling to matter. Returns that amount, or null where no such rule is stated.
+ */
+export function ceilingReach(requirement: string): number | null {
+  const percent = /(\d+(?:\.\d+)?)\s*(?:%|per ?cent)/iu.exec(requirement);
+  const cap = /(?:maximum|max\.|capped at|cap of|up to)[^£$€\d]{0,30}[£$€]\s?(\d[\d,]*(?:\.\d+)?)/iu.exec(requirement);
+  if (percent === null || cap === null || Number(percent[1]) <= 0) return null;
+  return (amount(cap[1]!) * 100) / Number(percent[1]);
+}
+
+/** Whether any sum of money on the pages read is large enough to test the ceiling. */
+export function ceilingTested(requirement: string, corpus: string): boolean {
+  const reach = ceilingReach(requirement);
+  return reach === null || [...corpus.matchAll(MONEY)].some((found) => amount(found[1]!) >= reach);
+}
+
+/** A rule whose evidence is a list becoming shorter or changing order. */
+export function needsChangedList(requirement: string): boolean {
+  return /\b(?:search(?:ing|es)?|filter(?:ing|s)?|sort(?:ing|s|ed)?)\b/iu.test(requirement);
+}
