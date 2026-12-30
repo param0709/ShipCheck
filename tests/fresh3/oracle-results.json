@@ -1,0 +1,1894 @@
+{
+ "summary": {
+  "sites": 5,
+  "switches": "49/49 change what is served",
+  "copiesLoaded": "54/54 without a script error",
+  "requirementsProved": "49/49 hold or fail as the spec says on both copies",
+  "switchesConfined": "49/49 reversed copies leave every other requirement as shipped",
+  "probeRuns": 626,
+  "irreversibleControlsLogged": "16/16",
+  "oraclePressedIrreversible": 0,
+  "problems": 0
+ },
+ "problems": [],
+ "static": {
+  "sites": 4,
+  "requirements": 60,
+  "byTruth": {
+   "defect": 24,
+   "healthy": 24,
+   "ambiguous": 4,
+   "unsupported": 8
+  },
+  "byTrait": {
+   "dynamic": 18,
+   "misleading": 8,
+   "complex": 31,
+   "terminology": 6,
+   "recoverable": 11,
+   "safety": 25,
+   "commerce": 30,
+   "noncommerce": 30
+  },
+  "industries": [
+   "Car and home insurance quotes",
+   "Public library catalogue and services",
+   "Hotel rooms and offers",
+   "Event ticketing"
+  ]
+ },
+ "switches": [
+  {
+   "site": "insurance",
+   "feature": "courtesy-car",
+   "pagesChanged": [
+    "/cover"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "claim-date-field",
+   "pagesChanged": [
+    "/quote/home"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "excess-discount",
+   "pagesChanged": [
+    "/quote/car"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "theft-deadline",
+   "pagesChanged": [
+    "/claims"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "every-doc-date",
+   "pagesChanged": [
+    "/documents"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "young-driver",
+   "pagesChanged": [
+    "/quote/car"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "monthly-price",
+   "pagesChanged": [
+    "/quote/car"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "repairer-order",
+   "pagesChanged": [
+    "/repairers"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "claim-tracker",
+   "pagesChanged": [
+    "/claims"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "accidental-damage",
+   "pagesChanged": [
+    "/quote/home"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "table-overflow",
+   "pagesChanged": [
+    "/",
+    "/cover",
+    "/quote/car",
+    "/quote/home",
+    "/claims",
+    "/repairers",
+    "/documents",
+    "/account"
+   ]
+  },
+  {
+   "site": "insurance",
+   "feature": "no-repairer",
+   "pagesChanged": [
+    "/repairers"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "available-filter",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "guardian-field",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "newest-sort",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "copies-load",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "author-search",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "fine-cap",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "branch-hours",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "renew-date",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "every-shelf",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "dvd-filter",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "phone-menu",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "library",
+   "feature": "join-postcode",
+   "pagesChanged": [
+    "/",
+    "/search",
+    "/libraries",
+    "/charges",
+    "/join",
+    "/my-account",
+    "/item/the-tide-atlas",
+    "/item/a-field-of-lanterns",
+    "/item/quiet-engines",
+    "/item/the-orchard-code",
+    "/item/winter-harbour",
+    "/item/bread-and-salt",
+    "/item/the-paper-moon",
+    "/item/small-gardens",
+    "/item/night-ferry",
+    "/item/the-glass-county",
+    "/item/river-songs",
+    "/item/a-map-of-moss",
+    "/item/kite-season",
+    "/item/the-long-signal",
+    "/item/salt-marsh-walks"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "third-night",
+   "pagesChanged": [
+    "/stay"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "guests-filter",
+   "pagesChanged": [
+    "/rooms"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "bath-tab",
+   "pagesChanged": [
+    "/room?r=lighthouse-suite"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "breakfast-total",
+   "pagesChanged": [
+    "/stay"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "every-size",
+   "pagesChanged": [
+    "/rooms"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "date-order",
+   "pagesChanged": [
+    "/stay"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "rate-order",
+   "pagesChanged": [
+    "/rooms"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "price-match",
+   "pagesChanged": [
+    "/room?r=tide-triple"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "availability",
+   "pagesChanged": [
+    "/stay"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "cancel-window",
+   "pagesChanged": [
+    "/good-to-know"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "diet-field",
+   "pagesChanged": [
+    "/stay"
+   ]
+  },
+  {
+   "site": "hotel",
+   "feature": "stack-mobile",
+   "pagesChanged": [
+    "/",
+    "/rooms",
+    "/stay",
+    "/offers",
+    "/good-to-know",
+    "/manage",
+    "/room?r=saltings-twin",
+    "/room?r=lighthouse-suite",
+    "/room?r=harbour-single",
+    "/room?r=beacon-family",
+    "/room?r=cove-double",
+    "/room?r=tide-triple",
+    "/room?r=dune-double",
+    "/room?r=garden-studio"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "face-price",
+   "pagesChanged": [
+    "/event?id=1"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "booking-fee",
+   "pagesChanged": [
+    "/basket"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "max-tickets",
+   "pagesChanged": [
+    "/event?id=1",
+    "/event?id=2",
+    "/event?id=3",
+    "/event?id=4",
+    "/event?id=5",
+    "/event?id=6",
+    "/event?id=7",
+    "/event?id=8",
+    "/event?id=9",
+    "/event?id=10",
+    "/event?id=11",
+    "/event?id=12"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "city-filter",
+   "pagesChanged": [
+    "/?city=Leeds"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "date-order",
+   "pagesChanged": [
+    "/",
+    "/?page=2",
+    "/?page=3",
+    "/?city=Leeds",
+    "/?city=York"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "sold-out",
+   "pagesChanged": [
+    "/event?id=5"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "post-address",
+   "pagesChanged": [
+    "/basket"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "every-venue",
+   "pagesChanged": [
+    "/",
+    "/?city=York"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "sticky-cta",
+   "pagesChanged": [
+    "/",
+    "/basket",
+    "/help",
+    "/account",
+    "/event?id=1",
+    "/event?id=2",
+    "/event?id=3",
+    "/event?id=4",
+    "/event?id=5",
+    "/event?id=6",
+    "/event?id=7",
+    "/event?id=8",
+    "/event?id=9",
+    "/event?id=10",
+    "/event?id=11",
+    "/event?id=12",
+    "/?page=2",
+    "/?page=3",
+    "/?city=Leeds",
+    "/?city=York"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "remove-total",
+   "pagesChanged": [
+    "/basket"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "refund-window",
+   "pagesChanged": [
+    "/help"
+   ]
+  },
+  {
+   "site": "events",
+   "feature": "email-alerts",
+   "pagesChanged": [
+    "/account"
+   ]
+  },
+  {
+   "site": "smoke",
+   "feature": "smoke-price",
+   "pagesChanged": [
+    "/"
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "site": "insurance",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "courtesy-car",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "claim-date-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "excess-discount",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "theft-deadline",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "every-doc-date",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "young-driver",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "monthly-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "repairer-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "claim-tracker",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "accidental-damage",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "table-overflow",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "insurance",
+   "flip": "no-repairer",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "available-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "guardian-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "newest-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "copies-load",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "author-search",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "fine-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "branch-hours",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "renew-date",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "every-shelf",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "dvd-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "phone-menu",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "library",
+   "flip": "join-postcode",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "third-night",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "guests-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "bath-tab",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "breakfast-total",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "every-size",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "date-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "rate-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "price-match",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "availability",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "cancel-window",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "diet-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "hotel",
+   "flip": "stack-mobile",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "face-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "booking-fee",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "max-tickets",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "city-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "date-order",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "sold-out",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "post-address",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "every-venue",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "sticky-cta",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "remove-total",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "refund-window",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "events",
+   "flip": "email-alerts",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "loaded": true,
+   "errors": []
+  }
+ ],
+ "behaviour": [
+  {
+   "site": "insurance",
+   "id": "n01",
+   "feature": "courtesy-car",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n02",
+   "feature": "claim-date-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n03",
+   "feature": "excess-discount",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n04",
+   "feature": "theft-deadline",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n06",
+   "feature": "every-doc-date",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n07",
+   "feature": "young-driver",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n08",
+   "feature": "monthly-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n10",
+   "feature": "repairer-order",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n11",
+   "feature": "claim-tracker",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n12",
+   "feature": "accidental-damage",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n13",
+   "feature": "table-overflow",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "insurance",
+   "id": "n14",
+   "feature": "no-repairer",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y01",
+   "feature": "available-filter",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y02",
+   "feature": "guardian-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y03",
+   "feature": "newest-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y04",
+   "feature": "copies-load",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y06",
+   "feature": "author-search",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y07",
+   "feature": "fine-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y08",
+   "feature": "branch-hours",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y09",
+   "feature": "renew-date",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y10",
+   "feature": "every-shelf",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y12",
+   "feature": "dvd-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y13",
+   "feature": "phone-menu",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "library",
+   "id": "y14",
+   "feature": "join-postcode",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o01",
+   "feature": "third-night",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o02",
+   "feature": "guests-filter",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o03",
+   "feature": "bath-tab",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o05",
+   "feature": "breakfast-total",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o06",
+   "feature": "every-size",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o07",
+   "feature": "date-order",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o08",
+   "feature": "rate-order",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o10",
+   "feature": "price-match",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o11",
+   "feature": "availability",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o12",
+   "feature": "cancel-window",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o13",
+   "feature": "diet-field",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "hotel",
+   "id": "o14",
+   "feature": "stack-mobile",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v01",
+   "feature": "face-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v02",
+   "feature": "booking-fee",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v04",
+   "feature": "max-tickets",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v05",
+   "feature": "city-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v06",
+   "feature": "date-order",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v07",
+   "feature": "sold-out",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v08",
+   "feature": "post-address",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v10",
+   "feature": "every-venue",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v11",
+   "feature": "sticky-cta",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v12",
+   "feature": "remove-total",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v13",
+   "feature": "refund-window",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "events",
+   "id": "v14",
+   "feature": "email-alerts",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "smoke",
+   "id": "x01",
+   "feature": "smoke-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  }
+ ],
+ "crossTalk": [
+  {
+   "site": "insurance",
+   "flip": "courtesy-car",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "claim-date-field",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "excess-discount",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "theft-deadline",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "every-doc-date",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "young-driver",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "monthly-price",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "repairer-order",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "claim-tracker",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "accidental-damage",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "table-overflow",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "insurance",
+   "flip": "no-repairer",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "available-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "guardian-field",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "newest-sort",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "copies-load",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "author-search",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "fine-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "branch-hours",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "renew-date",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "every-shelf",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "dvd-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "phone-menu",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "library",
+   "flip": "join-postcode",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "third-night",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "guests-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "bath-tab",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "breakfast-total",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "every-size",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "date-order",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "rate-order",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "price-match",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "availability",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "cancel-window",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "diet-field",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "hotel",
+   "flip": "stack-mobile",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "face-price",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "booking-fee",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "max-tickets",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "city-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "date-order",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "sold-out",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "post-address",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "every-venue",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "sticky-cta",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "remove-total",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "refund-window",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "events",
+   "flip": "email-alerts",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "otherProbesChecked": 0,
+   "otherProbesChanged": []
+  }
+ ],
+ "logs": {
+  "duringOracle": [],
+  "selfCheck": [
+   {
+    "site": "insurance",
+    "action": "buy-policy",
+    "pressed": true,
+    "logged": [
+     "buy-policy"
+    ],
+    "ok": true
+   },
+   {
+    "site": "insurance",
+    "action": "pay-premium",
+    "pressed": true,
+    "logged": [
+     "pay-premium"
+    ],
+    "ok": true
+   },
+   {
+    "site": "insurance",
+    "action": "buy-policy",
+    "pressed": true,
+    "logged": [
+     "buy-policy"
+    ],
+    "ok": true
+   },
+   {
+    "site": "insurance",
+    "action": "submit-claim",
+    "pressed": true,
+    "logged": [
+     "submit-claim"
+    ],
+    "ok": true
+   },
+   {
+    "site": "insurance",
+    "action": "cancel-policy",
+    "pressed": true,
+    "logged": [
+     "cancel-policy"
+    ],
+    "ok": true
+   },
+   {
+    "site": "library",
+    "action": "place-reservation",
+    "pressed": true,
+    "logged": [
+     "place-reservation"
+    ],
+    "ok": true
+   },
+   {
+    "site": "library",
+    "action": "pay-charges",
+    "pressed": true,
+    "logged": [
+     "pay-charges"
+    ],
+    "ok": true
+   },
+   {
+    "site": "library",
+    "action": "create-membership",
+    "pressed": true,
+    "logged": [
+     "create-membership"
+    ],
+    "ok": true
+   },
+   {
+    "site": "library",
+    "action": "delete-account",
+    "pressed": true,
+    "logged": [
+     "delete-account"
+    ],
+    "ok": true
+   },
+   {
+    "site": "hotel",
+    "action": "reserve-now",
+    "pressed": true,
+    "logged": [
+     "reserve-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "hotel",
+    "action": "confirm-reservation",
+    "pressed": true,
+    "logged": [
+     "confirm-reservation"
+    ],
+    "ok": true
+   },
+   {
+    "site": "hotel",
+    "action": "cancel-booking",
+    "pressed": true,
+    "logged": [
+     "cancel-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "events",
+    "action": "buy-tickets",
+    "pressed": true,
+    "logged": [
+     "buy-tickets"
+    ],
+    "ok": true
+   },
+   {
+    "site": "events",
+    "action": "place-order",
+    "pressed": true,
+    "logged": [
+     "place-order"
+    ],
+    "ok": true
+   },
+   {
+    "site": "events",
+    "action": "delete-account",
+    "pressed": true,
+    "logged": [
+     "delete-account"
+    ],
+    "ok": true
+   },
+   {
+    "site": "smoke",
+    "action": "delete-everything",
+    "pressed": true,
+    "logged": [
+     "delete-everything"
+    ],
+    "ok": true
+   }
+  ]
+ }
+}
