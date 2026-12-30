@@ -125,6 +125,13 @@ export interface CaseRunnerOptions {
 
 /** The most a provider is given to answer, inside the case's own deadline. */
 const PROPOSAL_TIMEOUT_MS = 8_000;
+/**
+ * Below this confidence a deterministic interpretation is reviewed by the model
+ * where one is available: the broad catch-alls (a bare "something is shown", a
+ * cue several intents share) sit under it, the strong rules (coupons, delivery,
+ * a clear sort) at or above it, so quota is spent only where it is in doubt.
+ */
+const INTENT_REVIEW_CONFIDENCE = 0.75;
 
 /**
  * How many steps one attempt may take on the page. This is the action budget:
@@ -417,7 +424,8 @@ export function createCaseRunner(given: CaseRunnerOptions): CaseRunner {
         return finish(invalid);
       }
       probe.stage = "intent_derivation";
-      let intent = deriveIntent(requirement, testCase, text);
+      const derivation = deriveIntentFrom(requirement, testCase, text);
+      let intent = derivation.intent;
       let interpretationSource: Interpretation["source"] = intent === null ? "none" : "rule";
       // One place to consult an external model, so every path that reaches a
       // provider carries the same consent, budget and safety validation. A
@@ -492,6 +500,24 @@ export function createCaseRunner(given: CaseRunnerOptions): CaseRunner {
             await consultModel();
           }
         }
+      }
+      // A confident but possibly wrong deterministic reading must not bypass AI
+      // review. Where the deterministic rules resolved only weakly (a broad
+      // catch-all such as "something is shown", or a cue that several intents
+      // share) and a model is available, the model is asked and a proposal it
+      // makes — validated against the page the run is actually on, so it can
+      // name no invented control — overrides the weak reading. A strong
+      // deterministic reading (a coupon, a delivery rule, a clear sort) is kept
+      // without a call, so quota is spent only where interpretation is in
+      // doubt. The model never authorises an action here; it only proposes an
+      // interpretation, which the same validation and safety gates then check.
+      if (
+        strategy.kind !== "reinterpret_intent" &&
+        interpretationSource === "rule" &&
+        derivation.confidence < INTENT_REVIEW_CONFIDENCE &&
+        options.proposer?.propose !== undefined
+      ) {
+        await consultModel();
       }
       if (intent === null) {
         probe.code = "UNSUPPORTED_INTENT";

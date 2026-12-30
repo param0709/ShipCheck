@@ -238,7 +238,8 @@ const RULES: readonly Rule[] = [
     when: /\bsort(?:s|ing|ed)?\b|order(?:s|ed|ing)? (?:by|the list)|\b(?:newest|oldest|most recent|alphabetical|a to z|z to a)\b/u,
     confidence: 0.75,
   },
-  { intent: "filter_content", when: /filter|narrow|refine|only show|order by/u, confidence: 0.7 },
+  // Explicit filter verbs are a clear enough cue to resolve without AI review.
+  { intent: "filter_content", when: /filter|narrow|refine|only show|order by/u, confidence: 0.8 },
   { intent: "locate_content", when: /\b(?:shows|shown|displays|displayed|visible|appears?|lists?|listed|contains?)\b|once (?:the )?\w+ (?:has )?loaded/u, confidence: 0.6 },
 ];
 
