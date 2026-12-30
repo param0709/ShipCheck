@@ -115,8 +115,11 @@ const prepared = Object.fromEntries(await Promise.all(sites.map(async (site) => 
 const jobs = [];
 for (const site of sites) {
   const { plan, owner } = prepared[site];
-  jobs.push({ site, flip: null, rule: null, cases: plan.cases, traced: true });
-  for (const rule of DOCUMENTS[site].rules.filter((item) => item.feature !== null)) {
+  // GEN_ONLY_RULES (debugging only, never for a scored run) narrows a run to some rules.
+  const picked = (process.env.GEN_ONLY_RULES ?? "").split(",").filter(Boolean);
+  const mine = (item) => picked.length === 0 || picked.some((id) => item.requirementIds.includes(owner[id]));
+  jobs.push({ site, flip: null, rule: null, cases: plan.cases.filter(mine), traced: true });
+  for (const rule of DOCUMENTS[site].rules.filter((item) => item.feature !== null && (picked.length === 0 || picked.includes(item.id)))) {
     const cases = plan.cases.filter((item) => item.requirementIds.includes(owner[rule.id]));
     jobs.push({ site, flip: rule.feature, rule: rule.id, cases, traced: false });
   }
