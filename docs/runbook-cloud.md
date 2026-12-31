@@ -1169,8 +1169,8 @@ the day the frontend moves to Vercel in front of a private backend. It is off
 until its environment variables are set, so it changes nothing about today's
 single-service deployment.
 
-- **Routes.** `api/cloud/[...path].ts` forwards `/api/cloud/*` and
-  `api/auth/[...path].ts` forwards `/api/auth/*` to the backend. The assistant
+- **Routes.** `vercel.json` rewrites `/api/cloud/*` and `/api/auth/*` to
+  `api/gateway.ts`, and `api/health.ts` forwards `/api/health`, to the backend. The assistant
   and intent routes keep their own Vercel functions (`api/assistant.ts`,
   `api/intent.ts`) and are not forwarded. `/api/internal/*` is never forwarded
   and the gateway refuses it outright, so the scheduler and admin routes stay
@@ -1235,7 +1235,7 @@ recommends the default-audience form, and most guides use it — but it only wor
 if the code *requests* a token for that audience. This gateway does not: both
 handlers read the ambient token
 (`request.headers.get("x-vercel-oidc-token") ?? process.env.VERCEL_OIDC_TOKEN`,
-`api/cloud/[...path].ts:13`), whose `aud` claim is Vercel's default
+`api/_gateway.ts` (`gatewayResponse`)), whose `aud` claim is Vercel's default
 `https://vercel.com/<TEAM_SLUG>`. Configure the provider with
 `--allowed-audiences="https://vercel.com/$TEAM_SLUG"` as above, or STS rejects
 the exchange and the gateway answers 502 with no detail — which is correct
@@ -1325,7 +1325,7 @@ deployment can settle.
 | 10 | Fourth service account | Access table named a gateway invoker identity that was **never created**; federation had nothing to impersonate | §5 creates `shipcheck-gateway` and shows its single grant | §5 said "three identities" while its own table listed four | That impersonation works |
 | 11 | Workload Identity Federation | Described in prose with **no commands at all** | New §15.2: pool, provider, attribute mapping, scoped principal, and verification | — | The whole exchange; it has never been run |
 | 12 | WIF audience format | Undocumented. Two values differ by their scheme and only one works | §15.2 states `SHIPCHECK_WIF_AUDIENCE` begins `//iam.googleapis.com/...` (the STS resource name), not `https://` | `api/_gateway.ts:217-222` passes it as STS `audience` | That STS accepts it |
-| 13 | WIF audience *claim* | Undocumented. Most guides use "default audience", which **cannot work here** | §15.2 requires `--allowed-audiences="https://vercel.com/$TEAM_SLUG"`, because the gateway reads the ambient token and never requests a custom audience | `api/cloud/[...path].ts:13` and `api/auth/[...path].ts:13` read `x-vercel-oidc-token` / `VERCEL_OIDC_TOKEN` with no audience argument | That the provider accepts the token |
+| 13 | WIF audience *claim* | Undocumented. Most guides use "default audience", which **cannot work here** | §15.2 requires `--allowed-audiences="https://vercel.com/$TEAM_SLUG"`, because the gateway reads the ambient token and never requests a custom audience | `gatewayResponse` in `api/_gateway.ts` reads `x-vercel-oidc-token` / `VERCEL_OIDC_TOKEN` with no audience argument | That the provider accepts the token |
 | 14 | Vercel staging separation | Named as a goal, with no procedure | New §15.3, including that **Firestore's free daily quota is default-database-only, one per project**, so a separate project is cheaper than a second database | Firestore pricing page | That staging reaches only staging |
 | 15 | Cost model completeness | 10-run and 50-run cells were `—` | §14 completes all four with line-by-line arithmetic, and separates measured from estimated inputs | Recomputed; 100-run moves $0.28 → $0.2518 as egress is now computed | The first invoice |
 
