@@ -29,6 +29,7 @@ import {
 } from "@shipcheck/core";
 
 import { checkDestinationShape } from "./cloud/destination.js";
+import { isNavigationReadError, readAcrossNavigation } from "./navigation-read.js";
 import { MutationGuard } from "./mutation-guard.js";
 
 const CREDENTIAL_FIELD = /password|otp|one-time/i;
@@ -346,8 +347,8 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // before the first pass and after the second; where it moved, both are
     // read again, and a page that never holds still for one reading is
     // reported as still busy, so nothing is concluded from it.
-    let reading = await this.#readOnce(page);
-    for (let again = 0; again < 2 && reading.torn; again += 1) reading = await this.#readOnce(page);
+    let reading = await readAcrossNavigation(() => this.#readOnce(page), () => page.waitForTimeout(POLL_MS));
+    for (let again = 0; again < 2 && reading.torn; again += 1) reading = await readAcrossNavigation(() => this.#readOnce(page), () => page.waitForTimeout(POLL_MS));
     return reading.torn ? { ...reading.observation, busy: true } : reading.observation;
   }
 
@@ -750,7 +751,18 @@ export class PlaywrightAdapter implements BrowserAdapter {
           length: text.length,
           elements: document.querySelectorAll("button, a, input, select, img, li, article").length,
         };
+      }).catch((error: unknown) => {
+        if (!isNavigationReadError(error)) throw error;
+        return null;
       });
+      if (digest === null) {
+        previous = null;
+        reason = "document_navigating";
+        const remaining = until - Date.now();
+        if (remaining < POLL_MS) break;
+        await page.waitForTimeout(POLL_MS);
+        continue;
+      }
       const ready = digest.state === "complete" || (expect === "document" && digest.state !== "loading");
       const quiet = digest.loading === 0;
       const substantive = expect === "document" || digest.length > 0;
@@ -929,11 +941,11 @@ export class PlaywrightAdapter implements BrowserAdapter {
    * screenshot so one that moved since the last observation is never kept.
    */
   async view(): Promise<PageView> {
-    let reading = await this.page.evaluate(readAgentView, VIEW_LINES);
+    let reading = await readAcrossNavigation(() => this.page.evaluate(readAgentView, VIEW_LINES), () => this.page.waitForTimeout(POLL_MS));
     // A page still drawing is given a moment, once, before it is believed.
     if (reading.busy) {
       await this.settle({ timeoutMs: 3_000, expect: "content" });
-      reading = await this.page.evaluate(readAgentView, VIEW_LINES);
+      reading = await readAcrossNavigation(() => this.page.evaluate(readAgentView, VIEW_LINES), () => this.page.waitForTimeout(POLL_MS));
     }
     return reading;
   }
