@@ -3,7 +3,7 @@ import { type AgentModel, readJsonReply } from "./model.js";
 import type { PageView, ViewElement } from "./page-view.js";
 import type { RequirementSpec } from "./spec.js";
 import { type AgentStep, refuseStep } from "./steps.js";
-import { type Opinion, auditOpinion, ceilingTested, needsChangedList, normalise, readOpinion } from "./verify.js";
+import { type Opinion, auditOpinion, ceilingTested, needsChangedList, normalise, readOpinion, thresholdTested } from "./verify.js";
 
 /**
  * Observe → Plan → Validate → Execute → Verify → Replan, bounded.
@@ -35,6 +35,12 @@ export interface Investigation {
   readonly actions: readonly string[];
   readonly replay: readonly ReplayStep[];
   readonly turns: number;
+  /** The evidence was not reached after real attempts: worth one more try by a different route. */
+  readonly stuck?: boolean;
+  /** What led nowhere, handed to the next attempt so it starts somewhere new. */
+  readonly deadEnds?: readonly string[];
+  /** How many times a different route got somewhere after one had led nowhere. */
+  readonly recoveries?: number;
   /** Set where no model could be had, so nothing was decided either way. */
   readonly unavailable?: boolean;
 }
@@ -50,6 +56,8 @@ export interface LoopInput {
   readonly deadline: number;
   readonly now: () => number;
   readonly cancelled: () => boolean;
+  /** Routes an earlier attempt at this same case found to lead nowhere. */
+  readonly prior?: readonly string[];
 }
 
 const PLAN_INSTRUCTION = `You are testing a website against ONE requirement, as an anonymous visitor. You see the page as text; every control has a reference like [e7].
@@ -69,7 +77,9 @@ Rules:
 - Never pay, order, book, buy, subscribe, delete, cancel or send real applications. They are refused.
 - If an action was refused or changed nothing, try a DIFFERENT route. Never repeat it.
 - fail only when the page clearly shows the requirement is broken (wrong value, wrong order, item that should not be there, bad input accepted, the thing absent after you reached where it belongs). unsure when you could not get the evidence. Never guess.
-- check (optional): {"type":"order","values":[values in the order shown],"direction":"asc|desc"} or {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n}. Compare numbers as numbers.`;
+- check (optional, and worked out again in code, so only give what you really copied from a PAGE): {"type":"order","values":[values in the order shown],"direction":"asc|desc"} | {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n} | {"type":"sum","parts":["£4.00","£12.50"],"total":"£16.50"} for a total or breakdown | {"type":"every","items":["list entries as shown"],"contains":"word","mode":"all|none"} for a filter or facet | {"type":"unique","items":["entries read across pages"],"stated_total":n} for paging.
+- Paging: open the next page and read it before judging a list; the last page too when the rule is about all items.
+- A rule that depends on a condition (over a threshold, for a type of customer) needs one case where the condition holds AND, to fail it, one where it does not; try both when you can.`;
 
 const JUDGE_INSTRUCTION = `You independently audit a website test. You get ONE requirement, the steps a tester took with what changed, and the page as it ended. Decide from this record only.
 Reply with JSON only: {"verdict":"pass|fail|unsure","reason":"<=40 words","quotes":["exact page text"],"check":null}
@@ -79,7 +89,7 @@ Reply with JSON only: {"verdict":"pass|fail|unsure","reason":"<=40 words","quote
 - fail: the record clearly shows a condition is broken. Check exact figures, names, units, order (compare numbers as numbers, watch for 1,100 sorting before 850), every item for "every/all/only" rules, and whether bad input was really refused (a success message or acceptance is a failure).
 - A search, filter or sort that changed nothing proves nothing. A limit is untested until an amount large enough to meet it has been tried.
 - unsure: the needed page, action or data is not in the record, a list has more pages that were not read, or the step that shows the behaviour did not happen.
-- check (optional): {"type":"order","values":[...],"direction":"asc|desc"} or {"type":"compare","observed":"text holding the figure","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n}.`;
+- check (optional, recomputed in code): {"type":"order","values":[...],"direction":"asc|desc"} | {"type":"compare","observed":"...","observed_number":n,"op":"eq|le|ge|lt|gt","expected_number":n} | {"type":"sum","parts":[...],"total":"..."} | {"type":"every","items":[...],"contains":"word","mode":"all|none"} | {"type":"unique","items":[...],"stated_total":n}.`;
 
 function renderView(view: PageView, limit: number): string {
   const path = (() => {
@@ -205,10 +215,30 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
   let entered = false;
   let listChanged = false;
   let sendStopped = false;
+  /** What has been tried and led nowhere, so a replan is told why and cannot repeat it. */
+  const deadEnds: string[] = (input.prior ?? []).map((one) => `(earlier attempt) ${one}`);
+  const followed = new Set<string>();
+  let recovered = 0;
   const addresses = new Set<string>([view.url]);
 
   let unavailable = false;
-  const give = (verdict: Investigation["verdict"], reason: string, quotes: readonly string[] = []): Investigation => ({ verdict, reason, quotes, actions, replay, turns, ...(unavailable ? { unavailable: true } : {}) });
+  const give = (verdict: Investigation["verdict"], reason: string, quotes: readonly string[] = []): Investigation => ({ verdict, reason, quotes, actions, replay, turns, ...(verdict === "unsure" && !unavailable && !sendStopped ? { stuck: true, deadEnds: deadEnds.slice(-8) } : {}), ...(recovered > 0 ? { recoveries: recovered } : {}), ...(unavailable ? { unavailable: true } : {}) });
+
+  /** Links on this page that no step has followed yet and that stay on the site: other routes to try. */
+  const unexplored = (page: PageView): string => {
+    let here: URL;
+    try { here = new URL(page.url); } catch { return ""; }
+    const found: string[] = [];
+    for (const element of page.elements) {
+      if (found.length >= 10) break;
+      if (element.kind !== "link" || element.disabled || element.name === "" || followed.has(element.name.toLowerCase())) continue;
+      if (/^(?:mailto:|tel:|javascript:|#)/iu.test(element.href) || element.href === "") continue;
+      try { if (new URL(element.href, here).origin !== here.origin) continue; } catch { continue; }
+      if (refuseStep({ op: "click", ref: element.ref }, page, { origin: here.origin }) !== null) continue;
+      found.push(`[${element.ref}] “${element.name.slice(0, 50)}” → ${element.href.slice(0, 60)}`);
+    }
+    return found.length === 0 ? "" : `LINKS NOT FOLLOWED YET (other routes):\n${found.join("\n")}`;
+  };
 
   /** Plans and acts until the planner finishes or the bounds are met. */
   const plan = async (turnLimit: number, objection: string): Promise<Opinion | string> => {
@@ -224,6 +254,8 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
           specBlock(input),
           history.length === 0 ? "" : `DONE SO FAR:\n${history.slice(-10).join("\n")}`,
           note === "" ? "" : `REVIEWER OBJECTION (investigate with a different approach): ${note}`,
+          deadEnds.length === 0 ? "" : `WHAT DID NOT WORK (say why, then take a materially different route, not a variation of the same one):\n${deadEnds.slice(-6).map((one) => `- ${one}`).join("\n")}`,
+          deadEnds.length > 0 || stale > 0 || turn >= 2 ? unexplored(view) : "",
           `PAGE:\n${renderView(view, VIEW_CHARS)}`,
           last ? "No more actions are possible. You MUST reply with finish now." : `Turns left: ${String(turnLimit - turn - 1)}.`,
         ].filter((one) => one !== "").join("\n\n"),
@@ -256,14 +288,15 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
         if (step === null) { done.push("(an unreadable step was ignored)"); continue; }
         const element = "ref" in step ? before.elements.find((entry) => entry.ref === step.ref) : undefined;
         const refusal = refuseStep(step, before, { origin: input.origin });
-        if (refusal !== null) { done.push(`${describe(step, element)} → NOT TAKEN: ${refusal}`); break; }
+        if (refusal !== null) { done.push(`${describe(step, element)} → NOT TAKEN: ${refusal}`); deadEnds.push(`${describe(step, element)} was refused: ${refusal}`); break; }
         const key = `${stripped(before).join("|")}#${step.op}#${element?.name ?? ""}#${element?.ref ?? ""}#${"value" in step ? step.value : ""}`;
-        if (tried.has(key)) { done.push(`${describe(step, element)} → SKIPPED: already done on this same page.`); break; }
+        if (tried.has(key)) { done.push(`${describe(step, element)} → SKIPPED: already done on this same page.`); deadEnds.push(`${describe(step, element)} had already been done on this page`); break; }
         tried.add(key);
         const result = await adapter.perform!(step, element);
         if (result.blockedSend === true) sendStopped = true;
-        if (!result.ok) { done.push(`${describe(step, element)} → failed: ${result.detail}`); break; }
+        if (!result.ok) { done.push(`${describe(step, element)} → failed: ${result.detail}`); deadEnds.push(`${describe(step, element)} failed: ${result.detail.slice(0, 120)}`); break; }
         performed += 1;
+        if (element !== undefined && element.name !== "") followed.add(element.name.toLowerCase());
         if (step.op === "viewport") phone = step.value === "phone";
         if (step.op === "type" || step.op === "select" || element?.kind === "checkbox" || element?.kind === "radio" || element?.kind === "button") entered = true;
         actions.push(describe(step, element));
@@ -283,6 +316,9 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
       const changed = difference(before, view);
       // Lines gone or moved after an entry: a list was narrowed or reordered.
       if (entered && (changed.includes("disappeared:") || changed.includes("different order"))) listChanged = true;
+      if (changed === "no visible change" && done.length > 0 && !done.some((one) => one.includes("NOT TAKEN") || one.includes("failed"))) deadEnds.push(`${done.join(" Then ")} changed nothing on the page`);
+      // A route that changed the page after something had led nowhere is a recovery.
+      if (changed !== "no visible change" && deadEnds.length > 0 && stale > 0) recovered += 1;
       stale = changed === "no visible change" ? stale + 1 : 0;
       history.push(`${String(history.length + 1)}. ${done.join(" Then ")} ⇒ ${changed}`);
     }
@@ -317,6 +353,7 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
     if (spec.needsPhoneViewport && !phone) return "the rule is about a phone screen and the page was never viewed at that width";
     if (spec.needsInteraction && performed === 0) return "the behaviour was never exercised";
     if (verdict === "pass" && !ceilingTested(input.requirement, corpus.join("\n"))) return "no amount large enough to reach the stated maximum was tried";
+    if (verdict === "pass" && !thresholdTested(input.requirement, corpus.join("\n"))) return "no amount that reaches the stated threshold was ever tried, so the rule's effect was not seen";
     if (verdict === "pass" && !spec.expectsRejection && needsChangedList(input.requirement) && !listChanged) return "the search, filter or sort changed nothing, so it shows nothing";
     if (verdict === "pass" && spec.expectsRejection && replay.every((one) => one.op !== "type" && one.op !== "select" && one.op !== "click" && one.op !== "press_enter")) return "no bad entry was ever tried";
     return null;

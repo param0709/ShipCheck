@@ -90,9 +90,22 @@ test("acts, is refused the order button, and reaches an evidenced failure it can
   expect(seen.length).toBe(calls);
 });
 
-test("gives no verdict on evidence the page does not hold", async ({ page }) => {
-  const { result } = await run(page, "Red plate £99");
-  expect(result).toMatchObject({ kind: "blocked" });
+test("gives no verdict on evidence the page does not hold, after one more try by another route", async ({ page }) => {
+  const { runner, result } = await run(page, "Red plate £99");
+  expect(result).toMatchObject({ kind: "interaction_failed" });
+  const again = await runner.attempt(testCase, 1, Date.now() + 60_000);
+  expect(again).toMatchObject({ kind: "blocked", recovery: { proposedBy: "model" } });
+});
+
+test("a second attempt is told what led nowhere and which links were not followed", async ({ page }) => {
+  const { runner, seen } = await run(page, "Red plate £99");
+  const before = seen.length;
+  await runner.attempt(testCase, 1, Date.now() + 60_000);
+  const prompts = seen.slice(before).filter((one) => one.role === "plan").map((one) => one.prompt).join("\n");
+  expect(prompts).toContain("(earlier attempt)");
+  expect(prompts).toContain("LINKS NOT FOLLOWED YET");
+  expect(prompts).toContain("WHAT DID NOT WORK");
+  expect(did).toEqual([]);
 });
 
 test("stops data a harmless-looking control tries to send, and judges nothing from it", async ({ page }) => {

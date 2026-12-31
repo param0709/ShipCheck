@@ -31,6 +31,11 @@ export interface AgentRunnerOptions {
 
 const INTERPRETATION: Interpretation = { intent: "agent_plan", source: "model" };
 const PLANNED = "AI-planned browser test, confirmed by an independent second review.";
+const PLANNED_AGAIN = "AI-planned browser test by a different route, after the first route led nowhere, confirmed by an independent second review.";
+/** The time a second go needs to be worth starting. */
+const SECOND_GO_MS = 24_000;
+const SECOND_GO_RESERVE_MS = 20_000;
+const FIRST_GO_MIN_MS = 45_000;
 const DETERMINISTIC_SHARE_MS = 22_000;
 
 export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
@@ -52,7 +57,10 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
   const observedOf = (found: Investigation): string =>
     `${found.reason}${found.quotes.length === 0 ? "" : ` Seen on the page: ${found.quotes.map((quote) => `“${quote.slice(0, 120)}”`).join("; ")}`}`.slice(0, 600);
 
-  const toResult = async (testCase: TestCase, found: Investigation, deadline: number): Promise<AttemptResult> => {
+  /** What each unfinished case learned, so its second attempt does not start from nothing. */
+  const learned = new Map<string, readonly string[]>();
+
+  const toResult = async (testCase: TestCase, found: Investigation, deadline: number, strategy: string = PLANNED): Promise<AttemptResult> => {
     const actions = [...found.actions];
     if (found.verdict === "unsure") {
       return {
@@ -70,7 +78,7 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
       observed: observedOf(found),
       ...evidence,
       ...(actions.length === 0 ? {} : { actions }),
-      strategy: PLANNED,
+      strategy,
       interpretation: INTERPRETATION,
     };
   };
@@ -140,6 +148,34 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
         };
       }
 
+      // The second go at a case whose evidence the first one could not reach:
+      // no rules, no repeat, and told what already led nowhere.
+      const earlier = learned.get(testCase.id);
+      if (attemptIndex > 0 && earlier !== undefined) {
+        learned.delete(testCase.id);
+        owner.set(testCase.id, "agent");
+        const again: LoopInput = {
+          spec, requirement: `${requirement.text} Expected: ${requirement.expected}`, caseNote: caseNote(testCase), adapter, model,
+          origin: new URL(options.origin).origin, deadline, now, cancelled, prior: earlier,
+        };
+        await restart(testCase);
+        const second = await investigate(again);
+        const result = await toResult(testCase, second, deadline, PLANNED_AGAIN);
+        if (second.verdict !== "unsure") reported.set(testCase.id, { found: second, result });
+        return {
+          ...result,
+          recovery: {
+            cause: "content_absent",
+            initialFailure: `The first route did not reach the evidence (${earlier.slice(-1)[0] ?? "no step led anywhere"}).`.slice(0, 300),
+            chosen: "a different route",
+            rationale: "The earlier dead ends were handed to the planner, which was told to take a materially different route and was shown the links not yet followed.",
+            difference: "The steps that failed or changed nothing were barred, and the page was read afresh from a clean start.",
+            stateChange: second.verdict === "unsure" ? "Still no verdict." : `Reached: ${second.reason}`.slice(0, 400),
+            proposedBy: "model",
+          },
+        };
+      }
+
       const key = testCase.target === undefined ? `${requirement.id}|${testCase.viewport}` : testCase.id;
       const reuse = settled.get(key);
       if (reuse !== undefined && reuse.verdict !== "fail") {
@@ -170,7 +206,10 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
         }
       }
       await restart(testCase);
-      const found = await investigate(input);
+      // Time is kept back for a second go by another route, where there is
+      // enough of it for the first go still to be worth making.
+      const keepBack = deadline - now() > FIRST_GO_MIN_MS ? SECOND_GO_RESERVE_MS : 0;
+      const found = await investigate({ ...input, deadline: deadline - keepBack });
       // With no model to be had, a failure the rules reached stands and is
       // confirmed as usual. A pass nobody else has looked at does not.
       if (found.unavailable === true && first.kind === "mismatch") {
@@ -196,6 +235,19 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
       // A verdict only the rules reached, that the investigation could neither
       // confirm nor refute, has had no second opinion and is not reported.
       owner.set(testCase.id, "agent");
+      // Evidence not reached after real attempts, with time left: say so, and
+      // the coordinator makes one more attempt, by another route.
+      if (found.verdict === "unsure" && found.stuck === true && attemptIndex === 0 && !cancelled() && deadline - now() > SECOND_GO_MS) {
+        learned.set(testCase.id, found.deadEnds ?? []);
+        owner.delete(testCase.id);
+        return {
+          kind: "interaction_failed",
+          reason: `The evidence was not reached: ${found.reason}`.slice(0, 300),
+          ...(found.actions.length === 0 ? {} : { actions: [...found.actions] }),
+          interpretation: INTERPRETATION,
+          diagnostics: { code: "CONTROL_NOT_FOUND", stage: "interaction", strategy: PLANNED },
+        };
+      }
       const result = await toResult(testCase, found, deadline);
       settled.set(key, found);
       reported.set(testCase.id, { found, result });
