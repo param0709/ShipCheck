@@ -84,7 +84,7 @@ const DROP_FROM_RESPONSE = new Set([
  */
 export function isForwardablePath(path: string): boolean {
   if (path.startsWith("/api/internal/")) return false;
-  return path.startsWith("/api/cloud/") || path === "/api/cloud" || path.startsWith("/api/auth/");
+  return path === "/api/health" || path.startsWith("/api/cloud/") || path === "/api/cloud" || path.startsWith("/api/auth/");
 }
 
 /** Joins the backend base and a path into one URL, with exactly one slash between. */

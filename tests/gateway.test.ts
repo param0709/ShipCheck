@@ -67,6 +67,8 @@ describe("the gateway only forwards person-facing routes", () => {
     expect(isForwardablePath("/api/cloud/runs")).toBe(true);
     expect(isForwardablePath("/api/cloud/runs/abc/report")).toBe(true);
     expect(isForwardablePath("/api/auth/session")).toBe(true);
+    expect(isForwardablePath("/api/health")).toBe(true);
+    expect(isForwardablePath("/api/healthz")).toBe(false);
     expect(isForwardablePath("/api/internal/reconcile")).toBe(false);
     expect(isForwardablePath("/api/internal/runs")).toBe(false);
     expect(isForwardablePath("/api/assistant")).toBe(false);
