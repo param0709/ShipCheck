@@ -17,7 +17,6 @@ test("the hero matches the approved wording and both calls to action work", asyn
     page.getByText("For sites you are authorised to test only, in any industry.", { exact: false }),
   ).toBeVisible();
 
-  // Preparing a run works here; only the run itself needs the local app.
   await page.getByRole("link", { name: "Test My Website" }).click();
   await expect(page).toHaveURL(/\/workspace$/);
 
@@ -27,7 +26,7 @@ test("the hero matches the approved wording and both calls to action work", asyn
   await expect(page.getByText("Demo mode")).toBeVisible();
 
   // Get Started leads the same way as the hero, and the section links work
-  // from the installation page, not only from the home page.
+  // from the home page.
   await page.goto("/");
   await page.getByRole("link", { name: "Get Started" }).click();
   await expect(page).toHaveURL(/\/workspace$/);
@@ -35,7 +34,11 @@ test("the hero matches the approved wording and both calls to action work", asyn
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Install for Mac" })).toHaveCount(0);
 
+  await expect(page.getByRole("link", { name: "Installation" })).toHaveCount(0);
+
+  // The old installation address is gone and leads to the home page.
   await page.goto("/install");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("product validation agent");
   await expect(page.getByRole("link", { name: "Features" })).toHaveAttribute("href", "/#features");
   await expect(page.getByRole("link", { name: "How it works" })).toHaveAttribute(
     "href",
@@ -74,25 +77,10 @@ test("the navigation hides on scroll down and returns on scroll up", async ({ pa
   await expect(header).toHaveAttribute("data-hidden", "false");
 });
 
-/**
- * The repository is real now, so the commands are shown and must be the ones
- * that were actually run. A placeholder handle would be worse than nothing.
- */
-test("the install page shows the commands that were tested", async ({ page }) => {
-  await page.goto("/install");
-  const commands = await page.locator("pre code").innerText();
-  expect(commands).toContain("git clone https://github.com/");
-  expect(commands).toContain("npm ci");
-  expect(commands).toContain("npm run start:local");
-  expect(commands).not.toContain("YOUR_HANDLE");
-  await expect(page.getByText("750 MB")).toBeVisible();
-  await expect(page.getByText("npm run fetch:model")).toBeVisible();
-});
-
 for (const size of WIDTHS) {
   test(`no horizontal overflow at ${size.name} px`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
-    for (const path of ["/", "/install", "/demo", "/voltcart"]) {
+    for (const path of ["/", "/workspace", "/demo", "/voltcart"]) {
       await page.goto(path);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

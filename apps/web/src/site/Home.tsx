@@ -36,12 +36,12 @@ const FAQ = [
   {
     question: "Which sites can ShipCheck test?",
     answer:
-      "Any site you are authorised to test that is reachable over HTTP or HTTPS without signing in — a shop, a jobs board, a help centre, a course catalogue, a booking site — including one running on your own machine. ShipCheck never signs in, pays, buys or submits a form with real effects.",
+      "Any site you are authorised to test that is reachable over HTTP or HTTPS without signing in — a shop, a jobs board, a help centre, a course catalogue, a booking site — as long as it is reachable from the internet. ShipCheck never signs in, pays, buys or submits a form with real effects.",
   },
   {
     question: "Where does the test actually run?",
     answer:
-      "Driving a real browser needs a real browser. On this site the demo runs in your own tab. Testing your own site runs it either in ShipCheck's isolated browser in the cloud, where your site has to be reachable from the internet, or in Chrome on your own computer through the local runner. ShipCheck tells you which one applies before you upload anything, and the local runner is the only way to test a site on your own machine or network.",
+      "In ShipCheck's own isolated browser in the cloud, so your site has to be reachable from the internet. There is nothing to install. The interactive demo is the one exception: it tests a sample shop inside your browser tab.",
   },
   {
     question: "What is in the PDF report?",
@@ -51,12 +51,12 @@ const FAQ = [
   {
     question: "What happens to my data?",
     answer:
-      "Your PRD is always read in your own browser; the file itself is never uploaded. What happens next depends on where the run happens. A run in this tab or on your own computer keeps everything there: nothing is written to a database or to persistent browser storage, and reloading the page ends the session. A cloud run is different, because it has to outlive your tab: the requirements and tests you approved, the address you gave, the progress and the report, including any screenshot the evidence rules allow, are stored privately by ShipCheck and removed automatically after 30 days. Only your signed-in session can read them. Separately, if you ask the assistant a question and agree to it, the report's own records are sent to a model provider to be put into words; that is off until you say yes and is never assumed.",
+      "Your PRD is always read in your own browser; the file itself is never uploaded. The demo keeps everything in your tab: nothing is written to a database or to persistent browser storage, and reloading the page ends the session. A test of your own site is different, because it has to outlive your tab: the requirements and tests you approved, the address you gave, the progress and the report, including any screenshot the evidence rules allow, are stored privately by ShipCheck and removed automatically after 30 days. Only your signed-in session can read them. Separately, if you ask the assistant a question and agree to it, the report's own records are sent to a model provider to be put into words; that is off until you say yes and is never assumed.",
   },
   {
     question: "Can I download the report later?",
     answer:
-      "For a run in this tab or on your own computer, no: the report is generated from the session you are in and the file is yours once downloaded, because nothing is kept. A cloud run does keep its report, so you can open it again from your list of runs until the 30-day retention removes it.",
+      "For the demo, no: the report is generated from the session you are in and the file is yours once downloaded, because nothing is kept. A test of your own site does keep its report, so you can open it again from your list of runs until the 30-day retention removes it.",
   },
 ] as const;
 
@@ -117,9 +117,8 @@ export function Home(): JSX.Element {
             </LinkButton>
           </div>
           <p className="mt-6 text-sm text-muted">
-            For sites you are authorised to test only, in any industry. A test runs either in
-            ShipCheck&apos;s own isolated browser or on your own computer, and ShipCheck says which
-            before you upload anything.
+            For sites you are authorised to test only, in any industry. A test runs in
+            ShipCheck&apos;s own isolated cloud browser, so there is nothing to install.
           </p>
         </div>
       </div>

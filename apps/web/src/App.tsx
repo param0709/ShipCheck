@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Nav } from "./site/Nav.js";
 import { Footer } from "./site/Footer.js";
 import { Home } from "./site/Home.js";
-import { Install } from "./site/Install.js";
 import { LocalWorkspace } from "./workspace/LocalWorkspace.js";
 import { Workspace } from "./workspace/Workspace.js";
 import { VoltCart } from "@shipcheck/voltcart";
@@ -44,8 +43,7 @@ export function App(): JSX.Element {
       </a>
       <Nav />
       <div id="content">
-        {route === "/" ? <Home /> : null}
-        {route === "/install" ? <Install /> : null}
+        <Home />
       </div>
       <Footer />
     </div>

@@ -4,6 +4,9 @@
   "installCommand": "npm ci",
   "outputDirectory": "apps/web/dist",
   "rewrites": [
+    { "source": "/api/cloud", "destination": "/api/gateway?__route=cloud" },
+    { "source": "/api/cloud/:__path*", "destination": "/api/gateway?__route=cloud" },
+    { "source": "/api/auth/:__path*", "destination": "/api/gateway?__route=auth" },
     { "source": "/((?!api/|assets/|samples/|models/|favicon|.*\\..*).*)", "destination": "/index.html" }
   ]
 }

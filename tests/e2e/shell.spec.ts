@@ -6,8 +6,8 @@ test("the public shell serves its routes and observes a real DOM change", async 
   await expect(page.getByText("For sites you are authorised to test only", { exact: false })).toBeVisible();
 
   // A deep link must resolve on refresh, not 404.
-  await page.goto("/install");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Run ShipCheck");
+  await page.goto("/workspace");
+  await expect(page.getByText("Step 1 of 7")).toBeVisible();
 
   // The workspace opens at its first step rather than showing a finished state.
   await page.goto("/demo");

@@ -38,7 +38,9 @@ describe("what the product says about a person's data", () => {
     expect(dataStatement("local").leavesBrowser.join(" ")).toContain("after you agree to it");
   });
 
-  it("tells a blocked or plan-only visitor the same truth as a local one", () => {
-    expect(dataStatement("blocked")).toEqual(dataStatement("local"));
+  it("tells a visitor who has not started a run what a run would store", () => {
+    expect(dataStatement("blocked")).toEqual(dataStatement("plan_only"));
+    expect(dataStatement("plan_only").summary).toContain("in the cloud");
+    expect(dataStatement("plan_only").summary).not.toContain("your own computer");
   });
 });

@@ -46,10 +46,23 @@ export function dataStatement(place: ExecutionPlace): DataStatement {
     };
   }
 
-  if (place === "local" || place === "plan_only" || place === "blocked") {
+  if (place === "plan_only" || place === "blocked") {
     return {
       summary:
-        "Your document is read in this browser and is not uploaded. A run on your own computer keeps everything on it.",
+        "Your document is read in this browser and is not uploaded. If you start a run, the requirements you approve, the screenshots and the report are stored by ShipCheck in the cloud.",
+      leavesBrowser: [
+        "nothing until a run starts, unless you ask the assistant a question, which sends the report's own records to a model provider and only after you agree to it",
+      ],
+      whoCanRead: "You. Nothing is written to a database or to persistent browser storage until a run starts.",
+      retention: `Until a run starts, the session ends when you reload or close the page, and nothing survives it. A cloud run's evidence and report are removed after ${String(EVIDENCE_RETENTION_DAYS)} days.`,
+      deletion: "Close the tab before starting a run and nothing is kept.",
+    };
+  }
+
+  if (place === "local") {
+    return {
+      summary:
+        "Your document is read in this browser and is not uploaded. A test run from this app keeps everything on this machine.",
       leavesBrowser: [
         "nothing, unless you ask the assistant a question, which sends the report's own records to a model provider and only after you agree to it",
       ],

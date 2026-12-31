@@ -7,10 +7,8 @@ import { useRuntime } from "../local/runtime.js";
 import { useSession } from "./session.js";
 
 /**
- * Picks up a plan reviewed somewhere this page could not run it. The hosted
- * site can read a document and plan a run but cannot drive another website, so
- * without this the person had to upload the same document again here and
- * review the same requirements a second time.
+ * Picks up a plan file that was reviewed earlier. Offered by the local app
+ * only; the hosted service neither produces nor asks for plan files.
  */
 function OpenReviewedPlan(): JSX.Element {
   const session = useSession();
@@ -92,7 +90,7 @@ export function Step1Details(): JSX.Element {
       <p className="mt-3 text-muted">
         {session.mode === "demo"
           ? "The demo tests VoltCart, a small shop that runs in this page. Nothing you do here reaches another site."
-          : "Testing is temporary. ShipCheck opens a fresh browser, works through the plan you approve and keeps nothing afterwards."}
+          : "ShipCheck opens a fresh, isolated browser and works through the plan you approve."}
       </p>
 
       <form
@@ -200,7 +198,7 @@ export function Step1Details(): JSX.Element {
           Continue to the document <span aria-hidden="true">→</span>
         </button>
       </form>
-      {session.mode === "external" ? <OpenReviewedPlan /> : null}
+      {session.mode === "external" && runtime === "connected" ? <OpenReviewedPlan /> : null}
       {runtime === "cloud" ? <CloudRuns /> : null}
     </div>
   );

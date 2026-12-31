@@ -69,7 +69,7 @@ test("Get Started reaches a plan for an external site, and the agent accepts it"
 
 test("the session survives moving between pages and a reload, and is never stored", async ({ page }) => {
   await page.goto(home());
-  await page.getByRole("navigation").getByRole("link", { name: "Installation" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "How it works" }).click();
   await page.getByRole("link", { name: "ShipCheck home" }).click();
   await page.getByRole("link", { name: "Test My Website" }).click();
   await expect(page.getByText("External mode")).toBeVisible();
@@ -86,15 +86,7 @@ for (const [name, query] of [["no", ""], ["an old", "?cap=b2xk"]] as const) {
   test(`a tab with ${name} capability is told how to connect and gets no workspace`, async ({ page }) => {
     await page.goto(`${base}/${query}`);
     await page.getByRole("link", { name: "Get Started" }).click();
-    await expect(page.getByRole("heading", { name: "Open the link from your terminal" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Open the current link" })).toBeVisible();
     await expect(page.getByLabel("Address")).toHaveCount(0);
   });
 }
-
-test("the hosted build prepares an external run and hands the run itself over", async ({ page }) => {
-  await page.goto("/workspace");
-  await expect(page).toHaveURL(/\/workspace$/);
-  await expect(page.getByText("Step 1 of 7")).toBeVisible();
-  await expect(page.getByLabel("Address")).toBeVisible();
-  await expect(page.getByText("on your own computer", { exact: false })).toBeVisible();
-});

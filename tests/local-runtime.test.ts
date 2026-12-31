@@ -19,15 +19,38 @@ async function agent() {
 
 describe("telling the local app from the hosted site", () => {
   /**
-   * A hosted page is no longer necessarily a page with nothing behind it: the
-   * cloud service serves the same bundle and does run tests. So the page asks
-   * its own server what it is, and a static host — which answers with the page
-   * itself rather than JSON — is still "hosted" and still offers no agent.
+   * Anything short of a clear answer is an outage. The page never decides to
+   * run somewhere else instead.
    */
-  it("asks its own server what it is, and treats a static host as hosted", async () => {
+  it("calls a server that does not answer clearly unavailable", async () => {
     const page = vi.fn(async () => new Response("<!doctype html>")) as unknown as typeof fetch;
-    expect(await detectRuntime("shipcheck-woad.vercel.app", "anything", page)).toBe("hosted");
-    expect(page).toHaveBeenCalledWith("/api/health");
+    expect(await detectRuntime("shipcheck-woad.vercel.app", "anything", page)).toBe("unavailable");
+    expect(page).toHaveBeenCalledWith("/api/health", expect.anything());
+
+    const down = (async () => new Response("{}", { status: 502 })) as unknown as typeof fetch;
+    expect(await detectRuntime("shipcheck.example", null, down)).toBe("unavailable");
+    const offline = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    expect(await detectRuntime("shipcheck.example", null, offline)).toBe("unavailable");
+  });
+
+  it("does not ask a person to sign in when the session check itself fails", async () => {
+    for (const status of [500, 502, 503, 504]) {
+      const request = (async (input: string) =>
+        input === "/api/health"
+          ? Response.json({ runtime: "cloud" })
+          : Response.json({ reason: "down" }, { status })) as unknown as typeof fetch;
+      expect(await detectRuntime("shipcheck.example", null, request), String(status)).toBe("unavailable");
+    }
+  });
+
+  it("never treats a hosted page as having a local app, whatever the server says", async () => {
+    const desktop = (async () =>
+      Response.json({ service: "shipcheck-local", runtime: "desktop" })) as unknown as typeof fetch;
+    for (const capability of [null, "anything"]) {
+      expect(await detectRuntime("shipcheck.example", capability, desktop)).toBe("unavailable");
+    }
   });
 
   it("reports the cloud runtime, and whether this person is signed in", async () => {
@@ -49,9 +72,9 @@ describe("telling the local app from the hosted site", () => {
     expect(await detectRuntime("shipcheck.example", null, signedOut)).toBe("signin");
   });
 
-  it("treats a loopback static server as hosted", async () => {
+  it("treats a loopback static server as unavailable", async () => {
     const page = (() => Promise.resolve(new Response("<!doctype html>"))) as typeof fetch;
-    expect(await detectRuntime("127.0.0.1", null, page)).toBe("hosted");
+    expect(await detectRuntime("127.0.0.1", null, page)).toBe("unavailable");
   });
 
   it("connects only with this launch's capability", async () => {
@@ -70,7 +93,7 @@ describe("links", () => {
   });
 
   it("sends the main action to the workspace, wherever it is read", () => {
-    // Preparing a run works anywhere; only the run itself needs the local app.
+    // Preparing a run works in the page; only the run itself needs the service.
     expect(startHref()).toBe("/workspace");
   });
 

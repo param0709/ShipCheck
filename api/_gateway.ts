@@ -94,11 +94,48 @@ export function backendUrl(base: string, path: string): string {
   return `${root}${tail}`;
 }
 
+/** True when the path, as the backend will actually see it, may be forwarded. */
+function resolvesInside(base: string, path: string): boolean {
+  try {
+    const root = new URL(base);
+    const target = new URL(backendUrl(base, path));
+    const prefix = root.pathname.replace(/\/+$/u, "");
+    return target.origin === root.origin && isForwardablePath(target.pathname.slice(prefix.length));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The backend path one request asks for, query included, or null when it asks
+ * for nothing this gateway serves. A rewritten request carries the path in
+ * `__route` and `__path`; an unrewritten one carries it in its own pathname.
+ */
+export function requestedPath(request: Request): string | null {
+  // The base only matters if a runtime ever hands over a bare path.
+  const url = new URL(request.url, "http://gateway.invalid");
+  const route = url.searchParams.get("__route");
+  const rest = url.searchParams.get("__path") ?? "";
+  const query = new URLSearchParams(url.searchParams);
+  for (const name of ["__route", "__path", "...path"]) query.delete(name);
+  const search = query.size === 0 ? "" : `?${query.toString()}`;
+
+  if (route === null) {
+    if (url.pathname === "/api/gateway") return null;
+    return url.pathname + search;
+  }
+  if (route !== "cloud" && route !== "auth") return null;
+  const segments = rest.split("/").filter((segment) => segment !== "");
+  // A "." or ".." would be resolved away before the backend saw it.
+  if (segments.some((segment) => segment === "." || segment === "..")) return null;
+  return ["/api", route, ...segments.map(encodeURIComponent)].join("/") + search;
+}
+
 /** A small JSON reply, used only for the gateway's own errors. */
 function gatewayError(status: number, reason: string): Response {
   return new Response(JSON.stringify({ reason }), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 }
 
@@ -116,6 +153,14 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
   if (options.backendBase.trim() === "") {
     return gatewayError(503, "The backend is not configured for this deployment.");
   }
+  // The ID token's audience is the service URL exactly, without a trailing slash.
+  const base = options.backendBase.trim().replace(/\/+$/u, "");
+  if (!URL.canParse(base)) {
+    return gatewayError(503, "The backend is not configured for this deployment.");
+  }
+  if (!resolvesInside(base, path)) {
+    return gatewayError(404, "This route is not served here.");
+  }
 
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const method = request.method.toUpperCase();
@@ -132,7 +177,7 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
 
   let token: string;
   try {
-    token = await options.mint.idTokenFor(options.backendBase);
+    token = await options.mint.idTokenFor(base);
   } catch (error) {
     // The browser is told only that the gateway could not authenticate to the
     // backend; the detail goes to the server log, never to the browser.
@@ -156,13 +201,22 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
   if (body !== undefined) init.body = new Uint8Array(body);
   let upstream: Response;
   try {
-    upstream = await call(backendUrl(options.backendBase, path), init);
+    upstream = await call(backendUrl(base, path), init);
   } catch (error) {
     const aborted = error instanceof Error && error.name === "AbortError";
     console.error(`[gateway] backend call failed: ${describe(error)}`);
     return gatewayError(aborted ? 504 : 502, aborted ? "The backend did not answer in time." : "The backend could not be reached.");
   } finally {
     clearTimeout(timer);
+  }
+
+  // Cloud Run's own refusal is a web page, the application's is JSON. The
+  // former means this gateway is not allowed in, which is an outage: passing it
+  // on would ask a person to sign in again over a deployment mistake.
+  const type = upstream.headers.get("content-type") ?? "";
+  if ((upstream.status === 401 || upstream.status === 403) && !type.includes("json")) {
+    console.error(`[gateway] the backend platform refused the gateway (${String(upstream.status)})`);
+    return gatewayError(502, "The backend refused the gateway.");
   }
 
   const outHeaders = new Headers();
@@ -326,4 +380,27 @@ export async function tokenMinterFromEnv(
     });
   }
   return null;
+}
+
+/**
+ * Forwards a request for one backend path using this deployment's settings.
+ * Every way it can fail answers with a status and a plain reason, never a
+ * crash, so the page can say the service is unavailable and offer a retry.
+ */
+export async function gatewayResponse(
+  request: Request,
+  path: string | null,
+  env: Record<string, string | undefined> = process.env,
+): Promise<Response> {
+  if (path === null) return gatewayError(404, "This route is not served here.");
+  const oidc = request.headers.get("x-vercel-oidc-token") ?? env["VERCEL_OIDC_TOKEN"] ?? undefined;
+  let mint: TokenMinter | null;
+  try {
+    mint = await tokenMinterFromEnv(env, oidc);
+  } catch (error) {
+    console.error(`[gateway] the credential settings could not be read: ${describe(error)}`);
+    mint = null;
+  }
+  if (mint === null) return gatewayError(503, "The backend is not configured for this deployment.");
+  return forwardToBackend(request, { backendBase: env["SHIPCHECK_BACKEND_URL"] ?? "", path, mint });
 }

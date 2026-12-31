@@ -8,12 +8,11 @@ import {
   type RunSnapshot,
 } from "@shipcheck/core";
 
-import { localHref, useRuntime } from "../local/runtime.js";
-import { CLONE_COMMANDS, REPO_URL } from "../site/config.js";
-import { startRun, watchCloudRun, type RunSession } from "../run/run-session.js";
+import { refreshRuntime, useRuntime, useRuntimeProbing } from "../local/runtime.js";
+import { ServiceUnavailableError, startRun, watchCloudRun, type RunSession } from "../run/run-session.js";
 import { approvalKey, executionAttempt } from "../run/attempt.js";
 import { useSession } from "./session.js";
-import { downloadPlan } from "./plan-file.js";
+import { ServiceUnavailable } from "./ServiceUnavailable.js";
 
 const IDLE: Progress = {
   processed: 0,
@@ -90,68 +89,6 @@ function Counter({
   );
 }
 
-/**
- * What the hosted site can honestly offer at this step. The plan is ready, but
- * driving another site needs a real browser on the person's own machine, so
- * the run is handed over rather than faked here.
- */
-function HandOver({ cases, site }: { readonly cases: number; readonly site: string }): JSX.Element {
-  const session = useSession();
-  return (
-    <div className="max-w-3xl">
-      <h1 className="text-3xl font-bold tracking-tight">Finish this run on your computer</h1>
-      <p className="mt-3 text-muted">
-        Your plan is approved: {cases} {cases === 1 ? "test" : "tests"} against{" "}
-        <span className="font-semibold">{site === "" ? "your site" : site}</span>. ShipCheck drives
-        a real Chrome window to run them, and a browser cannot drive another website from this
-        page, so the run itself happens on your own machine. Nothing is tested here, and no result
-        is invented in the meantime.
-      </p>
-      <div className="mt-6 rounded-card border border-hairline p-5">
-        <p className="text-sm font-semibold">Take this plan with you</p>
-        <p className="mt-2 text-sm text-muted">
-          Download the plan you just reviewed and open it in the local runner. It carries your
-          requirements, your {cases === 1 ? "test" : "tests"} and your preferences, so there is no
-          second upload and no second review. It carries no approval: you confirm your permission
-          to test the site again, there, before anything runs.
-        </p>
-        <button
-          type="button"
-          onClick={() => {
-            downloadPlan(session);
-          }}
-          className="mt-3 rounded-card bg-action px-4 py-2 text-sm font-semibold text-white"
-        >
-          Download the reviewed plan
-        </button>
-      </div>
-      {REPO_URL === null ? (
-        <p className="mt-6 text-muted">
-          This build was given no repository address, so there is no command to copy here.
-        </p>
-      ) : (
-        <>
-          <p className="mt-6 text-sm font-semibold">Run these commands, then open the address they print:</p>
-          <pre className="mt-3 overflow-x-auto rounded-card bg-[#101828] p-5 font-mono text-sm text-white">
-            <code>{CLONE_COMMANDS(REPO_URL).join("\n")}</code>
-          </pre>
-        </>
-      )}
-      <p className="mt-6 text-sm text-muted">
-        The local app opens this same workspace. Choose &ldquo;Open a reviewed plan&rdquo; there,
-        pick the file you just downloaded, and confirm your permission to test the site.{" "}
-        <a href={localHref("/install")} className="text-action underline">
-          Full installation notes
-        </a>{" "}
-        ·{" "}
-        <a href={localHref("/demo")} className="text-action underline">
-          Try the demo instead
-        </a>
-      </p>
-    </div>
-  );
-}
-
 /** How often a healthy run is read. */
 const POLL_MS = 400;
 
@@ -175,20 +112,27 @@ export function Step6Run(): JSX.Element {
   /** Set when a control the person pressed did not take effect. */
   const [controlProblem, setControlProblem] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
+  /** Set when the run could not be submitted because the service was unreachable. */
+  const [submitProblem, setSubmitProblem] = useState<string | null>(null);
+  /** Counts the person's retries, so the run is submitted again. */
+  const [submission, setSubmission] = useState(0);
+  /** Set while a running test cannot be read. */
+  const [lostContact, setLostContact] = useState<string | null>(null);
+  const retryReadRef = useRef<(() => void) | null>(null);
+  const probing = useRuntimeProbing();
 
   const envelope = session.envelope;
 
-  // The hosted service runs the test itself, so there is nothing to hand over
-  // there. Only a static page with no execution behind it hands over to the
-  // local app.
-  const handOver = runtime === "hosted" && session.mode === "external";
+  // A test of somebody's site runs in the cloud service (or in the local app's
+  // own tab). If neither can take it, nothing runs: there is no fallback.
+  const blocked = session.mode === "external" && runtime !== "cloud" && runtime !== "connected";
 
   // Where the run will happen is not known until the page has asked its own
   // server. Starting before then would run a local engine on a cloud page.
   const runtimeKnown = runtime !== "checking";
 
   useEffect(() => {
-    if (envelope === null || startedRef.current || handOver || !runtimeKnown) return;
+    if (envelope === null || startedRef.current || blocked || !runtimeKnown) return;
     startedRef.current = true;
 
     let ticking = 0;
@@ -250,6 +194,7 @@ export function Step6Run(): JSX.Element {
             .then((reading) => {
               if (stopped || mine !== generation) return;
               delay = POLL_MS;
+              setLostContact(null);
               setProgress(reading.progress);
               setEvents(reading.events);
               setGap(reading.gap);
@@ -269,7 +214,7 @@ export function Step6Run(): JSX.Element {
             })
             .catch((error: unknown) => {
               if (stopped || mine !== generation) return;
-              setFailure(error instanceof Error ? error.message : "Lost contact with the run.");
+              setLostContact(error instanceof Error ? error.message : "Lost contact with the run.");
               // Back off, so a service that is struggling is not hammered.
               delay = Math.min(delay * 2, MAX_POLL_MS);
               schedule();
@@ -279,9 +224,18 @@ export function Step6Run(): JSX.Element {
           if (stopped) return;
           ticking = globalThis.setTimeout(tick, delay);
         };
+        retryReadRef.current = () => {
+          if (ticking !== 0) globalThis.clearTimeout(ticking);
+          delay = POLL_MS;
+          tick();
+        };
         tick();
       })
       .catch((error: unknown) => {
+        if (error instanceof ServiceUnavailableError) {
+          setSubmitProblem(error.message);
+          return;
+        }
         setFailure(error instanceof Error ? error.message : "The run could not start.");
       });
 
@@ -294,7 +248,7 @@ export function Step6Run(): JSX.Element {
     // so the store's own setters are deliberately not dependencies. Nor is the
     // runtime itself: only whether it is known yet, because a later change —
     // signing in, say — must not tear down a run that is already going.
-  }, [envelope, handOver, runtimeKnown]);
+  }, [envelope, blocked, runtimeKnown, submission]);
 
   if (envelope === null) {
     return (
@@ -307,8 +261,38 @@ export function Step6Run(): JSX.Element {
     );
   }
 
-  if (handOver) {
-    return <HandOver cases={session.cases.filter((testCase) => testCase.selected).length} site={session.url} />;
+  // Nothing has started and nothing will until the service answers.
+  if (blocked && runtimeKnown && runRef.current === null) {
+    return (
+      <div className="max-w-3xl space-y-4">
+        <h1 className="text-3xl font-bold tracking-tight">Your run has not started</h1>
+        <ServiceUnavailable
+          message="ShipCheck could not reach its cloud service, so your approved plan has not been run. Nothing has been tested and no result has been made up. Your plan is kept in this tab. Press Retry."
+          retrying={probing}
+          onRetry={() => {
+            void refreshRuntime();
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (submitProblem !== null) {
+    return (
+      <div className="max-w-3xl space-y-4">
+        <h1 className="text-3xl font-bold tracking-tight">Your run is not confirmed</h1>
+        <ServiceUnavailable
+          message={submitProblem}
+          retrying={false}
+          onRetry={() => {
+            startedRef.current = false;
+            setSubmitProblem(null);
+            setFailure(null);
+            setSubmission((count) => count + 1);
+          }}
+        />
+      </div>
+    );
   }
 
   const percent = percentProcessed(progress);
@@ -470,6 +454,20 @@ export function Step6Run(): JSX.Element {
           will hold every result.
         </p>
       ) : null}
+      {lostContact === null ? null : (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-card bg-[#FFFAEB] px-4 py-2 text-sm text-[#B54708]">
+          <p>{lostContact} The run carries on in the service; this page keeps trying.</p>
+          <button
+            type="button"
+            onClick={() => {
+              retryReadRef.current?.();
+            }}
+            className="rounded-card border border-[#FEC84B] px-3 py-1 font-semibold"
+          >
+            Retry now
+          </button>
+        </div>
+      )}
       {failure === null ? null : (
         <p role="alert" className="mt-3 rounded-card bg-[#FEF3F2] px-4 py-2 text-sm text-[#B42318]">
           {failure}
@@ -513,7 +511,7 @@ export function Step6Run(): JSX.Element {
       ) : null}
 
       {/* In the demo the shop runs for real, off to the side. It is never a
-          video or a mock-up, and on an external run the page is in Chrome. */}
+          video or a mock-up, and on an external run the page is in a real browser. */}
       {session.mode === "demo" ? (
         <div aria-hidden="true" className="pointer-events-none fixed left-[-20000px] top-0 overflow-hidden">
           <iframe ref={frameRef} title="Test subject" />

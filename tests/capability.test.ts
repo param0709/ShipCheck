@@ -13,18 +13,17 @@ import {
  * first screen, so these tests fix it there.
  */
 describe("what this page can do with the address", () => {
-  it("says a hosted page plans but does not run, before anything is uploaded", () => {
+  it("says the service is unavailable, and offers only a retry", () => {
     const assessment = assessCapability({
-      runtime: "hosted",
+      runtime: "unavailable",
       mode: "external",
       url: "https://shop.example.com/",
     });
     expect(assessment.place).toBe("plan_only");
     expect(assessment.runsHere).toBe(false);
-    expect(assessment.summary).toContain("cannot run a browser");
-    expect(assessment.action).toContain("local runner");
-    // And it promises the work is not thrown away.
-    expect(assessment.detail).toContain("no second upload");
+    expect(assessment.summary).toContain("unavailable");
+    expect(assessment.action).toContain("Retry");
+    expect(JSON.stringify(assessment)).not.toMatch(/local runner|your (own )?computer|terminal/i);
   });
 
   it("says the cloud runs it and nothing needs installing", () => {
@@ -50,11 +49,11 @@ describe("what this page can do with the address", () => {
       const assessment = assessCapability({ runtime: "cloud", mode: "external", url });
       expect(assessment.place, url).toBe("blocked");
       expect(assessment.runsHere, url).toBe(false);
-      expect(assessment.action, url).toContain("local runner");
+      expect(assessment.action, url).toBe("Use an address that is reachable from the internet.");
     }
   });
 
-  it("runs a local address with the local runner, which is where it belongs", () => {
+  it("runs a local address with the local app, which is where it belongs", () => {
     const assessment = assessCapability({
       runtime: "connected",
       mode: "external",
@@ -82,7 +81,7 @@ describe("what this page can do with the address", () => {
   });
 
   it("never sends the demo anywhere", () => {
-    const assessment = assessCapability({ runtime: "hosted", mode: "demo", url: "/voltcart" });
+    const assessment = assessCapability({ runtime: "unavailable", mode: "demo", url: "/voltcart" });
     expect(assessment.place).toBe("demo");
     expect(assessment.runsHere).toBe(true);
   });

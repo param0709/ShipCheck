@@ -36,11 +36,6 @@ export function Nav(): JSX.Element {
               Features
             </a>
           </li>
-          <li>
-            <a className="hover:text-action" href={localHref("/install")}>
-              Installation
-            </a>
-          </li>
         </ul>
         <div className="ml-auto flex items-center gap-3 md:ml-0">
           <LinkButton href={localHref("/demo")} variant="secondary" className="hidden sm:inline-flex">

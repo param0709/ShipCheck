@@ -13,7 +13,7 @@ export type ExecutionPlace =
   | "demo"
   /** The hosted service runs it in its own isolated browser. */
   | "cloud"
-  /** The local runner on this computer drives a real browser. */
+  /** The local agent on this computer drives a real browser. */
   | "local"
   /** A plan can be prepared here, but something else has to run it. */
   | "plan_only"
@@ -155,8 +155,8 @@ export function assessCapability(input: CapabilityInput): CapabilityAssessment {
   if (runtime === "locked") {
     return {
       place: "plan_only",
-      summary: "The local runner is here, but this tab is not allowed to start a run.",
-      action: "Open the address the terminal printed, which carries this tab's permission.",
+      summary: "The local app is here, but this tab is not allowed to start a run.",
+      action: "Open the complete address the local app gave you, which carries this tab's permission.",
       detail: "The permission is read from this tab's own address and is never stored or guessed.",
       runsHere: false,
     };
@@ -181,7 +181,7 @@ export function assessCapability(input: CapabilityInput): CapabilityAssessment {
         summary: loopback
           ? "This address is on your own computer, so the cloud browser cannot open it."
           : "This address is on a private network, so the cloud browser cannot open it.",
-        action: "Use an address that is reachable from the internet, or run this with the local runner.",
+        action: "Use an address that is reachable from the internet.",
         detail:
           "The cloud worker refuses private and loopback addresses outright, so a run would fail rather than test something else.",
         runsHere: false,
@@ -196,15 +196,14 @@ export function assessCapability(input: CapabilityInput): CapabilityAssessment {
     };
   }
 
-  // runtime === "hosted": this page serves the product but runs nothing.
+  // runtime === "unavailable": the testing service did not answer.
   return {
     place: "plan_only",
-    summary:
-      "This page can read your document and prepare the whole plan, but it cannot run a browser.",
-    action: "Run the plan with the local runner on your own computer, which takes the plan with it.",
-    detail: loopback
-      ? "This address is on your own computer, so only the local runner could reach it in any case."
-      : "Nothing you do here is wasted: the plan you approve is carried over, with no second upload.",
+    summary: "The testing service is unavailable right now, so no test can run.",
+    action: "Press Retry. You can keep preparing your plan in the meantime.",
+    detail: privateAddress
+      ? "This address is on a private network, so a cloud run could not reach it even once the service is back."
+      : "Nothing is run and no result is made up while the service is unreachable.",
     runsHere: false,
   };
 }

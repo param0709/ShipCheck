@@ -4,7 +4,8 @@ import { AssistantDrawer } from "../assistant/AssistantDrawer.js";
 import { Step7Report } from "../report/Step7Report.js";
 import { ExitGuard } from "./ExitGuard.js";
 import { SignOut } from "./SignOut.js";
-import { useRuntime } from "../local/runtime.js";
+import { refreshRuntime, useRuntime, useRuntimeProbing } from "../local/runtime.js";
+import { ServiceUnavailable } from "./ServiceUnavailable.js";
 
 import { Samples } from "../site/Samples.js";
 import { Step1Details } from "./Step1Details.js";
@@ -46,6 +47,7 @@ export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX
   // Only the hosted service holds a session, so only it can be signed out of.
   // Read before any early return: hooks must not sit behind a condition.
   const runtime = useRuntime();
+  const probing = useRuntimeProbing();
   const { enter } = session;
   const [leaving, setLeaving] = useState(false);
 
@@ -115,6 +117,17 @@ export function Workspace({ mode }: { readonly mode: "demo" | "external" }): JSX
     >
       <div className={sideBySide ? "grid gap-10 lg:grid-cols-[1fr_minmax(0,1fr)]" : ""}>
         <div>
+          {/* Step 6 says this itself, where the run would have started. */}
+          {session.mode === "external" && runtime === "unavailable" && session.step < 6 ? (
+            <div className="mb-6 max-w-2xl">
+              <ServiceUnavailable
+                retrying={probing}
+                onRetry={() => {
+                  void refreshRuntime();
+                }}
+              />
+            </div>
+          ) : null}
           {session.step === 1 ? <Step1Details /> : null}
           {session.step === 2 ? <Step2Upload /> : null}
           {session.step === 3 ? <Step3Requirements /> : null}

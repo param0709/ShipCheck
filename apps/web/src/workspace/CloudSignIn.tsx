@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { refreshRuntime } from "../local/runtime.js";
+import { ServiceUnavailable } from "./ServiceUnavailable.js";
 import { WorkspaceFrame } from "./WorkspaceFrame.js";
 
 /**
@@ -19,7 +21,7 @@ type Method = "google" | "invite" | "none" | "unknown";
 
 export function CloudSignIn(): JSX.Element {
   const [credential, setCredential] = useState("");
-  const [state, setState] = useState<"idle" | "sending" | "failed" | "unavailable">("idle");
+  const [state, setState] = useState<"idle" | "sending" | "failed" | "unconfigured" | "unavailable">("idle");
   const [method, setMethod] = useState<Method>("unknown");
   /** Where this deployment sends a person to sign in, where it has one. */
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
@@ -58,13 +60,17 @@ export function CloudSignIn(): JSX.Element {
         body: JSON.stringify({ credential: value }),
       });
       if (response.ok) {
-        // The cookie is set; the workspace asks the server again from scratch.
-        globalThis.location.reload();
+        // The cookie is set; asking the server again moves on to the workspace
+        // without a reload, so nothing already prepared in this tab is lost.
+        await refreshRuntime();
+        setState("idle");
         return;
       }
-      setState(response.status === 503 ? "unavailable" : "failed");
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (body.error === "sign_in_not_configured") setState("unconfigured");
+      else setState(response.status >= 500 ? "unavailable" : "failed");
     } catch {
-      setState("failed");
+      setState("unavailable");
     }
   };
 
@@ -87,7 +93,7 @@ export function CloudSignIn(): JSX.Element {
           <p role="alert" className="mt-6 rounded-card border border-hairline px-4 py-3 text-sm text-[#B54708]">
             This deployment has no sign-in configured, so nobody can start a hosted run yet. Whoever
             runs it sets the session secret and the sign-in method on the service. You can still use
-            the demo, and you can prepare a plan and run it with the local runner.
+            the demo.
           </p>
         ) : null}
 
@@ -101,8 +107,7 @@ export function CloudSignIn(): JSX.Element {
               <p role="alert" className="text-sm text-[#B54708]">
                 Sign-in is not finished being set up on this deployment: it expects a Google
                 identity but has no sign-in page to send you to. Whoever runs it sets that address.
-                You can still use the demo, and you can prepare a plan and run it with the local
-                runner.
+                You can still use the demo.
               </p>
             ) : (
               <a
@@ -152,6 +157,15 @@ export function CloudSignIn(): JSX.Element {
           </p>
         ) : null}
         {state === "unavailable" ? (
+          <div className="mt-4">
+            <ServiceUnavailable
+              message="Your code could not be checked because ShipCheck could not reach its cloud service. Press Retry."
+              retrying={false}
+              onRetry={() => void send(credential)}
+            />
+          </div>
+        ) : null}
+        {state === "unconfigured" ? (
           <p role="alert" className="mt-4 text-sm text-[#B54708]">
             This deployment has no sign-in configured yet, so nobody can start a hosted run. Whoever
             runs it sets the session secret and the sign-in method on the service.

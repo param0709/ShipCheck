@@ -98,7 +98,7 @@ export async function startRun(input: RunInput): Promise<RunSession> {
 
 /**
  * The in-page runtime. It builds the same coordinator and the same agent the
- * Mac runner uses and hands them the iframe adapter instead of Chrome.
+ * service uses and hands them the iframe adapter instead of Chrome.
  */
 async function startDemoRun(input: RunInput): Promise<RunSession> {
   const frame = input.frame;
@@ -106,10 +106,10 @@ async function startDemoRun(input: RunInput): Promise<RunSession> {
   const adapter = new DomAdapter(frame);
 
   // This page carries no model weights, so ranking matches on wording and says
-  // so rather than pretending a model ran. The Mac runner loads the model, and
-  // the runtime that would need it never enters this bundle.
+  // so rather than pretending a model ran, and the runtime that would need the
+  // model never enters this bundle.
   const ranker = createLexicalRanker(
-    "Limited functionality: this page carries no model, so controls are matched on wording alone. The Mac runner loads the model and ranks by meaning.",
+    "Limited functionality: the demo carries no model, so controls are matched on wording alone.",
   );
 
   const rank: RankFn = (query, items, key) => ranker.rank(query, items, key);
@@ -223,7 +223,7 @@ async function startExternalRun(input: RunInput): Promise<RunSession> {
     const detail = (await started.json().catch(() => ({}))) as { detail?: string };
     throw new Error(
       detail.detail ??
-        "The local ShipCheck agent refused the run. Start it with npm run start:local and open the link it prints.",
+        "The local ShipCheck agent refused the run.",
     );
   }
 
@@ -294,6 +294,9 @@ export interface CloudRunView {
 
 const TERMINAL = new Set(["completed", "cancelled", "failed", "timed_out"]);
 
+/** The service could not be reached, so trying the same submission again is safe. */
+export class ServiceUnavailableError extends Error {}
+
 /**
  * A run in the hosted service. The page submits it, then follows it by cursor:
  * each read asks for the events after the last sequence it saw, so a reconnect,
@@ -302,6 +305,9 @@ const TERMINAL = new Set(["completed", "cancelled", "failed", "timed_out"]);
  * worker's own published progress.
  */
 export async function startCloudRun(input: RunInput): Promise<RunSession> {
+  const unreachable = new ServiceUnavailableError(
+    "ShipCheck could not reach its cloud service, so the run was not confirmed. No result has been made up. Press Retry: if the service did receive it, you rejoin that same run rather than starting a second one.",
+  );
   const started = await fetch("/api/cloud/runs", {
     method: "POST",
     headers: writeHeaders(),
@@ -318,9 +324,14 @@ export async function startCloudRun(input: RunInput): Promise<RunSession> {
       // yesterday's report.
       ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
     }),
+  }).catch(() => {
+    throw unreachable;
   });
   if (!started.ok) {
     const body = (await started.json().catch(() => ({}))) as { detail?: string; error?: string };
+    // A refusal carries the service's reason. A server failure without one is
+    // an outage.
+    if (started.status >= 500 && body.detail === undefined) throw unreachable;
     throw new Error(
       body.detail ??
         (started.status === 401
@@ -328,7 +339,8 @@ export async function startCloudRun(input: RunInput): Promise<RunSession> {
           : "The hosted service refused this run."),
     );
   }
-  const accepted = (await started.json()) as { run: CloudRunView };
+  const accepted = (await started.json().catch(() => null)) as { run?: CloudRunView } | null;
+  if (typeof accepted?.run?.runId !== "string") throw unreachable;
   return watchCloudRun(accepted.run.runId);
 }
 
@@ -378,7 +390,9 @@ export function watchCloudRun(runId: string): RunSession {
       const response = await fetch(
         `/api/cloud/runs/${encodeURIComponent(runId)}/events?since=${String(nextSequence)}`,
         { headers: { accept: "application/json" } },
-      );
+      ).catch(() => {
+        throw new Error("Lost contact with the hosted service.");
+      });
       if (!response.ok) {
         throw new Error(
           response.status === 401
