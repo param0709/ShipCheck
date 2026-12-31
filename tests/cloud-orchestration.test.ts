@@ -5,6 +5,7 @@ import {
   InMemoryRunStore,
   Orchestrator,
   RecordingDispatcher,
+  publicRun,
   canTransition,
   createLogger,
   isRestrictedAddress,
@@ -281,6 +282,28 @@ describe("cancellation", () => {
 });
 
 describe("results arriving late or twice", () => {
+  it("only advertises a report when a snapshot or storage reference exists", async () => {
+    const { orchestrator } = build();
+    const accepted = await orchestrator.submit({ ownerId: "user-a", request: runRequest() });
+    if (accepted.kind !== "accepted") throw new Error("not accepted");
+    const result = {
+      status: "failed" as const,
+      counts: { passed: 0, failed: 0, unchecked: 1 },
+      runState: "failed",
+      rankerMode: "limited" as const,
+      snapshot: null,
+      snapshotRef: null,
+      evidenceIncluded: false,
+      durationMs: 10,
+    };
+    const failed = { ...accepted.record, state: "failed" as const, result };
+    expect(publicRun(accepted.record)["hasReport"]).toBe(false);
+    expect(publicRun(failed)["hasReport"]).toBe(false);
+    const stored = publicRun({ ...failed, result: { ...result, snapshotRef: "private/report.json" } });
+    expect(stored["hasReport"]).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain("private/report.json");
+  });
+
   it("never reopens a run that has already ended", async () => {
     const { orchestrator, runs } = build();
     const accepted = await orchestrator.submit({ ownerId: "user-a", request: runRequest() });

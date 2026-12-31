@@ -112,7 +112,7 @@ export function publicRun(record: RunRecord): Record<string, unknown> {
     rankerMode: record.result?.rankerMode ?? null,
     evidenceIncluded: record.result?.evidenceIncluded ?? false,
     failureReason: record.failureReason,
-    hasReport: record.result !== null,
+    hasReport: record.result !== null && (record.result.snapshot !== null || record.result.snapshotRef !== null),
   };
 }
 
