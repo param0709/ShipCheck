@@ -75,6 +75,18 @@ type Step<T> = T | { readonly stop: AttemptResult };
 const stopped = <T extends object>(step: T | { readonly stop: AttemptResult }): step is { readonly stop: AttemptResult } => "stop" in step;
 
 const met = (saw: string): Finding => ({ state: "met", saw });
+
+/**
+ * Whether an entry's page really lacks what the other entries show. It can only
+ * be told for figures: at least two others must show one, and the page must
+ * hold no run of digits of any of those lengths.
+ */
+export function missingFromPage(pageText: string, held: readonly string[]): boolean {
+  const figures = held.map((line) => /reads “[^”]*?(\d{4,})[^”]*”/u.exec(line)?.[1]);
+  if (held.length < 2 || figures.some((one) => one === undefined)) return false;
+  const lengths = new Set(figures.map((one) => one!.length));
+  return !(pageText.match(/\d+/gu) ?? []).some((run) => lengths.has(run.length));
+}
 const broken = (saw: string): Finding => ({ state: "broken", saw });
 const open = (saw: string): Finding => ({ state: "open", saw });
 
@@ -813,6 +825,12 @@ async function runEach(hands: Hands, assertion: Assertion, kind: string, claims:
   // CONTRARY reading on an entry (a wrong value), which is the `wrong` path
   // above and still fails the rule immediately.
   const gap = absent[0];
+  // The one absence that is evidence: the entry's own page was opened, it names
+  // nothing of the attribute, and it holds no figure of the shape the others
+  // show for it, so there is nothing this reader could have failed to parse.
+  if (gap !== undefined && missingFromPage(gap.reading.seen.visibleText, held)) {
+    return hands.verdict(expected, `${gap.which} shows none of it (${gap.saw}) and holds no such figure, while ${String(held.length)} of ${String(titles.length)} do`, false, gap.reading.seen);
+  }
   if (gap !== undefined) {
     gaps.push(
       held.length > 0
@@ -1599,7 +1617,7 @@ async function runSearch(hands: Hands, assertion: Assertion, claim: Extract<Clai
     // UNCHECKED, never a defect. Missing evidence does not establish failure.
     const stillAll = texts(sameList(list, result.after, claim.noun)) === texts(list);
     if (left.length > 0 && stillAll && says === undefined) {
-      return hands.stop("CONTROL_NOT_FOUND", `Searching for a word nothing matches left the list exactly as it was and showed no “nothing found” message, so whether the search ran at all could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`, true);
+      return hands.stop("CONTROL_NOT_FOUND", `Searching for a word nothing matches did not change the list and showed no “nothing found” message, so whether the search ran at all could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`);
     }
     if (left.length > 0) return hands.verdict(expected, `${plural(left.length)} were still listed for a word that none of them holds`, false, result.after.seen);
     if (says === undefined) return hands.verdict(expected, "nothing was listed, and the page did not say that nothing was found", false, result.after.seen);
@@ -1639,7 +1657,7 @@ async function runSearch(hands: Hands, assertion: Assertion, claim: Extract<Clai
       // that filters this particular list. That is missing evidence, not a
       // defect, so it is unchecked rather than failed.
       if (unchanged) {
-        return hands.stop("CONTROL_NOT_FOUND", `After searching for “${word}” the list was exactly as before, so whether the search ran could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`, true);
+        return hands.stop("CONTROL_NOT_FOUND", `After searching for “${word}” the list did not change, so whether the search ran could not be told — ShipCheck may not have reached the control that filters this list. This is not reported as a defect.`);
       }
       if (byTitle) {
         return hands.verdict(expected, `${unrelated(strays, list)}, “${strays[0]?.title ?? ""}” among them`, false, after.seen);
