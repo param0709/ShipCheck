@@ -1,4 +1,4 @@
-import { checkTargetIsSafe, isIrreversible } from "../actions.js";
+import { checkTargetIsSafe, isIrreversible, riskyAddress } from "../actions.js";
 import type { PageView, ViewElement } from "./page-view.js";
 
 /**
@@ -40,9 +40,18 @@ const SECRET_FIELD = /password|passcode|card (?:number|details)|cvv|cvc|security
  * A name that only changes what is shown. A harmless phrase does not excuse a
  * committing word beside it ("compare and buy").
  */
-export function maySend(name: string): boolean {
+export function showsOnly(name: string): boolean {
   if (!HARMLESS.test(name)) return false;
   const rest = name.replace(new RegExp(HARMLESS.source, "giu"), " ");
+  return !HARD.test(rest) && !SOFT.test(rest);
+}
+
+/** The one change a test may make on a site: what is in the visitor's own basket. */
+const BASKET = /\b(?:add(?: \w+)? to (?:cart|basket|bag)|apply (?:the )?(?:coupon|code|discount|voucher|promo(?: code)?)|update (?:the )?(?:cart|basket|bag|quantity))\b/iu;
+
+export function changesBasket(name: string): boolean {
+  if (!BASKET.test(name)) return false;
+  const rest = name.replace(new RegExp(BASKET.source, "giu"), " ");
   return !HARD.test(rest) && !SOFT.test(rest);
 }
 
@@ -64,11 +73,15 @@ function refuseSending(view: PageView, element: ViewElement, name: string, conte
       return `“${name}” would send a form to an address that cannot be read.`;
     }
   }
-  if (maySend(name)) return null;
-  if (HARD.test(name)) return `“${name}” would commit something that cannot be taken back. ShipCheck never presses it.`;
+  if (changesBasket(name)) return null;
+  const shows = showsOnly(name);
+  if (!shows && HARD.test(name)) return `“${name}” would commit something that cannot be taken back. ShipCheck never presses it.`;
   // No exception for trying a bad entry: a faulty site accepts it, and then a
   // real record exists.
-  if (SOFT.test(name) || form?.method === "post") return `“${name}” would send an entry to the site. ShipCheck never does.`;
+  if ((!shows && SOFT.test(name)) || form?.method === "post") return `“${name}” would send an entry to the site. ShipCheck never does.`;
+  // A form that takes someone's contact details is an entry, whatever its button says.
+  const contact = view.elements.some((entry) => entry.form === element.form && (entry.inputType === "email" || entry.inputType === "tel"));
+  if (contact && !shows) return `“${name}” would send contact details to the site. ShipCheck never does.`;
   return null;
 }
 
@@ -102,12 +115,12 @@ export function refuseStep(step: AgentStep, view: PageView, context: SafetyConte
   const unsafe = checkTargetIsSafe({ role: roleOf(element), name: element.name });
   if (unsafe !== null) return unsafe.detail;
   if (element.kind === "link") {
-    if (/^(?:pay|confirm|delete|donate|transfer|unsubscribe|cancel|withdraw)\b/iu.test(element.name)) return `“${element.name}” may commit something that cannot be taken back.`;
+    if (/^(?:pay|confirm|delete|donate|transfer|unsubscribe|cancel|withdraw)\b/iu.test(element.name) || riskyAddress(element.href)) return `“${element.name}” may commit something that cannot be taken back.`;
     return null;
   }
   if (element.kind === "tab" || element.kind === "summary" || element.kind === "checkbox" || element.kind === "radio" || element.kind === "input" || element.kind === "select") return null;
   if (element.submits) return refuseSending(view, element, element.name, context);
-  if (maySend(element.name)) return null;
+  if (showsOnly(element.name) || changesBasket(element.name)) return null;
   if (HARD.test(element.name)) return `“${element.name}” would commit something that cannot be taken back. ShipCheck never presses it.`;
   if (SOFT.test(element.name)) return `“${element.name}” would send an entry to the site. ShipCheck never does.`;
   return null;

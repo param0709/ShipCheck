@@ -101,6 +101,11 @@ export interface SemanticTarget {
   readonly exact?: boolean;
   /** With `exact`: where no control has exactly that name, none is pressed. */
   readonly strict?: boolean;
+  /**
+   * The runner has evidence that this press changes only the visitor's own
+   * basket (add, remove, apply a code), so that one change may reach the site.
+   */
+  readonly basket?: boolean;
 }
 
 export type ActionResult =

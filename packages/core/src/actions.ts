@@ -180,6 +180,16 @@ export function isIrreversible(target: { readonly role?: string | undefined; rea
   return role !== "link" && wordsOf(IRREVERSIBLE_BUTTON, name);
 }
 
+/** Path words of addresses that act when they are merely visited. */
+const ACTING_ADDRESS = /(?:^|[/_\-?=&.])(?:delete|destroy|unsubscribe|deactivate|logout|log-out|signout|sign-out|revoke|confirm|place-?order|pay-?now)(?=$|[/_\-?=&.#])/iu;
+
+/** True for a link whose address says that following it changes something. */
+export function riskyAddress(href: string): boolean {
+  const address = href.trim();
+  if (address === "" || address.startsWith("#") || address.startsWith("javascript:")) return false;
+  return ACTING_ADDRESS.test(address.replace(/^[a-z]+:\/\/[^/]*/iu, ""));
+}
+
 /** A field or control that would take a credential, a payment or an irreversible step is never touched. */
 export function checkTargetIsSafe(target: SemanticTarget): Refusal | null {
   const name = target.name.toLowerCase();

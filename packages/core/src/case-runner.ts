@@ -4028,7 +4028,7 @@ async function reduceCartBelow(
     // Which line gives way does not matter to the rule, so the first will do.
     const result =
       spin === undefined
-        ? await context.adapter.click({ role: "button", name: removeLabel(observation), nth: 0 })
+        ? await context.adapter.click({ role: "button", name: removeLabel(observation), nth: 0, basket: true })
         : await context.adapter.fill({ role: spin.role, name: spin.name, nth: 0 }, "1");
     const failure = resultToFailure(context, result);
     if (failure !== null) return failure;
@@ -4474,7 +4474,7 @@ async function addProduct(
             : `“${named}” offers no “${family.label}” of its own.`,
       };
     }
-    const result = await context.adapter.click({ role: family.role, name: control, exact: true, nth: 0 });
+    const result = await context.adapter.click({ role: family.role, name: control, exact: true, nth: 0, basket: true });
     const failure = resultToFailure(context, result);
     if (failure === null) note(context, `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`);
     return failure;
@@ -4516,7 +4516,7 @@ async function addProduct(
     markFailure(context, "CONTROL_NOT_FOUND");
     return { kind: "interaction_failed", reason: `“${chosen.target.name ?? ""}” does not say it adds anything to a cart, so it was not pressed.` };
   }
-  const result = await context.adapter.click({ ...chosen.target, nth });
+  const result = await context.adapter.click({ ...chosen.target, nth, basket: true });
   const failure = resultToFailure(context, result);
   if (failure === null) note(context, `Add one “${item.name}” at ${shown(context, item.price)} to the cart.`);
   return failure;
@@ -4559,7 +4559,7 @@ async function sendCode(context: Context, code: string, used: SemanticTarget | u
     return { kind: "interaction_failed", reason: choice.reason };
   }
   beginStep(context, `press ${choice.name}`);
-  const failure = resultToFailure(context, await context.adapter.click({ role: "button", name: choice.name, exact: true, strict: true, nth: choice.nth }));
+  const failure = resultToFailure(context, await context.adapter.click({ role: "button", name: choice.name, exact: true, strict: true, nth: choice.nth, basket: true }));
   if (failure === null) note(context, `Press “${choice.name}” to send the code: ${choice.because}.`);
   return failure;
 }

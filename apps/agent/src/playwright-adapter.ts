@@ -24,10 +24,12 @@ import {
   type SettleReport,
   type SemanticTarget,
   type Viewport,
-  maySend,
+  changesBasket,
+  riskyAddress,
 } from "@shipcheck/core";
 
 import { checkDestinationShape } from "./cloud/destination.js";
+import { MutationGuard } from "./mutation-guard.js";
 
 const CREDENTIAL_FIELD = /password|otp|one-time/i;
 
@@ -131,6 +133,9 @@ const CLICK_TIMEOUT_MS = 5_000;
 
 /** The most a freshly opened page is given to finish arriving. */
 const OPEN_SETTLE_MS = 5_000;
+/** How long after a press a send it caused is still counted as its own. */
+const SEND_WINDOW_MS = 100;
+const SENT = "The site tried to send data. ShipCheck stopped it, so nothing on the site was changed.";
 /** The most lines one agent reading of a page holds. */
 const VIEW_LINES = 700;
 
@@ -182,27 +187,23 @@ export class PlaywrightAdapter implements BrowserAdapter {
     return this.#sandboxed;
   }
 
-  /**
-   * While the AI-planned tester is acting, nothing but reading leaves the
-   * browser, whatever the pressed control is called: the names gate is the
-   * first check and this is the one behind it. Lifted when the site is next
-   * opened, which the rule-based runner does for itself.
-   */
-  #guard = { on: false, allow: false, stopped: false };
-  #guarded = new WeakSet<Page>();
+  /** Holds back anything that would change the site while ShipCheck acts on it. */
+  readonly #guard = new MutationGuard(() => process.env["SHIPCHECK_CLOUD_DESTINATIONS"] === "true");
 
-  async #guardRequests(page: Page): Promise<void> {
-    if (this.#guarded.has(page)) return;
-    this.#guarded.add(page);
-    await page.route("**/*", async (route) => {
-      const request = route.request();
-      if (!this.#guard.on || this.#guard.allow || ["GET", "HEAD", "OPTIONS"].includes(request.method())) {
-        await route.fallback();
-        return;
-      }
-      if (checkOrigin(this.#policy, request.url()) === null) this.#guard.stopped = true;
-      await route.abort("blockedbyclient");
-    });
+  /** Runs one press under the guard and says whether the site tried to send something. */
+  async #guarded<T>(basket: boolean, act: () => Promise<T>): Promise<{ readonly result: T; readonly stopped: boolean }> {
+    await this.#guard.install(this.page);
+    const action = this.#guard.begin(basket);
+    let result: T;
+    try {
+      result = await act();
+      // A send made by the press itself has been asked for by now.
+      await this.page.waitForTimeout(SEND_WINDOW_MS);
+    } catch (error) {
+      action.end();
+      throw error;
+    }
+    return { result, stopped: action.end() };
   }
 
   /** Visible for tests that supply their own page. */
@@ -253,36 +254,14 @@ export class PlaywrightAdapter implements BrowserAdapter {
         // nothing carried over from whoever was tested before.
         viewport: VIEWPORT_SIZES[viewport],
       });
-      // Defence in depth, not a boundary on its own: every request the page
-      // makes — the document, its subresources, its redirects, its background
-      // fetches — is checked against the destination policy, so a page cannot
-      // reach the metadata endpoint or a private address through the browser.
-      // The network itself must also be restricted; the runbook says how.
-      const cloudDestinations = process.env["SHIPCHECK_CLOUD_DESTINATIONS"] === "true";
-      await context.route("**/*", async (route) => {
-        if (!cloudDestinations) {
-          // A desktop run tests a site on the person's own machine or network,
-          // which is exactly what a cloud run may not do. The filter below is
-          // the cloud policy, so it applies to cloud runs.
-          await route.continue();
-          return;
-        }
-        const target = route.request().url();
-        if (target.startsWith("data:") || target.startsWith("blob:") || target === "about:blank") {
-          await route.continue();
-          return;
-        }
-        const refusal = checkDestinationShape(target);
-        if (refusal !== null) {
-          await route.abort("blockedbyclient");
-          return;
-        }
-        await route.continue();
-      });
       this.#page = await context.newPage();
     }
     this.#viewport = viewport;
-    this.#guard.on = false;
+    // Every request is checked against the destination policy from here on; a
+    // page's own loading is otherwise left alone. The network itself must also
+    // be restricted; the runbook says how.
+    await this.#guard.install(this.#page);
+    this.#guard.disarm();
     await this.#page.setViewportSize(VIEWPORT_SIZES[viewport]);
 
     // A redirect out of scope is caught after the fact as well as before it.
@@ -297,6 +276,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // page is given a bounded chance to finish arriving before anyone reads it.
     // This is readiness, not a sleep: it returns as soon as the page is still.
     await this.settle({ timeoutMs: OPEN_SETTLE_MS, expect: "content" });
+    this.#guard.arm();
   }
 
   /**
@@ -811,8 +791,16 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // A control that is there but cannot take a press — covered, moving, or
     // never made visible — is given a few seconds, not the library's half a
     // minute: the wait would come out of the case's own time for nothing.
+    const href = await locator.nth(target.nth ?? 0).getAttribute("href").catch(() => null);
+    if (href !== null && riskyAddress(href)) {
+      return { ok: false, refusal: "unsafe_submission", detail: `“${target.name}” leads to an address that may change something. ShipCheck does not follow it.` };
+    }
+    let stopped = false;
     try {
-      await locator.nth(target.nth ?? 0).click({ timeout: CLICK_TIMEOUT_MS });
+      stopped = (await this.#guarded(target.basket === true || changesBasket(target.name), async () => {
+        await locator.nth(target.nth ?? 0).click({ timeout: CLICK_TIMEOUT_MS });
+        await this.page.waitForLoadState("domcontentloaded");
+      })).stopped;
     } catch (error) {
       if (!(error instanceof Error) || error.name !== "TimeoutError") throw error;
       return {
@@ -821,13 +809,12 @@ export class PlaywrightAdapter implements BrowserAdapter {
         detail: `“${target.name}” could not be pressed within ${String(CLICK_TIMEOUT_MS / 1000)} seconds: it stayed covered, hidden or still moving`,
       };
     }
-    await this.page.waitForLoadState("domcontentloaded");
-
     const landed = checkOrigin(this.#policy, this.page.url());
     if (landed !== null) {
       await this.page.goBack();
       return { ok: false, refusal: "out_of_scope_origin", detail: landed.detail };
     }
+    if (stopped) return { ok: false, refusal: "unsafe_submission", detail: SENT };
     return { ok: true, observation: await this.observe() };
   }
 
@@ -852,6 +839,9 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (!(await field.isEditable())) {
       return { ok: false, refusal: "target_not_found", detail: `“${target.name}” takes no typing at the moment` };
     }
+    // A draft saved as it is typed is held back without failing the typing.
+    await this.#guard.install(this.page);
+    this.#guard.arm();
     await field.fill(value);
     // A real person who types into a field and then acts elsewhere blurs it,
     // which fires "change". Playwright's fill fires "input" but not "change",
@@ -879,13 +869,16 @@ export class PlaywrightAdapter implements BrowserAdapter {
     if (target.role !== "searchbox" && target.role !== "textbox" && target.role !== "combobox" || (await locator.count()) === 0) {
       return { ok: false, refusal: "target_not_found", detail: `No search field named “${target.name}”` };
     }
-    await locator.nth(target.nth ?? 0).press("Enter");
-    await this.page.waitForLoadState("domcontentloaded");
+    const { stopped } = await this.#guarded(false, async () => {
+      await locator.nth(target.nth ?? 0).press("Enter");
+      await this.page.waitForLoadState("domcontentloaded");
+    });
     const landed = checkOrigin(this.#policy, this.page.url());
     if (landed !== null) {
       await this.page.goBack();
       return { ok: false, refusal: "out_of_scope_origin", detail: landed.detail };
     }
+    if (stopped) return { ok: false, refusal: "unsafe_submission", detail: SENT };
     return { ok: true, observation: await this.observe() };
   }
 
@@ -907,15 +900,20 @@ export class PlaywrightAdapter implements BrowserAdapter {
     // The agent names the option by its visible words; Playwright is told to
     // match the label, and falls back to the value for a list that has none.
     const select = locator.nth(target.nth ?? 0);
-    try {
-      await select.selectOption({ label: value }, { timeout: 2_000 });
-    } catch {
+    const { result: chosen, stopped } = await this.#guarded(false, async () => {
       try {
-        await select.selectOption(value, { timeout: 2_000 });
+        await select.selectOption({ label: value }, { timeout: 2_000 });
       } catch {
-        return { ok: false, refusal: "target_not_found", detail: `No option reads “${value}”` };
+        try {
+          await select.selectOption(value, { timeout: 2_000 });
+        } catch {
+          return false;
+        }
       }
-    }
+      return true;
+    });
+    if (!chosen) return { ok: false, refusal: "target_not_found", detail: `No option reads “${value}”` };
+    if (stopped) return { ok: false, refusal: "unsafe_submission", detail: SENT };
     return { ok: true, observation: await this.observe() };
   }
 
@@ -943,38 +941,39 @@ export class PlaywrightAdapter implements BrowserAdapter {
   async perform(step: AgentStep, element?: ViewElement): Promise<PerformResult> {
     const page = this.page;
     const locate = () => page.locator(`[data-sc-ref="${element?.ref.replace(/[^a-z0-9]/giu, "") ?? ""}"]`);
-    await this.#guardRequests(page);
-    this.#guard = { on: true, allow: element !== undefined && (step.op === "click" || step.op === "press_enter") && maySend(element.name), stopped: false };
-    try {
-      if (step.op === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 6_000 });
-      else if (step.op === "viewport") {
-        const viewport = step.value === "phone" ? "mobile" : "desktop";
-        this.#viewport = viewport;
-        await page.setViewportSize(VIEWPORT_SIZES[viewport]);
-      } else if (step.op === "wait") await page.waitForTimeout(1_500);
-      else {
-        const target = locate();
-        if ((await target.count()) !== 1) return { ok: false, detail: "That element is no longer on the page." };
-        if (step.op === "click") await target.click({ timeout: 4_000 });
-        else if (step.op === "type") await target.fill(step.value, { timeout: 4_000 });
-        else if (step.op === "press_enter") await target.press("Enter", { timeout: 4_000 });
+    const presses = step.op === "click" || step.op === "press_enter";
+    if (step.op === "click" && element !== undefined && element.href !== "" && riskyAddress(element.href)) {
+      return { ok: false, detail: "That link may change something on the site. ShipCheck does not follow it." };
+    }
+    const { result: failure, stopped } = await this.#guarded(presses && element !== undefined && changesBasket(element.name), async (): Promise<string | null> => {
+      try {
+        if (step.op === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 6_000 });
+        else if (step.op === "viewport") {
+          const viewport = step.value === "phone" ? "mobile" : "desktop";
+          this.#viewport = viewport;
+          await page.setViewportSize(VIEWPORT_SIZES[viewport]);
+        } else if (step.op === "wait") await page.waitForTimeout(1_500);
         else {
-          await target.selectOption({ label: step.value }, { timeout: 4_000 }).catch(async () => {
-            await target.selectOption(step.value, { timeout: 2_000 });
-          });
+          const target = locate();
+          if ((await target.count()) !== 1) return "That element is no longer on the page.";
+          if (step.op === "click") await target.click({ timeout: 4_000 });
+          else if (step.op === "type") await target.fill(step.value, { timeout: 4_000 });
+          else if (step.op === "press_enter") await target.press("Enter", { timeout: 4_000 });
+          else {
+            await target.selectOption({ label: step.value }, { timeout: 4_000 }).catch(async () => {
+              await target.selectOption(step.value, { timeout: 2_000 });
+            });
+          }
         }
+        await this.settle({ timeoutMs: 4_000, expect: "content" });
+      } catch (error) {
+        return `The page did not take that step: ${error instanceof Error ? error.message.split("\n")[0] ?? "" : "unknown"}`.slice(0, 200);
       }
-    } catch (error) {
-      return { ok: false, detail: `The page did not take that step: ${error instanceof Error ? error.message.split("\n")[0] ?? "" : "unknown"}`.slice(0, 200) };
-    }
-    await this.settle({ timeoutMs: 4_000, expect: "content" });
-    this.#guard.allow = false;
+      return null;
+    });
+    if (stopped) return { ok: false, blockedSend: true, detail: "The site tried to send data. ShipCheck stopped it." };
+    if (failure !== null) return { ok: false, detail: failure };
     const left = checkOrigin(this.#policy, page.url());
-    if (this.#guard.stopped) {
-      // A stopped form leaves the browser on its own error page.
-      if (left !== null) await page.goBack({ timeout: 6_000 }).catch(() => undefined);
-      return { ok: false, blockedSend: true, detail: "The site tried to send data. ShipCheck stopped it." };
-    }
     if (left !== null) {
       await page.goBack({ timeout: 6_000 }).catch(() => undefined);
       return { ok: false, detail: left.detail };
