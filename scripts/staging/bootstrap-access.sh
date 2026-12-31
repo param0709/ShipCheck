@@ -119,7 +119,7 @@ SECRETS_SERVICE="shipcheck-service-token shipcheck-session-secret shipcheck-invi
 for S in $SECRETS_SERVICE; do
   gcloud secrets describe "$S" >/dev/null 2>&1 && grant secrets add-iam-policy-binding "$S" --member="serviceAccount:$SERVICE_SA" --role=roles/secretmanager.secretAccessor
 done
-for S in shipcheck-gemini-key shipcheck-groq-key; do
+for S in shipcheck-gemini-key shipcheck-groq-key shipcheck-ai-testers; do
   gcloud secrets describe "$S" >/dev/null 2>&1 && grant secrets add-iam-policy-binding "$S" --member="serviceAccount:$WORKER_SA" --role=roles/secretmanager.secretAccessor
 done
 
@@ -148,7 +148,7 @@ grant iam service-accounts add-iam-policy-binding "$GATEWAY_SA" --role=roles/iam
   --member="principal://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/vercel/subject/owner:$VERCEL_TEAM_SLUG:project:$VERCEL_PROJECT:environment:preview"
 
 echo "== The deployer: may deploy ShipCheck, may not touch IAM policy, billing, or anything else"
-for ROLE in roles/run.admin roles/cloudbuild.builds.editor roles/cloudscheduler.admin roles/logging.viewer roles/datastore.viewer roles/serviceusage.serviceUsageConsumer; do
+for ROLE in roles/run.admin roles/cloudbuild.builds.editor roles/cloudscheduler.admin roles/logging.viewer roles/datastore.viewer roles/serviceusage.serviceUsageConsumer roles/secretmanager.viewer; do
   grant projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$DEPLOYER_SA" --role="$ROLE"
 done
 grant storage buckets add-iam-policy-binding "$SRC" --member="serviceAccount:$DEPLOYER_SA" --role=roles/storage.objectAdmin

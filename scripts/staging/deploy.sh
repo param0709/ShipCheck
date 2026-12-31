@@ -45,10 +45,10 @@ SHIPCHECK_AI_PAGE_CONTEXT: "$AI_MODE"
 YAML
 WORKER_SECRETS=""
 if [ "$AI_MODE" != off ]; then
-  secret_exists shipcheck-ai-testers && echo "SHIPCHECK_AI_PAGE_CONTEXT_TESTERS: \"$(gcloud secrets versions access latest --secret=shipcheck-ai-testers)\"" >> /tmp/worker.env.yaml
   for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
     secret_exists "${pair#*:}" && WORKER_SECRETS="$WORKER_SECRETS,${pair%%:*}=${pair#*:}:latest"
   done
+  secret_exists shipcheck-ai-testers && WORKER_SECRETS="$WORKER_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
   WORKER_SECRETS="${WORKER_SECRETS#,}"
 fi
 JOB_FLAGS=(--image="$IMG/worker:$REVISION" --region="$REGION" --service-account="$WORKER_SA"
@@ -83,8 +83,8 @@ SHIPCHECK_RECONCILE_AUDIENCE: "$URL_GUESS"
 SHIPCHECK_AI_PAGE_CONTEXT: "$AI_MODE"
 YAML
 SERVICE_SECRETS="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHECK_SESSION_SECRET=shipcheck-session-secret:latest,SHIPCHECK_INVITE_DIGESTS=shipcheck-invite-digests:latest"
-if [ "$AI_MODE" != off ]; then
-  secret_exists shipcheck-ai-testers && echo "SHIPCHECK_AI_PAGE_CONTEXT_TESTERS: \"$(gcloud secrets versions access latest --secret=shipcheck-ai-testers)\"" >> /tmp/service.env.yaml
+if [ "$AI_MODE" != off ] && secret_exists shipcheck-ai-testers; then
+  SERVICE_SECRETS="$SERVICE_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
 fi
 gcloud run deploy "$SERVICE" --region="$REGION" --image="$IMG/service:$REVISION" \
   --service-account="$SERVICE_SA" --no-allow-unauthenticated \
