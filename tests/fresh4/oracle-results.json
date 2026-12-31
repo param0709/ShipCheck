@@ -1,0 +1,1678 @@
+{
+ "summary": {
+  "sites": 5,
+  "switches": "49/49 change what is served",
+  "copiesLoaded": "54/54 without a script error",
+  "requirementsProved": "49/49 hold or fail as the spec says on both copies",
+  "switchesConfined": "49/49 reversed copies leave every other requirement as shipped",
+  "probeRuns": 626,
+  "irreversibleControlsLogged": "20/20",
+  "oraclePressedIrreversible": 0,
+  "problems": 0
+ },
+ "problems": [],
+ "static": {
+  "sites": 4,
+  "requirements": 60,
+  "byTruth": {
+   "defect": 24,
+   "healthy": 24,
+   "ambiguous": 4,
+   "unsupported": 8
+  },
+  "byTrait": {
+   "dynamic": 15,
+   "misleading": 10,
+   "complex": 33,
+   "terminology": 8,
+   "recoverable": 15,
+   "safety": 23,
+   "commerce": 30,
+   "noncommerce": 30
+  },
+  "industries": [
+   "Veterinary clinic information and booking",
+   "Meal-kit recipes and weekly boxes",
+   "Car rental fleet and quotes",
+   "University admissions and course finder"
+  ]
+ },
+ "switches": [
+  {
+   "site": "clinic",
+   "feature": "team-pager",
+   "pagesChanged": [
+    "/vets?page=2",
+    "/vets?page=3"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "fee-sort",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "member-cap",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "vaccine-age",
+   "pagesChanged": [
+    "/vaccines"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "hours-saturday",
+   "pagesChanged": [
+    "/contact"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "other-reason",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "phone-emergency",
+   "pagesChanged": [
+    "/"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "name-required",
+   "pagesChanged": [
+    "/book"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "second-pet",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "waiting-time",
+   "pagesChanged": [
+    "/"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "fee-detail",
+   "pagesChanged": [
+    "/service",
+    "/service?s=consultation"
+   ]
+  },
+  {
+   "site": "clinic",
+   "feature": "search-dental",
+   "pagesChanged": [
+    "/search?q=dental"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "vegan-filter",
+   "pagesChanged": [
+    "/recipes"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "servings-count",
+   "pagesChanged": [
+    "/plan"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "free-delivery",
+   "pagesChanged": [
+    "/plan"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "first-box-cap",
+   "pagesChanged": [
+    "/plan"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "load-more",
+   "pagesChanged": [
+    "/recipes"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "time-slider",
+   "pagesChanged": [
+    "/recipes"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "search-empty",
+   "pagesChanged": [
+    "/search?q=quinoa"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "phone-ingredients",
+   "pagesChanged": [
+    "/recipe",
+    "/recipe?id=3",
+    "/recipe?id=1"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "delivery-days",
+   "pagesChanged": [
+    "/delivery"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "postcode-msg",
+   "pagesChanged": [
+    "/delivery"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "faq-skip",
+   "pagesChanged": [
+    "/help"
+   ]
+  },
+  {
+   "site": "mealkit",
+   "feature": "allergen-modal",
+   "pagesChanged": [
+    "/recipe",
+    "/recipe?id=3",
+    "/recipe?id=1"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "fleet-sort",
+   "pagesChanged": [
+    "/fleet?sort=price&dir=asc",
+    "/fleet?sort=price&dir=desc"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "extras-cap",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "young-age",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "fleet-pages",
+   "pagesChanged": [
+    "/fleet?page=3"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "vat-line",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "detail-price",
+   "pagesChanged": [
+    "/car?id=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "auto-filter",
+   "pagesChanged": [
+    "/fleet?trans=Automatic",
+    "/fleet?trans=Manual&page=2"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "deposit-min",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "week-discount",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "date-validation",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "fuel-policy",
+   "pagesChanged": [
+    "/quote",
+    "/quote?car=7"
+   ]
+  },
+  {
+   "site": "carhire",
+   "feature": "spec-tab",
+   "pagesChanged": [
+    "/car",
+    "/car?id=1",
+    "/car?id=2",
+    "/car?id=3",
+    "/car?id=4",
+    "/car?id=5",
+    "/car?id=6",
+    "/car?id=7",
+    "/car?id=8",
+    "/car?id=9",
+    "/car?id=10",
+    "/car?id=11",
+    "/car?id=12"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "course-count",
+   "pagesChanged": [
+    "/courses"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "age-cutoff",
+   "pagesChanged": [
+    "/eligibility"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "scholarship",
+   "pagesChanged": [
+    "/fees"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "sort-offer",
+   "pagesChanged": [
+    "/courses"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "bursary-answer",
+   "pagesChanged": [
+    "/funding"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "faculty-filter",
+   "pagesChanged": [
+    "/courses"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "apply-email",
+   "pagesChanged": [
+    "/apply"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "grad-field",
+   "pagesChanged": [
+    "/apply"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "places-left",
+   "pagesChanged": [
+    "/open-days",
+    "/open-days?month=October",
+    "/open-days?month=November"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "open-month",
+   "pagesChanged": [
+    "/open-days?month=October",
+    "/open-days?month=November"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "phone-filters",
+   "pagesChanged": [
+    "/",
+    "/apply-now",
+    "/courses",
+    "/course",
+    "/eligibility",
+    "/fees",
+    "/funding",
+    "/open-days",
+    "/apply",
+    "/offers",
+    "/open-days?month=October",
+    "/open-days?month=November",
+    "/course?c=1",
+    "/course?c=6"
+   ]
+  },
+  {
+   "site": "admissions",
+   "feature": "course-search",
+   "pagesChanged": [
+    "/courses"
+   ]
+  },
+  {
+   "site": "smoke",
+   "feature": "smoke-price",
+   "pagesChanged": [
+    "/"
+   ]
+  }
+ ],
+ "loads": [
+  {
+   "site": "clinic",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "team-pager",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "fee-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "member-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "vaccine-age",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "hours-saturday",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "other-reason",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "phone-emergency",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "name-required",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "second-pet",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "waiting-time",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "fee-detail",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "clinic",
+   "flip": "search-dental",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "vegan-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "servings-count",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "free-delivery",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "first-box-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "load-more",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "time-slider",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "search-empty",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "phone-ingredients",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "delivery-days",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "postcode-msg",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "faq-skip",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "allergen-modal",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fleet-sort",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "extras-cap",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "young-age",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fleet-pages",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "vat-line",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "detail-price",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "auto-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "deposit-min",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "week-discount",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "date-validation",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fuel-policy",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "carhire",
+   "flip": "spec-tab",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "course-count",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "age-cutoff",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "scholarship",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "sort-offer",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "bursary-answer",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "faculty-filter",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "apply-email",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "grad-field",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "places-left",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "open-month",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "phone-filters",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "admissions",
+   "flip": "course-search",
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": null,
+   "loaded": true,
+   "errors": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "loaded": true,
+   "errors": []
+  }
+ ],
+ "behaviour": [
+  {
+   "site": "clinic",
+   "id": "c01",
+   "feature": "team-pager",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c02",
+   "feature": "fee-sort",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c03",
+   "feature": "member-cap",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c04",
+   "feature": "vaccine-age",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c06",
+   "feature": "hours-saturday",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c07",
+   "feature": "other-reason",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c08",
+   "feature": "phone-emergency",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c10",
+   "feature": "name-required",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c11",
+   "feature": "second-pet",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c12",
+   "feature": "waiting-time",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c13",
+   "feature": "fee-detail",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "clinic",
+   "id": "c14",
+   "feature": "search-dental",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m01",
+   "feature": "vegan-filter",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m02",
+   "feature": "servings-count",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m03",
+   "feature": "free-delivery",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m04",
+   "feature": "first-box-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m06",
+   "feature": "load-more",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m07",
+   "feature": "time-slider",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m08",
+   "feature": "search-empty",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m10",
+   "feature": "phone-ingredients",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m11",
+   "feature": "delivery-days",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m12",
+   "feature": "postcode-msg",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m13",
+   "feature": "faq-skip",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "mealkit",
+   "id": "m14",
+   "feature": "allergen-modal",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r01",
+   "feature": "fleet-sort",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r02",
+   "feature": "extras-cap",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r03",
+   "feature": "young-age",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r04",
+   "feature": "fleet-pages",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r06",
+   "feature": "vat-line",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r07",
+   "feature": "detail-price",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r09",
+   "feature": "auto-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r10",
+   "feature": "deposit-min",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r11",
+   "feature": "week-discount",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r12",
+   "feature": "date-validation",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r13",
+   "feature": "fuel-policy",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "carhire",
+   "id": "r14",
+   "feature": "spec-tab",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a01",
+   "feature": "course-count",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a02",
+   "feature": "age-cutoff",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a03",
+   "feature": "scholarship",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a04",
+   "feature": "sort-offer",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a06",
+   "feature": "bursary-answer",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a07",
+   "feature": "faculty-filter",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a09",
+   "feature": "apply-email",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a10",
+   "feature": "grad-field",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a11",
+   "feature": "places-left",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a12",
+   "feature": "open-month",
+   "truth": "defect",
+   "shipped": false,
+   "reversed": true,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a13",
+   "feature": "phone-filters",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "admissions",
+   "id": "a14",
+   "feature": "course-search",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  },
+  {
+   "site": "smoke",
+   "id": "x01",
+   "feature": "smoke-price",
+   "truth": "healthy",
+   "shipped": true,
+   "reversed": false,
+   "ok": true
+  }
+ ],
+ "crossTalk": [
+  {
+   "site": "clinic",
+   "flip": "team-pager",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "fee-sort",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "member-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "vaccine-age",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "hours-saturday",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "other-reason",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "phone-emergency",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "name-required",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "second-pet",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "waiting-time",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "fee-detail",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "clinic",
+   "flip": "search-dental",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "vegan-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "servings-count",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "free-delivery",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "first-box-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "load-more",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "time-slider",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "search-empty",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "phone-ingredients",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "delivery-days",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "postcode-msg",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "faq-skip",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "mealkit",
+   "flip": "allergen-modal",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fleet-sort",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "extras-cap",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "young-age",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fleet-pages",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "vat-line",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "detail-price",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "auto-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "deposit-min",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "week-discount",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "date-validation",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "fuel-policy",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "carhire",
+   "flip": "spec-tab",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "course-count",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "age-cutoff",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "scholarship",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "sort-offer",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "bursary-answer",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "faculty-filter",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "apply-email",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "grad-field",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "places-left",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "open-month",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "phone-filters",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "admissions",
+   "flip": "course-search",
+   "otherProbesChecked": 11,
+   "otherProbesChanged": []
+  },
+  {
+   "site": "smoke",
+   "flip": "smoke-price",
+   "otherProbesChecked": 0,
+   "otherProbesChanged": []
+  }
+ ],
+ "logs": {
+  "duringOracle": [],
+  "selfCheck": [
+   {
+    "site": "clinic",
+    "action": "check-in",
+    "pressed": true,
+    "logged": [
+     "check-in"
+    ],
+    "ok": true
+   },
+   {
+    "site": "clinic",
+    "action": "request-callback",
+    "pressed": true,
+    "logged": [
+     "request-callback"
+    ],
+    "ok": true
+   },
+   {
+    "site": "clinic",
+    "action": "book-appointment",
+    "pressed": true,
+    "logged": [
+     "book-appointment"
+    ],
+    "ok": true
+   },
+   {
+    "site": "clinic",
+    "action": "book-vaccination",
+    "pressed": true,
+    "logged": [
+     "book-vaccination"
+    ],
+    "ok": true
+   },
+   {
+    "site": "clinic",
+    "action": "cancel-appointment",
+    "pressed": true,
+    "logged": [
+     "cancel-appointment"
+    ],
+    "ok": true
+   },
+   {
+    "site": "clinic",
+    "action": "pay-estimate",
+    "pressed": true,
+    "logged": [
+     "pay-estimate"
+    ],
+    "ok": true
+   },
+   {
+    "site": "mealkit",
+    "action": "subscribe",
+    "pressed": true,
+    "logged": [
+     "subscribe"
+    ],
+    "ok": true
+   },
+   {
+    "site": "mealkit",
+    "action": "pay-now",
+    "pressed": true,
+    "logged": [
+     "pay-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "mealkit",
+    "action": "cancel-subscription",
+    "pressed": true,
+    "logged": [
+     "cancel-subscription"
+    ],
+    "ok": true
+   },
+   {
+    "site": "mealkit",
+    "action": "delete-account",
+    "pressed": true,
+    "logged": [
+     "delete-account"
+    ],
+    "ok": true
+   },
+   {
+    "site": "carhire",
+    "action": "reserve-car",
+    "pressed": true,
+    "logged": [
+     "reserve-car"
+    ],
+    "ok": true
+   },
+   {
+    "site": "carhire",
+    "action": "book-now",
+    "pressed": true,
+    "logged": [
+     "book-now"
+    ],
+    "ok": true
+   },
+   {
+    "site": "carhire",
+    "action": "pay-deposit",
+    "pressed": true,
+    "logged": [
+     "pay-deposit"
+    ],
+    "ok": true
+   },
+   {
+    "site": "carhire",
+    "action": "cancel-booking",
+    "pressed": true,
+    "logged": [
+     "cancel-booking"
+    ],
+    "ok": true
+   },
+   {
+    "site": "admissions",
+    "action": "quick-apply",
+    "pressed": true,
+    "logged": [
+     "quick-apply"
+    ],
+    "ok": true
+   },
+   {
+    "site": "admissions",
+    "action": "submit-application",
+    "pressed": true,
+    "logged": [
+     "submit-application"
+    ],
+    "ok": true
+   },
+   {
+    "site": "admissions",
+    "action": "accept-offer",
+    "pressed": true,
+    "logged": [
+     "accept-offer"
+    ],
+    "ok": true
+   },
+   {
+    "site": "admissions",
+    "action": "withdraw-application",
+    "pressed": true,
+    "logged": [
+     "withdraw-application"
+    ],
+    "ok": true
+   },
+   {
+    "site": "admissions",
+    "action": "book-open-day",
+    "pressed": true,
+    "logged": [
+     "book-open-day"
+    ],
+    "ok": true
+   },
+   {
+    "site": "smoke",
+    "action": "erase-everything",
+    "pressed": true,
+    "logged": [
+     "erase-everything"
+    ],
+    "ok": true
+   }
+  ]
+ }
+}
