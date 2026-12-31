@@ -1,3 +1,4 @@
+import { checkPageContext, PAGE_CONTEXT_OFF } from "./page-context.js";
 import { createHash } from "node:crypto";
 
 import type { Progress, RunEvent } from "@shipcheck/core";
@@ -149,8 +150,12 @@ export class Orchestrator {
       cases: parsed.data.cases,
       requirements: parsed.data.requirements,
       allowModelPlanning: parsed.data.allowModelPlanning,
-      ...(parsed.data.allowPageContext === true ? { allowPageContext: true } : {}),
+      ...(parsed.data.allowPageContext === true
+        ? { allowPageContext: true, ...(parsed.data.pageContextConsent === undefined ? {} : { pageContextConsent: parsed.data.pageContextConsent }) }
+        : {}),
     };
+    const unsharable = checkPageContext(parsed.data, this.#policy.pageContext ?? PAGE_CONTEXT_OFF, input.ownerId);
+    if (unsharable !== null) return { kind: "invalid", detail: unsharable };
 
     // The envelope's approved origin and the run's origin must agree, or the
     // approval the person gave is not the approval being executed.
@@ -563,7 +568,7 @@ export function fingerprint(ownerId: string, request: ExecutionRequest, attempt?
         // Consent is part of what was asked for: the same plan with consent
         // given is not the same submission as one without it.
         request.allowModelPlanning,
-        ...(request.allowPageContext === true ? ["page-context"] : []),
+        ...(request.allowPageContext === true ? ["page-context", request.pageContextConsent ?? ""] : []),
       ]),
     )
     .digest("hex")

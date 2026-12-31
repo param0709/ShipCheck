@@ -6,6 +6,7 @@ import { checkModelAssets } from "./model-assets.js";
 import { buildWorkerServices } from "./cloud/wiring.js";
 import { runCloudJob } from "./cloud/cloud-worker.js";
 import { parseAuthorisedOrigins } from "./cloud/destination.js";
+import { parseTesters } from "./cloud/page-context.js";
 
 /**
  * Exit codes, chosen so an orchestrator can tell the two kinds of failure
@@ -285,6 +286,7 @@ export async function main(): Promise<number> {
       policy: {
         externalExecutionEnabled: env.SHIPCHECK_EXTERNAL_EXECUTION_ENABLED,
         authorisedOrigins: parseAuthorisedOrigins(env.SHIPCHECK_AUTHORISED_ORIGINS),
+        pageContext: { mode: env.SHIPCHECK_AI_PAGE_CONTEXT, testers: parseTesters(env.SHIPCHECK_AI_PAGE_CONTEXT_TESTERS) },
       },
     });
     log.info("cloud job finished", { runId: outcome.runId, state: outcome.state, code: outcome.code });

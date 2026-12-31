@@ -19,6 +19,7 @@ export const workerJobSchema = z.object({
   allowModelPlanning: z.boolean().default(false),
   /** Separate approval to send page content to a model. Absent means denied. */
   allowPageContext: z.boolean().optional(),
+  pageContextConsent: z.string().max(40).optional(),
 });
 
 export type WorkerJob = z.infer<typeof workerJobSchema>;

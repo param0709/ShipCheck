@@ -142,6 +142,48 @@ export function redact(text: string, limit: number = DIAGNOSTIC_LIMITS.explanati
   return safe.length > limit ? `${safe.slice(0, limit - 1)}…` : safe;
 }
 
+const PERSONAL_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/gu;
+const PERSONAL_IBAN = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,4})?\b/gu;
+const PERSONAL_SSN = /\b\d{3}-\d{2}-\d{4}\b/gu;
+const PERSONAL_UK_NI = /\b[A-CEGHJ-PR-TW-Z]{2}[ ]?\d{2}[ ]?\d{2}[ ]?\d{2}[ ]?[A-D]\b/gu;
+/** A run of 13 to 19 digits, spaces or dashes allowed: possibly a card number. */
+const PERSONAL_CARD = /\b\d(?:[ -]?\d){12,18}\b/gu;
+/** Starts with + or 0 and holds at least nine digits across groups: a telephone number. */
+const PERSONAL_PHONE = /(?<![\w.])(?:\+\d{1,3}|0)(?:[ .()-]?\d){8,13}(?!\d)/gu;
+const PERSONAL_AADHAAR = /(?<!\d[ -]?)[2-9]\d{3}[ -]\d{4}[ -]\d{4}(?![ -]?\d)/gu;
+
+const luhn = (digits: string): boolean => {
+  let sum = 0;
+  let double = false;
+  for (let index = digits.length - 1; index >= 0; index -= 1) {
+    let value = Number(digits[index]);
+    if (double) {
+      value *= 2;
+      if (value > 9) value -= 9;
+    }
+    sum += value;
+    double = !double;
+  }
+  return sum % 10 === 0;
+};
+
+/**
+ * Removes what identifies a person from text that is about to leave this
+ * machine for a model: email addresses, telephone numbers, card numbers (by
+ * the Luhn check, so a long order number stays), bank and national
+ * identifiers. A site under test is untrusted and shows what it likes, and
+ * the person who consented to page content being shared did not consent to
+ * someone else's details being shared. Prices, dates and counts are left.
+ */
+export function redactPersonal(text: string): string {
+  let safe = text.replace(PERSONAL_EMAIL, "(email removed)");
+  safe = safe.replace(PERSONAL_CARD, (match) => (luhn(match.replace(/[ -]/gu, "")) ? "(card number removed)" : match));
+  safe = safe.replace(PERSONAL_IBAN, (match) => (/\d/u.test(match) && match.replace(/ /gu, "").length >= 15 ? "(bank account removed)" : match));
+  safe = safe.replace(PERSONAL_SSN, "(id number removed)").replace(PERSONAL_AADHAAR, "(id number removed)").replace(PERSONAL_UK_NI, "(id number removed)");
+  safe = safe.replace(PERSONAL_PHONE, (match) => (match.replace(/\D/gu, "").length >= 9 ? "(phone removed)" : match));
+  return safe;
+}
+
 /**
  * The same removal for data that still has its shape. A value under a key that
  * names a credential goes whatever it looks like, every string is swept as free

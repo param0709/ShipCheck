@@ -6,6 +6,7 @@ import type { RunService } from "../run-service.js";
 import { EXIT, runJob } from "../worker.js";
 import type { JobSource, ResultSink } from "../worker-io.js";
 import { checkExecutionPolicy, type ExecutionPolicy } from "./destination.js";
+import { checkPageContext, PAGE_CONTEXT_OFF } from "./page-context.js";
 import type { EvidenceStore } from "./evidence-store.js";
 import { utf8Bytes } from "./limits.js";
 import type { ExecutionRequest, RunRecord, RunResult, RunStore } from "./run-store.js";
@@ -93,6 +94,19 @@ export async function runCloudJob(runId: string, deps: CloudWorkerDeps): Promise
   }
 
   const request = await readRequest(claimed.record, deps.evidence);
+  // Page-content sharing is checked again here, from the record the service
+  // kept. A record written before the switch was turned off is not honoured.
+  // Who the tester is was settled when the run was accepted.
+  if (request !== null && request.allowPageContext === true) {
+    const mode = policy.pageContext ?? PAGE_CONTEXT_OFF;
+    const allowed = checkPageContext(request, { mode: mode.mode, testers: [claimed.record.ownerId.toLowerCase()] }, claimed.record.ownerId);
+    if (allowed !== null) {
+      log.error("page-content sharing is not allowed for this run", {});
+      await deps.runs.publishResult(runId, { ...failure(), runState: "refused" }, fencing);
+      await deps.runs.transition(runId, ["running"], "failed", { failureReason: allowed });
+      return { code: EXIT.invalidInput, runId, state: "failed" };
+    }
+  }
   if (request === null) {
     log.error("the run carries no readable execution request");
     await deps.runs.publishResult(
@@ -112,7 +126,7 @@ export async function runCloudJob(runId: string, deps: CloudWorkerDeps): Promise
       cases: request.cases,
       requirements: request.requirements,
       allowModelPlanning: request.allowModelPlanning,
-      ...(request.allowPageContext === true ? { allowPageContext: true } : {}),
+      ...(request.allowPageContext === true ? { allowPageContext: true, ...(request.pageContextConsent === undefined ? {} : { pageContextConsent: request.pageContextConsent }) } : {}),
     }),
   };
 

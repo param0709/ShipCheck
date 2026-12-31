@@ -7,6 +7,7 @@ import { checkModelAssets } from "./model-assets.js";
 import { buildCloudServices } from "./cloud/wiring.js";
 import { Orchestrator } from "./cloud/orchestrator.js";
 import { parseAuthorisedOrigins } from "./cloud/destination.js";
+import { parseTesters } from "./cloud/page-context.js";
 import {
   googleIdentityVerifier,
   inviteCodeVerifier,
@@ -64,6 +65,7 @@ async function main(): Promise<void> {
   const policy = {
     externalExecutionEnabled: env.SHIPCHECK_EXTERNAL_EXECUTION_ENABLED,
     authorisedOrigins: parseAuthorisedOrigins(env.SHIPCHECK_AUTHORISED_ORIGINS),
+    pageContext: { mode: env.SHIPCHECK_AI_PAGE_CONTEXT, testers: parseTesters(env.SHIPCHECK_AI_PAGE_CONTEXT_TESTERS) },
   };
   if (!policy.externalExecutionEnabled) {
     log.warn("external execution is disabled on this deployment", {

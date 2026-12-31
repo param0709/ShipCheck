@@ -55,6 +55,8 @@ export const startRunSchema = z.object({
    * names, and it defaults to denied.
    */
   allowPageContext: z.boolean().optional(),
+  /** The wording version the person agreed to. The service accepts only the current one. */
+  pageContextConsent: z.string().max(40).optional(),
 });
 
 export type StartRunRequest = z.infer<typeof startRunSchema>;

@@ -13,6 +13,8 @@ export interface ExecutionRequest {
   readonly allowModelPlanning: boolean;
   /** Separate approval to send page content to a model. Absent means denied. */
   readonly allowPageContext?: boolean;
+  /** Which wording the person agreed to, kept with the run as the record of consent. */
+  readonly pageContextConsent?: string;
 }
 
 export interface RunRecord {

@@ -66,6 +66,15 @@ const cloud = {
    * Empty means no run can start at all, which is the closed state.
    */
   SHIPCHECK_AUTHORISED_ORIGINS: z.string().default(""),
+  /**
+   * Whether a run may send page content to an AI model provider. `off` is the
+   * default and refuses every such run. `allowlist` allows only the people
+   * named below, which is the controlled staging trial. `on` is for a
+   * deployment whose consent wording and provider terms have been approved.
+   */
+  SHIPCHECK_AI_PAGE_CONTEXT: z.enum(["off", "allowlist", "on"]).default("off"),
+  /** Person identifiers (as the service knows them), comma separated, for `allowlist`. */
+  SHIPCHECK_AI_PAGE_CONTEXT_TESTERS: z.string().default(""),
 };
 
 export const cloudEnvSchema = z.object(cloud);

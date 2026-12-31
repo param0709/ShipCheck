@@ -1,3 +1,4 @@
+import type { PageContextPolicy } from "./page-context.js";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
@@ -160,6 +161,8 @@ async function defaultResolve(hostname: string): Promise<readonly string[]> {
 export interface ExecutionPolicy {
   readonly externalExecutionEnabled: boolean;
   readonly authorisedOrigins: readonly string[];
+  /** Whether page content may go to a model. Absent means no. */
+  readonly pageContext?: PageContextPolicy;
 }
 
 export function parseAuthorisedOrigins(value: string): readonly string[] {

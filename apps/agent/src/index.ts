@@ -88,6 +88,14 @@ export {
   type DestinationRefusal,
 } from "./cloud/destination.js";
 export {
+  PAGE_CONTEXT_CONSENT_VERSION,
+  PAGE_CONTEXT_DISCLOSURE,
+  PAGE_CONTEXT_OFF,
+  checkPageContext,
+  parseTesters,
+  type PageContextPolicy,
+} from "./cloud/page-context.js";
+export {
   SESSION_COOKIE,
   CSRF_COOKIE,
   CSRF_HEADER,

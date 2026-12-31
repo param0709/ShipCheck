@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 
+import { PAGE_CONTEXT_CONSENT_VERSION, PAGE_CONTEXT_DISCLOSURE, PAGE_CONTEXT_OFF } from "./page-context.js";
 import type { FastifyInstance } from "fastify";
 
 import { redact } from "@shipcheck/core";
@@ -316,6 +317,24 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
         });
         return;
     }
+  });
+
+  /**
+   * What this deployment lets the signed-in person do with AI, and the exact
+   * wording and version they must agree to. The answer is about this person:
+   * on a limited trial it says no to anyone who is not a named tester.
+   */
+  app.get("/api/cloud/features", async (request, reply) => {
+    const ownerId = await require(request as never, reply as never, false);
+    if (ownerId === null) return;
+    const policy = orchestrator.policy.pageContext ?? PAGE_CONTEXT_OFF;
+    const available = policy.mode === "on" || (policy.mode === "allowlist" && policy.testers.includes(ownerId.toLowerCase()));
+    return {
+      pageContext: {
+        available,
+        ...(available ? { consentVersion: PAGE_CONTEXT_CONSENT_VERSION, disclosure: PAGE_CONTEXT_DISCLOSURE } : {}),
+      },
+    };
   });
 
   app.get("/api/cloud/runs", async (request, reply) => {

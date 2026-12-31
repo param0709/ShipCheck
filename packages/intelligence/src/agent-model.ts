@@ -1,4 +1,4 @@
-import { type AgentAsk, type AgentModel, type AgentReply, type AgentRole, redact } from "@shipcheck/core";
+import { type AgentAsk, type AgentModel, type AgentReply, type AgentRole, redact, redactPersonal } from "@shipcheck/core";
 
 import {
   type ModelBudget,
@@ -166,7 +166,7 @@ export function createAgentModel(config: ProviderChainConfig, options: AgentMode
       if (!options.consent) return { kind: "unavailable", reason: "no one approved sending page content to a model provider" };
       // Page text can carry a credential (a token in a link, a key on a
       // settings page). It is removed before anything leaves the machine.
-      const request: AgentAsk = { ...given, prompt: redact(given.prompt, Number.MAX_SAFE_INTEGER) };
+      const request: AgentAsk = { ...given, prompt: redactPersonal(redact(given.prompt, Number.MAX_SAFE_INTEGER)) };
       const key = `${request.role}\u0000${request.instruction}\u0000${request.prompt}`;
       const known = cache.get(key);
       if (known !== undefined) return known;
