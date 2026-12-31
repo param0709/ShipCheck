@@ -214,6 +214,60 @@ describe("the gateway forwards a request faithfully and relays the answer", () =
     expect([502, 504]).toContain(response.status);
   });
 
+  it("keeps the deadline active while reading the response body", async () => {
+    const response = await forwardToBackend(cloudRequest("/api/cloud/runs"), {
+      backendBase: base,
+      path: "/api/cloud/runs",
+      mint: stubMint,
+      timeoutMs: 20,
+      fetch: (_input, init) => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          const fallback = setTimeout(() => controller.close(), 300);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(fallback);
+            controller.error(init.signal?.reason);
+          });
+        },
+      }))),
+    });
+    expect(response.status).toBe(504);
+  });
+
+  it("returns a generic outage if a response stream breaks", async () => {
+    const response = await forwardToBackend(cloudRequest("/api/cloud/runs"), {
+      backendBase: base,
+      path: "/api/cloud/runs",
+      mint: stubMint,
+      fetch: () => Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new Error("private upstream detail"));
+        },
+      }))),
+    });
+    expect(response.status).toBe(502);
+    expect(await response.text()).not.toContain("private upstream detail");
+  });
+
+  it("includes the token exchange in the gateway deadline", async () => {
+    const response = await forwardToBackend(cloudRequest("/api/cloud/runs"), {
+      backendBase: base,
+      path: "/api/cloud/runs",
+      timeoutMs: 20,
+      mint: mintViaServiceAccountKey({
+        key: { client_email: "test@example.invalid", private_key: "fake" },
+        sign: () => Promise.resolve("signature"),
+        fetch: (_input, init) => new Promise<Response>((_resolve, reject) => {
+          const fallback = setTimeout(() => reject(new Error("late exchange")), 300);
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(fallback);
+            reject(new Error("exchange stopped"));
+          });
+        }),
+      }),
+    });
+    expect(response.status).toBe(504);
+  });
+
   it("answers 502 when the token cannot be minted, and tells the browser nothing of why", async () => {
     const failing: TokenMinter = { idTokenFor: () => Promise.reject(new Error("STS down")) };
     const response = await forwardToBackend(cloudRequest("/api/cloud/runs"), {

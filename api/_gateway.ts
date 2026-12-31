@@ -23,7 +23,7 @@
 
 /** Mints a Google ID token for a Cloud Run audience, without a key in the browser. */
 export interface TokenMinter {
-  idTokenFor(audience: string): Promise<string>;
+  idTokenFor(audience: string, signal?: AbortSignal): Promise<string>;
 }
 
 /** What a gateway handler needs to forward one request. */
@@ -175,10 +175,15 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
     body = buffer;
   }
 
+  // Use one deadline for authentication, backend headers and the complete body.
+  const signal = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timedOut = (): Response => gatewayError(504, "The backend did not answer in time.");
   let token: string;
   try {
-    token = await options.mint.idTokenFor(base);
+    token = await options.mint.idTokenFor(base, signal);
+    signal.throwIfAborted();
   } catch (error) {
+    if (signal.aborted) return timedOut();
     // The browser is told only that the gateway could not authenticate to the
     // backend; the detail goes to the server log, never to the browser.
     console.error(`[gateway] token minting failed: ${describe(error)}`);
@@ -191,23 +196,17 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
   });
   headers.set("authorization", `Bearer ${token}`);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const call = options.fetch ?? fetch;
 
-  const init: RequestInit = { method, headers, redirect: "manual", signal: controller.signal };
+  const init: RequestInit = { method, headers, redirect: "manual", signal };
   if (body !== undefined) init.body = new Uint8Array(body);
   let upstream: Response;
   try {
     upstream = await call(backendUrl(base, path), init);
   } catch (error) {
-    const aborted = error instanceof Error && error.name === "AbortError";
+    if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return timedOut();
     console.error(`[gateway] backend call failed: ${describe(error)}`);
-    return gatewayError(aborted ? 504 : 502, aborted ? "The backend did not answer in time." : "The backend could not be reached.");
-  } finally {
-    clearTimeout(timer);
+    return gatewayError(502, "The backend could not be reached.");
   }
 
   // Cloud Run's own refusal is a web page, the application's is JSON. The
@@ -228,7 +227,13 @@ export async function forwardToBackend(request: Request, options: GatewayOptions
   // relayed whole rather than folded into one comma-joined line.
   for (const cookie of readSetCookies(upstream)) outHeaders.append("set-cookie", cookie);
 
-  const payload = await upstream.arrayBuffer();
+  let payload: ArrayBuffer;
+  try {
+    payload = await upstream.arrayBuffer();
+  } catch {
+    if (signal.aborted) return timedOut();
+    return gatewayError(502, "The backend response was interrupted.");
+  }
   return new Response(payload.byteLength === 0 ? null : payload, {
     status: upstream.status,
     statusText: upstream.statusText,
@@ -267,9 +272,10 @@ export function mintViaWorkloadIdentity(config: {
 }): TokenMinter {
   const call = config.fetch ?? fetch;
   return {
-    async idTokenFor(audience: string): Promise<string> {
+    async idTokenFor(audience: string, signal?: AbortSignal): Promise<string> {
       const sts = await call("https://sts.googleapis.com/v1/token", {
         method: "POST",
+        signal: signal ?? null,
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
@@ -289,6 +295,7 @@ export function mintViaWorkloadIdentity(config: {
       )}:generateIdToken`;
       const minted = await call(url, {
         method: "POST",
+        signal: signal ?? null,
         headers: {
           authorization: `Bearer ${federated.access_token}`,
           "content-type": "application/json",
@@ -318,7 +325,7 @@ export function mintViaServiceAccountKey(config: {
 }): TokenMinter {
   const call = config.fetch ?? fetch;
   return {
-    async idTokenFor(audience: string): Promise<string> {
+    async idTokenFor(audience: string, signal?: AbortSignal): Promise<string> {
       const tokenUri = config.key.token_uri ?? "https://oauth2.googleapis.com/token";
       const now = Math.floor(Date.now() / 1000);
       const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
@@ -335,6 +342,7 @@ export function mintViaServiceAccountKey(config: {
       const assertion = `${header}.${claims}.${signature}`;
       const response = await call(tokenUri, {
         method: "POST",
+        signal: signal ?? null,
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
           grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
