@@ -24,6 +24,7 @@ import {
   type SettleReport,
   type SemanticTarget,
   type Viewport,
+  maySend,
 } from "@shipcheck/core";
 
 import { checkDestinationShape } from "./cloud/destination.js";
@@ -181,6 +182,29 @@ export class PlaywrightAdapter implements BrowserAdapter {
     return this.#sandboxed;
   }
 
+  /**
+   * While the AI-planned tester is acting, nothing but reading leaves the
+   * browser, whatever the pressed control is called: the names gate is the
+   * first check and this is the one behind it. Lifted when the site is next
+   * opened, which the rule-based runner does for itself.
+   */
+  #guard = { on: false, allow: false, stopped: false };
+  #guarded = new WeakSet<Page>();
+
+  async #guardRequests(page: Page): Promise<void> {
+    if (this.#guarded.has(page)) return;
+    this.#guarded.add(page);
+    await page.route("**/*", async (route) => {
+      const request = route.request();
+      if (!this.#guard.on || this.#guard.allow || ["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+        await route.fallback();
+        return;
+      }
+      if (checkOrigin(this.#policy, request.url()) === null) this.#guard.stopped = true;
+      await route.abort("blockedbyclient");
+    });
+  }
+
   /** Visible for tests that supply their own page. */
   attach(page: Page, viewport: Viewport = "desktop"): void {
     this.#page = page;
@@ -223,6 +247,8 @@ export class PlaywrightAdapter implements BrowserAdapter {
         ...(chosen.args.length === 0 ? {} : { args: [...chosen.args] }),
       });
       const context = await this.#browser.newContext({
+        // A service worker's own requests pass the request filters by.
+        serviceWorkers: "block",
         // A clean context every run: no cookie, no storage, no history, and
         // nothing carried over from whoever was tested before.
         viewport: VIEWPORT_SIZES[viewport],
@@ -256,6 +282,7 @@ export class PlaywrightAdapter implements BrowserAdapter {
       this.#page = await context.newPage();
     }
     this.#viewport = viewport;
+    this.#guard.on = false;
     await this.#page.setViewportSize(VIEWPORT_SIZES[viewport]);
 
     // A redirect out of scope is caught after the fact as well as before it.
@@ -916,6 +943,8 @@ export class PlaywrightAdapter implements BrowserAdapter {
   async perform(step: AgentStep, element?: ViewElement): Promise<PerformResult> {
     const page = this.page;
     const locate = () => page.locator(`[data-sc-ref="${element?.ref.replace(/[^a-z0-9]/giu, "") ?? ""}"]`);
+    await this.#guardRequests(page);
+    this.#guard = { on: true, allow: element !== undefined && (step.op === "click" || step.op === "press_enter") && maySend(element.name), stopped: false };
     try {
       if (step.op === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 6_000 });
       else if (step.op === "viewport") {
@@ -939,7 +968,13 @@ export class PlaywrightAdapter implements BrowserAdapter {
       return { ok: false, detail: `The page did not take that step: ${error instanceof Error ? error.message.split("\n")[0] ?? "" : "unknown"}`.slice(0, 200) };
     }
     await this.settle({ timeoutMs: 4_000, expect: "content" });
+    this.#guard.allow = false;
     const left = checkOrigin(this.#policy, page.url());
+    if (this.#guard.stopped) {
+      // A stopped form leaves the browser on its own error page.
+      if (left !== null) await page.goBack({ timeout: 6_000 }).catch(() => undefined);
+      return { ok: false, blockedSend: true, detail: "The site tried to send data. ShipCheck stopped it." };
+    }
     if (left !== null) {
       await page.goBack({ timeout: 6_000 }).catch(() => undefined);
       return { ok: false, detail: left.detail };

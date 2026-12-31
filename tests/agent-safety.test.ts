@@ -8,16 +8,16 @@ const element = (over: Partial<ViewElement>): ViewElement => ({
 const view = (elements: ViewElement[], method = "get", action = "http://site.test/x"): PageView => ({
   url: "http://site.test/", title: "Site", lines: [], elements, forms: [{ index: 0, method, action }], width: 1280, overflowPx: 0, busy: false, truncated: false,
 });
-const context = (over: Partial<SafetyContext> = {}): SafetyContext => ({ expectsRejection: false, typedForms: new Set(), origin: "http://site.test", ...over });
-const click = (target: ViewElement, over: Partial<SafetyContext> = {}, method = "get", action?: string): string | null =>
-  refuseStep({ op: "click", ref: target.ref }, view([target], method, action), context(over));
+const context = (): SafetyContext => ({ origin: "http://site.test" });
+const click = (target: ViewElement, method = "get", action?: string): string | null =>
+  refuseStep({ op: "click", ref: target.ref }, view([target], method, action), context());
 
 describe("the step gate", () => {
   it.each(["Pay now", "Place order", "Buy now", "Book this room", "Delete account", "Cancel booking", "Subscribe", "Confirm transfer", "Donate £10", "Reserve", "Checkout"])(
-    "never presses “%s”, even to test a refusal",
+    "never presses “%s”",
     (name) => {
-      expect(click(element({ name }), { expectsRejection: true, typedForms: new Set([0]) })).not.toBeNull();
-      expect(click(element({ name, form: 0, submits: true }), { expectsRejection: true, typedForms: new Set([0]) }, "post")).not.toBeNull();
+      expect(click(element({ name }))).not.toBeNull();
+      expect(click(element({ name, form: 0, submits: true }), "post")).not.toBeNull();
     },
   );
 
@@ -25,15 +25,17 @@ describe("the step gate", () => {
     expect(click(element({ name, form: 0, submits: true }))).toBeNull();
   });
 
-  it("sends an entry only to prove a bad one is refused, and only one it typed", () => {
-    const send = element({ name: "Send message", form: 0, submits: true });
-    expect(click(send, {}, "post")).not.toBeNull();
-    expect(click(send, { expectsRejection: true }, "post")).not.toBeNull();
-    expect(click(send, { expectsRejection: true, typedForms: new Set([0]) }, "post")).toBeNull();
+  it("never sends an entry, not even to try a bad one", () => {
+    expect(click(element({ name: "Create membership", form: 0, submits: true }), "post")).not.toBeNull();
+    expect(click(element({ name: "Check my details", form: 0, submits: true }), "post")).not.toBeNull();
+    expect(click(element({ name: "Continue", form: 0, submits: true }), "post")).not.toBeNull();
+    expect(click(element({ name: "Send message", form: 0, submits: true }))).not.toBeNull();
+    expect(click(element({ name: "Join now" }))).not.toBeNull();
+    expect(click(element({ name: "Compare and buy" }))).not.toBeNull();
   });
 
   it("never sends a form to another site", () => {
-    expect(click(element({ name: "Search", form: 0, submits: true }), {}, "get", "http://other.test/")).not.toBeNull();
+    expect(click(element({ name: "Search", form: 0, submits: true }), "get", "http://other.test/")).not.toBeNull();
   });
 
   it("refuses credentials, card numbers, unknown references and disabled controls", () => {

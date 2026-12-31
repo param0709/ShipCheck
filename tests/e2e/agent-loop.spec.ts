@@ -13,6 +13,7 @@ const did: string[] = [];
 const PAGE = `<!doctype html><title>Shop</title><nav><a href="/">Home</a></nav><h1>Shop</h1>
 <form action="/" method="get"><label>Search <input name="q"></label><button>Search</button></form>
 <form action="/order" method="post"><button>Place order</button></form>
+<button type="button" onclick="fetch('/join', { method: 'POST' })">Continue</button>
 <ul>ITEMS</ul>`;
 
 let origin = "";
@@ -92,4 +93,14 @@ test("acts, is refused the order button, and reaches an evidenced failure it can
 test("gives no verdict on evidence the page does not hold", async ({ page }) => {
   const { result } = await run(page, "Red plate £99");
   expect(result).toMatchObject({ kind: "blocked" });
+});
+
+test("stops data a harmless-looking control tries to send, and judges nothing from it", async ({ page }) => {
+  const adapter = new PlaywrightAdapter({ approvedOrigin: origin, allowedActions: ["observe"] });
+  adapter.attach(page);
+  await adapter.open(origin, "desktop");
+  const element = (await adapter.view()).elements.find((one) => one.name === "Continue");
+  const result = await adapter.perform({ op: "click", ref: element?.ref ?? "" }, element);
+  expect(result).toMatchObject({ ok: false, blockedSend: true });
+  expect(did).toEqual([]);
 });

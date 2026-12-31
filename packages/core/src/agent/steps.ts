@@ -18,13 +18,11 @@ export type AgentStep =
 export interface PerformResult {
   readonly ok: boolean;
   readonly detail: string;
+  /** The site tried to send data and the request was stopped. */
+  readonly blockedSend?: boolean;
 }
 
 export interface SafetyContext {
-  /** The requirement is about an entry being refused, so a form may be sent with a bad one. */
-  readonly expectsRejection: boolean;
-  /** Forms this attempt has typed into, by index on the current page. */
-  readonly typedForms: ReadonlySet<number>;
   readonly origin: string;
 }
 
@@ -37,6 +35,16 @@ const HARMLESS = /\b(?:apply (?:the )?(?:filters?|sort(?:ing)?|coupon|code|disco
 
 const CARD_LIKE = /\b(?:\d[ -]?){13,19}\b/u;
 const SECRET_FIELD = /password|passcode|card (?:number|details)|cvv|cvc|security code|sort code|account number|iban/iu;
+
+/**
+ * A name that only changes what is shown. A harmless phrase does not excuse a
+ * committing word beside it ("compare and buy").
+ */
+export function maySend(name: string): boolean {
+  if (!HARMLESS.test(name)) return false;
+  const rest = name.replace(new RegExp(HARMLESS.source, "giu"), " ");
+  return !HARD.test(rest) && !SOFT.test(rest);
+}
 
 function roleOf(element: ViewElement): string {
   return element.kind === "link" ? "link" : "button";
@@ -56,12 +64,11 @@ function refuseSending(view: PageView, element: ViewElement, name: string, conte
       return `“${name}” would send a form to an address that cannot be read.`;
     }
   }
-  if (HARMLESS.test(name)) return null;
+  if (maySend(name)) return null;
   if (HARD.test(name)) return `“${name}” would commit something that cannot be taken back. ShipCheck never presses it.`;
-  if (SOFT.test(name) || (form !== undefined && form.method === "post")) {
-    if (context.expectsRejection && context.typedForms.has(element.form)) return null;
-    return `“${name}” would send an entry to the site. ShipCheck only does that to prove a bad entry is refused.`;
-  }
+  // No exception for trying a bad entry: a faulty site accepts it, and then a
+  // real record exists.
+  if (SOFT.test(name) || form?.method === "post") return `“${name}” would send an entry to the site. ShipCheck never does.`;
   return null;
 }
 
@@ -86,7 +93,7 @@ export function refuseStep(step: AgentStep, view: PageView, context: SafetyConte
     const sender = senderOf(view, element.form);
     if (sender === undefined) {
       const form = view.forms.find((entry) => entry.index === element.form);
-      return form?.method === "post" && !(context.expectsRejection && context.typedForms.has(element.form)) ? "Pressing Enter would send this form to the site." : null;
+      return form?.method === "post" ? "Pressing Enter would send this form to the site." : null;
     }
     if (isIrreversible({ role: "button", name: sender.name })) return `Pressing Enter would press “${sender.name}”.`;
     return refuseSending(view, sender, sender.name, context);
@@ -100,10 +107,8 @@ export function refuseStep(step: AgentStep, view: PageView, context: SafetyConte
   }
   if (element.kind === "tab" || element.kind === "summary" || element.kind === "checkbox" || element.kind === "radio" || element.kind === "input" || element.kind === "select") return null;
   if (element.submits) return refuseSending(view, element, element.name, context);
-  if (HARMLESS.test(element.name)) return null;
+  if (maySend(element.name)) return null;
   if (HARD.test(element.name)) return `“${element.name}” would commit something that cannot be taken back. ShipCheck never presses it.`;
-  if (SOFT.test(element.name) && !(context.expectsRejection && context.typedForms.size > 0)) {
-    return `“${element.name}” would send an entry to the site. ShipCheck only does that to prove a bad entry is refused.`;
-  }
+  if (SOFT.test(element.name)) return `“${element.name}” would send an entry to the site. ShipCheck never does.`;
   return null;
 }

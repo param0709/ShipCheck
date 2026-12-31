@@ -76,9 +76,8 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
   };
 
   /** Walks a defect's own steps again and looks for the same evidence. No model is asked. */
-  const replay = async (testCase: TestCase, found: Investigation, spec: RequirementSpec): Promise<boolean> => {
+  const replay = async (testCase: TestCase, found: Investigation): Promise<boolean> => {
     const seen: string[] = [];
-    const typedForms = new Set<number>();
     let view = await adapter.view!();
     const read = (): void => {
       seen.push(normalise(view.title), normalise(view.lines.join("\n")), view.overflowPx > 0 ? `sideways overflow ${String(view.overflowPx)}px` : "no sideways overflow");
@@ -95,10 +94,9 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
         step = { op: recorded.op, ...(recorded.value === undefined ? {} : { value: recorded.value }) };
       }
       const typed = step as Parameters<typeof refuseStep>[0];
-      if (refuseStep(typed, view, { expectsRejection: spec.expectsRejection, typedForms, origin: new URL(options.origin).origin }) !== null) return false;
+      if (refuseStep(typed, view, { origin: new URL(options.origin).origin }) !== null) return false;
       const result = await adapter.perform!(typed, element);
       if (!result.ok) return false;
-      if (recorded.op === "type" && element !== undefined) typedForms.add(element.form);
       view = await adapter.view!();
       read();
     }
@@ -122,7 +120,7 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
       // The coordinator repeats a mismatch once from a clean state.
       const before = reported.get(testCase.id);
       if (attemptIndex > 0 && owner.get(testCase.id) === "agent" && before?.result.kind === "mismatch") {
-        const same = await replay(testCase, before.found, spec).catch(() => false);
+        const same = await replay(testCase, before.found).catch(() => false);
         return same ? before.result : { kind: "interaction_failed", reason: "The same steps did not show the same evidence a second time." };
       }
       if (attemptIndex > 0 && owner.get(testCase.id) === "inner") return inner.attempt(testCase, attemptIndex, deadline, signals);

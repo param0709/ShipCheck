@@ -197,7 +197,6 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
   const actions: string[] = [];
   const replay: ReplayStep[] = [];
   const tried = new Set<string>();
-  const typedForms = new Set<number>();
   let performed = 0;
   let phone = view.width <= 500;
   let turns = 0;
@@ -205,6 +204,7 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
   let pagesSeen = 1;
   let entered = false;
   let listChanged = false;
+  let sendStopped = false;
   const addresses = new Set<string>([view.url]);
 
   let unavailable = false;
@@ -255,16 +255,16 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
         const step = toStep(raw);
         if (step === null) { done.push("(an unreadable step was ignored)"); continue; }
         const element = "ref" in step ? before.elements.find((entry) => entry.ref === step.ref) : undefined;
-        const refusal = refuseStep(step, before, { expectsRejection: spec.expectsRejection, typedForms, origin: input.origin });
+        const refusal = refuseStep(step, before, { origin: input.origin });
         if (refusal !== null) { done.push(`${describe(step, element)} → NOT TAKEN: ${refusal}`); break; }
         const key = `${stripped(before).join("|")}#${step.op}#${element?.name ?? ""}#${element?.ref ?? ""}#${"value" in step ? step.value : ""}`;
         if (tried.has(key)) { done.push(`${describe(step, element)} → SKIPPED: already done on this same page.`); break; }
         tried.add(key);
         const result = await adapter.perform!(step, element);
+        if (result.blockedSend === true) sendStopped = true;
         if (!result.ok) { done.push(`${describe(step, element)} → failed: ${result.detail}`); break; }
         performed += 1;
         if (step.op === "viewport") phone = step.value === "phone";
-        if (step.op === "type" && element !== undefined) typedForms.add(element.form);
         if (step.op === "type" || step.op === "select" || element?.kind === "checkbox" || element?.kind === "radio" || element?.kind === "button") entered = true;
         actions.push(describe(step, element));
         const nth = element === undefined ? 0 : before.elements.filter((entry) => entry.kind === element.kind && entry.name === element.name).indexOf(element);
@@ -313,6 +313,7 @@ export async function investigate(input: LoopInput): Promise<Investigation> {
 
   /** Conditions no opinion can talk its way past. */
   const barred = (verdict: "pass" | "fail"): string | null => {
+    if (sendStopped) return "the site tried to send data, which ShipCheck stopped, so what followed is not the site's own answer";
     if (spec.needsPhoneViewport && !phone) return "the rule is about a phone screen and the page was never viewed at that width";
     if (spec.needsInteraction && performed === 0) return "the behaviour was never exercised";
     if (verdict === "pass" && !ceilingTested(input.requirement, corpus.join("\n"))) return "no amount large enough to reach the stated maximum was tried";
