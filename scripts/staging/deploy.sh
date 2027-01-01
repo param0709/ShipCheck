@@ -15,7 +15,8 @@ cd "$here/../.."
 . "$here/env.sh"
 
 : "${ORIGINS:?Set ORIGINS to the comma-separated origins staging may test, e.g. https://shipcheck-woad.vercel.app}"
-AI_MODE="${AI_MODE:-off}"                        # off | allowlist
+AI_MODE="${AI_MODE:-off}"
+[[ "$AI_MODE" == off && "${EXTERNAL:-false}" == false ]] || { echo "Live isolation is not verified; only off/false are supported by this staging deploy script." >&2; exit 1; }
 REVISION="${REVISION:-$(git rev-parse --short=7 HEAD)}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
@@ -43,19 +44,10 @@ SHIPCHECK_EXTERNAL_EXECUTION_ENABLED: "${EXTERNAL:-false}"
 SHIPCHECK_AUTHORISED_ORIGINS: "$ORIGINS"
 SHIPCHECK_AI_PAGE_CONTEXT: "$AI_MODE"
 YAML
-WORKER_SECRETS=""
-for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
-  secret_exists "${pair#*:}" && WORKER_SECRETS="$WORKER_SECRETS,${pair%%:*}=${pair#*:}:latest"
-done
-if [ "$AI_MODE" != off ]; then
-  secret_exists shipcheck-ai-testers && WORKER_SECRETS="$WORKER_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
-fi
-WORKER_SECRETS="${WORKER_SECRETS#,}"
 JOB_FLAGS=(--image="$IMG/worker:$REVISION" --region="$REGION" --service-account="$WORKER_SA"
   --cpu=2 --memory=4Gi --task-timeout=20m --max-retries=0 --parallelism=1 --tasks=1
   --env-vars-file=/tmp/worker.env.yaml
   --network="$NETWORK" --subnet="shipcheck-egress-$REGION" --vpc-egress=private-ranges-only)
-[ -n "$WORKER_SECRETS" ] && JOB_FLAGS+=(--set-secrets="$WORKER_SECRETS")
 if gcloud run jobs describe "$JOB" --region="$REGION" >/dev/null 2>&1; then
   gcloud run jobs update "$JOB" "${JOB_FLAGS[@]}"
 else
@@ -86,9 +78,6 @@ SERVICE_SECRETS="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHEC
 for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
   secret_exists "${pair#*:}" && SERVICE_SECRETS="$SERVICE_SECRETS,${pair%%:*}=${pair#*:}:latest"
 done
-if [ "$AI_MODE" != off ] && secret_exists shipcheck-ai-testers; then
-  SERVICE_SECRETS="$SERVICE_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
-fi
 gcloud run deploy "$SERVICE" --region="$REGION" --image="$IMG/service:$REVISION" \
   --service-account="$SERVICE_SA" --no-allow-unauthenticated \
   --cpu=1 --memory=2Gi --min-instances=0 --max-instances=2 --concurrency=40 \

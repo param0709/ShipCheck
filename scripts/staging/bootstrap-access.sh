@@ -82,8 +82,6 @@ if ! gcloud secrets describe shipcheck-invite-digests >/dev/null 2>&1; then
   [ "${#CODE}" -ge 12 ] || { echo "Use at least 12 characters." >&2; exit 1; }
   DIGEST="$(printf %s "$CODE" | sha256sum | cut -d' ' -f1)"
   printf %s "$DIGEST" | gcloud secrets create shipcheck-invite-digests --data-file=- --replication-policy=automatic
-  # The identifier the service gives this tester, used for the AI allowlist.
-  printf %s "invite:${DIGEST:0:32}" | gcloud secrets create shipcheck-ai-testers --data-file=- --replication-policy=automatic
   unset CODE
 fi
 if [ "$AI" = true ]; then
@@ -115,12 +113,9 @@ for SA in "$SERVICE_SA" "$WORKER_SA"; do
   grant storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
 done
 grant iam service-accounts add-iam-policy-binding "$WORKER_SA" --member="serviceAccount:$SERVICE_SA" --role=roles/iam.serviceAccountUser
-SECRETS_SERVICE="shipcheck-service-token shipcheck-session-secret shipcheck-invite-digests shipcheck-ai-testers shipcheck-gemini-key shipcheck-groq-key"
+SECRETS_SERVICE="shipcheck-service-token shipcheck-session-secret shipcheck-invite-digests shipcheck-gemini-key shipcheck-groq-key"
 for S in $SECRETS_SERVICE; do
   gcloud secrets describe "$S" >/dev/null 2>&1 && grant secrets add-iam-policy-binding "$S" --member="serviceAccount:$SERVICE_SA" --role=roles/secretmanager.secretAccessor
-done
-for S in shipcheck-gemini-key shipcheck-groq-key shipcheck-ai-testers; do
-  gcloud secrets describe "$S" >/dev/null 2>&1 && grant secrets add-iam-policy-binding "$S" --member="serviceAccount:$WORKER_SA" --role=roles/secretmanager.secretAccessor
 done
 
 echo "== Build identity (builds images, nothing else)"
