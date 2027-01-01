@@ -72,6 +72,7 @@ export interface RunInput {
    * holds a key — the request goes to this project's own server function.
    */
   readonly allowModelPlanning?: boolean;
+  readonly pageContextConsent?: string;
   /**
    * Where the run will happen. "cloud" submits it to the hosted service, which
    * dispatches an isolated worker; this page then only watches it. "local"
@@ -317,7 +318,8 @@ export async function startCloudRun(input: RunInput): Promise<RunSession> {
         envelope: input.envelope,
         cases: input.cases.filter((testCase) => testCase.selected),
         requirements: input.requirements,
-        allowModelPlanning: input.allowModelPlanning === true,
+        allowModelPlanning: input.allowModelPlanning === true || input.pageContextConsent !== undefined,
+        ...(input.pageContextConsent === undefined ? {} : { allowPageContext: true, pageContextConsent: input.pageContextConsent }),
       },
       // Which execution this is. Without it the service would have to guess
       // from the request alone, and a deliberate rerun would be answered with
@@ -413,7 +415,7 @@ export function watchCloudRun(runId: string): RunSession {
         // Ordered by the worker's own sequence, so a duplicated or replayed
         // read changes nothing.
         if (event.sequence <= nextSequence) continue;
-        if (event.sequence > nextSequence + 1 && nextSequence >= 0) gap = true;
+        if (event.sequence > nextSequence + 1) gap = true;
         held.push(event);
         nextSequence = event.sequence;
       }

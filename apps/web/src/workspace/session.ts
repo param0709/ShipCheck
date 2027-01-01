@@ -83,6 +83,8 @@ export interface SessionState {
    * written to storage.
    */
   readonly aiConsent: boolean;
+  /** Version of the separate page-content sharing approval, if granted. */
+  readonly pageContextConsent: string | null;
   /**
    * The cloud run this page is following, if it is following one it did not
    * start — after a reload, or in a second tab. Nothing about its progress is
@@ -111,6 +113,7 @@ export interface SessionState {
   toggleAssistant: (open?: boolean) => void;
   setFocus: (focus: SessionState["focus"]) => void;
   setAiConsent: (allowed: boolean) => void;
+  setPageContextConsent: (version: string | null) => void;
   /**
    * Loads a plan reviewed elsewhere: the requirements, the cases and the
    * preferences, with the document's own totals. It deliberately does not load
@@ -175,6 +178,7 @@ function base(mode: "demo" | "external"): SessionData {
     assistantOpen: false,
     focus: null,
     aiConsent: false,
+    pageContextConsent: null,
     cloudRunId: null,
   };
 }
@@ -527,6 +531,7 @@ export const useSession = create<SessionState>((set, get) => ({
     set({ focus });
   },
 
+  setPageContextConsent: (version) => { set({ pageContextConsent: version }); },
   setAiConsent: (allowed) => {
     set({ aiConsent: allowed });
   },

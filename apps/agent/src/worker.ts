@@ -112,8 +112,8 @@ export async function runJob(options: {
     const poll = options.pollMs ?? 250;
     let window = service.since(-1);
     while (window.snapshot === null && window.error === null && !cancelled) {
-      await new Promise((resolve) => setTimeout(resolve, poll));
-      window = service.since(window.nextSequence);
+      // Publish the initial window too: advancing its cursor first silently
+      // dropped the first events (including the first case's action).
       if (options.onPoll !== undefined) {
         const verdict = await options.onPoll(window);
         if (verdict === "cancel" && !cancelled) {
@@ -123,6 +123,11 @@ export async function runJob(options: {
           await service.stop().catch(() => undefined);
         }
       }
+      if (cancelled) break;
+      await new Promise((resolve) => setTimeout(resolve, poll));
+      // The buffer cursor is the next available sequence, whereas since()
+      // takes the last sequence actually seen.
+      window = service.since(window.nextSequence - 1);
     }
     // One last publication, so the final events are not lost behind the poll.
     if (options.onPoll !== undefined) await options.onPoll(window).catch(() => "continue");

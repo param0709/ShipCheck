@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { cloudRunHistory, cloudRunPlan, watchCloudRun } from "../apps/web/src/run/run-session.js";
+import { cloudRunHistory, cloudRunPlan, startCloudRun, watchCloudRun } from "../apps/web/src/run/run-session.js";
 
 /**
  * What the page does with a run it did not start. Progress is read by cursor,
@@ -33,6 +33,25 @@ const RUN = {
   rankerMode: "semantic",
   hasReport: false,
 };
+
+
+describe("AI consent on the hosted run request", () => {
+  it("only requests page-context sharing when the separate agreement is provided", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { run: Record<string, unknown> };
+      requests.push(body.run);
+      return answer({ run: RUN });
+    }));
+    const input = { mode: "external", frame: null, origin: RUN.origin, envelope: {}, cases: [], requirements: [], allowModelPlanning: true } as unknown as Parameters<typeof startCloudRun>[0];
+    await startCloudRun(input);
+    await startCloudRun({ ...input, allowModelPlanning: false, pageContextConsent: "2026-12-31.1" });
+    expect(requests[0]).toMatchObject({ allowModelPlanning: true });
+    expect(requests[0]).not.toHaveProperty("allowPageContext");
+    expect(requests[1]).toMatchObject({ allowModelPlanning: true, allowPageContext: true, pageContextConsent: "2026-12-31.1" });
+    vi.unstubAllGlobals();
+  });
+});
 
 describe("following a cloud run from the page", () => {
   it("asks for the events after the last one it saw and counts each once", async () => {

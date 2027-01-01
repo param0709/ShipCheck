@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 
 import { PAGE_CONTEXT_CONSENT_VERSION, PAGE_CONTEXT_DISCLOSURE, PAGE_CONTEXT_OFF } from "./page-context.js";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 
 import { redact } from "@shipcheck/core";
 import {
@@ -390,7 +390,7 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
         // True when the first event available is past the one the page asked
         // for: retention has removed what sat between them, and the page is
         // told so rather than shown a list with a hole in it.
-        gap: firstSequence !== null && since >= 0 && firstSequence > since + 1,
+        gap: firstSequence !== null && firstSequence > (Number.isFinite(since) ? since : -1) + 1,
         // The cursor the page should send next time. Events carry their own
         // sequence, so a reconnecting or duplicated read is deduplicated.
         nextSequence:
@@ -536,7 +536,10 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
   });
 
   /** The report assistant. Same contract, same consent, same answer shape. */
-  app.post("/api/assistant", async (request, reply) => {
+  app.route({ method: "POST", url: "/api/assistant", handler: assistant });
+  app.route({ method: "POST", url: "/api/cloud/assistant", handler: assistant });
+
+  async function assistant(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const ownerId = await require(request as never, reply as never, true);
     if (ownerId === null) return;
     if (!hasConsent(request.body)) {
@@ -579,7 +582,7 @@ export function registerCloudRoutes(app: FastifyInstance, options: CloudRouteOpt
       json: false,
     });
     await reply.send(modelAnswer(answer));
-  });
+  }
 
   /**
    * Reconciliation. This is the part that must not depend on a request staying

@@ -39,6 +39,7 @@ export function freshPageRunner(options: {
       }
       // A basket, a dismissed banner or a half-filled form from an earlier case
       // lives in the site's storage, and a fresh page must not inherit it.
+      signals?.onAction?.("Opening the website");
       await adapter.forget?.(origin);
       await adapter.open(origin, testCase.viewport);
       return inner.attempt(testCase, attempt, deadline, signals ?? {});

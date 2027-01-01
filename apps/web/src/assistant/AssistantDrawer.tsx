@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { answerQuestion, type AssistantAnswer, type Citation } from "@shipcheck/core";
 
 import { useSession } from "../workspace/session.js";
+import { useRuntime } from "../local/runtime.js";
 import { recordsFor } from "./records.js";
 import { providerName, writeAnswer } from "./writer.js";
 
@@ -22,6 +23,7 @@ const EXAMPLES = [
 
 export function AssistantDrawer(): JSX.Element | null {
   const session = useSession();
+  const runtime = useRuntime();
   const [turns, setTurns] = useState<readonly Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -82,7 +84,7 @@ export function AssistantDrawer(): JSX.Element | null {
 
     // Consent is checked above and travels with the request, because the
     // hosted service refuses a model call that does not carry it.
-    void writeAnswer({ question: trimmed, records, allowedIds, consent: session.aiConsent }).then((result) => {
+    void writeAnswer({ question: trimmed, records, allowedIds, consent: session.aiConsent, ...(runtime === "cloud" ? { endpoint: "/api/cloud/assistant" } : {}) }).then((result) => {
       if (result.kind === "written") {
         const written = providerName(result.provider);
         add({

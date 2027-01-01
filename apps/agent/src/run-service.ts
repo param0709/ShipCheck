@@ -140,6 +140,9 @@ export class RunService {
       groqModel: process.env["GROQ_MODEL"] ?? "",
     };
     // The AI-planned tester needs both consents and a provider to talk to.
+    if (request.allowPageContext === true && (!request.allowModelPlanning || !hasProviderKeys(providerConfig))) {
+      throw new Error("AI-assisted testing was requested, but its worker has no configured model provider or planning consent. No test was started.");
+    }
     const agentic = request.allowModelPlanning && request.allowPageContext === true && hasProviderKeys(providerConfig);
     const modelBudget = new ModelBudget(agentic ? agentBudgetLimitsFromEnv() : modelBudgetLimitsFromEnv());
     this.#ranker = await createRanker({

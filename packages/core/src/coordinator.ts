@@ -283,6 +283,7 @@ export interface CaseRunner {
       readonly cancelled?: () => boolean;
       /** Recoveries this case may still attempt after this one. */
       readonly recoveriesLeft?: number;
+      readonly onAction?: (action: string) => void;
     },
   ): Promise<AttemptResult>;
   /** Returns the site to a known state before a repeat. */
@@ -372,6 +373,7 @@ export class Coordinator {
   #currentCaseId: string | null = null;
   #currentAction = "Waiting to start";
   #activeMs = 0;
+  #caseStarted: number | null = null;
   #addedCases = 0;
   #pauseRequested = false;
   #cancelled = false;
@@ -421,7 +423,7 @@ export class Coordinator {
       state: this.#state,
       currentCaseId: this.#currentCaseId,
       currentAction: this.#currentAction,
-      activeMs: this.#activeMs,
+      activeMs: this.#activeMs + (this.#caseStarted === null ? 0 : Math.max(0, this.#clock.now() - this.#caseStarted)),
     };
   }
 
@@ -520,7 +522,14 @@ export class Coordinator {
         continue;
       }
 
-      await this.#runCase(testCase, caseLimit, runLimit);
+      const started = this.#clock.now();
+      this.#caseStarted = started;
+      try {
+        await this.#runCase(testCase, caseLimit, runLimit, started);
+      } finally {
+        this.#activeMs += Math.max(0, this.#clock.now() - started);
+        this.#caseStarted = null;
+      }
     }
 
     this.#currentCaseId = null;
@@ -544,12 +553,11 @@ export class Coordinator {
     });
   }
 
-  async #runCase(testCase: TestCase, caseLimit: number, runLimit: number): Promise<void> {
+  async #runCase(testCase: TestCase, caseLimit: number, runLimit: number, started: number): Promise<void> {
     this.#currentCaseId = testCase.id;
     // How this case's requirement was interpreted, from whichever pass resolved
     // it, carried onto the outcome for coverage reporting.
     this.#pendingInterpretation = undefined;
-    const started = this.#clock.now();
     const spent = (): number => this.#clock.now() - started;
     const outOfTime = (): boolean => spent() >= caseLimit || this.#activeMs + spent() >= runLimit;
     // Neither limit may be crossed, so an attempt is handed the earlier of the two.
@@ -576,6 +584,7 @@ export class Coordinator {
         // The passes still permitted after this one, whose time evidence
         // collection is not allowed to spend.
         recoveriesLeft: Math.max(0, 2 - attempt),
+        onAction: (action) => { this.#currentAction = redact(action, DIAGNOSTIC_LIMITS.explanation); },
       });
       if (last.interpretation !== undefined) this.#pendingInterpretation = last.interpretation;
       history.push(
@@ -590,8 +599,6 @@ export class Coordinator {
       retries += 1;
       if (attempt < 2) await this.#options.runner.reset();
     }
-
-    this.#activeMs += spent();
 
     if (this.#cancelled) {
       const explanation = "The run was cancelled before this case finished.";
@@ -723,7 +730,6 @@ export class Coordinator {
       "observation",
       "running",
     );
-    const beforeRepeat = spent();
     this.#currentAction = `Repeating ${shortTitle(testCase)} from a clean state`;
     this.#emit(testCase.id, "running", this.#currentAction, retries + 1, "retry", "running");
     await this.#options.runner.reset();
@@ -731,12 +737,12 @@ export class Coordinator {
     const repeat = await this.#options.runner.attempt(testCase, retries + 1, deadline(), {
       cancelled: () => this.#cancelled,
       recoveriesLeft: 0,
+      onAction: (action) => { this.#currentAction = redact(action, DIAGNOSTIC_LIMITS.explanation); },
     });
     if (repeat.interpretation !== undefined) this.#pendingInterpretation = repeat.interpretation;
     history.push(
       attemptRecord(retries + 1, "confirmation", repeat, this.#clock.now() - repeatStarted),
     );
-    this.#activeMs += spent() - beforeRepeat;
 
     if (repeat.kind === "mismatch" && repeat.observed === last.observed) {
       this.#record(testCase, {

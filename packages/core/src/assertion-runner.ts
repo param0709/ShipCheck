@@ -245,6 +245,9 @@ interface Pressable {
   readonly nth: number;
 }
 const PRESSED_ROLES = new Set(["link", "button", "tab", "menuitem"]);
+/** Accessibility shortcuts within a page are not destinations or item openers. */
+const skipLink = (control: { readonly role: string; readonly name: string }): boolean =>
+  control.role === "link" && /^(?:skip (?:to|past)\b|(?:main|primary) content$|back to top$)/iu.test(control.name.trim());
 /** Controls that change something a person owns, and never open anything. */
 const CHANGES = /\b(?:add|buy|remove|delete|basket|cart|bag|save|share|compare|apply|like|favou?rite|wishlist|edit|report|subscribe|unsubscribe|cancel|close|accept|reject|cookies?|print|download|log ?(?:in|out)|sign ?(?:in|up|out))\b/iu;
 
@@ -262,7 +265,7 @@ function pressables(reading: Reading): readonly Pressable[] {
     const nth = count.get(key) ?? 0;
     count.set(key, nth + 1);
     return { role: entry.role, name: entry.name, nth };
-  });
+  }).filter((entry) => !skipLink(entry));
 }
 
 const target = (control: Pressable): SemanticTarget => ({ role: control.role, name: control.name, nth: control.nth, exact: true });
@@ -403,7 +406,7 @@ const headingsOf = (reading: Reading): string => [selfName(reading), ...(reading
 
 /** The control that opens an entry: its own title, then "View", then the only one it has. */
 function openerOf(item: PageItem): Pressable | null {
-  const usable = item.controls.filter((control) => PRESSED_ROLES.has(control.role) && !CHANGES.test(control.name));
+  const usable = item.controls.filter((control) => PRESSED_ROLES.has(control.role) && !CHANGES.test(control.name) && !skipLink(control));
   return usable.find((control) => sameName(item.title, control.name) && !/^(?:view|open)\b/iu.test(control.name))
     ?? usable.find((control) => /\b(?:view|open|details?|more|read|see|show)\b/iu.test(control.name))
     ?? (usable.length === 1 ? usable[0] ?? null : null);
@@ -444,7 +447,7 @@ async function seek(hands: Hands, from: Reading, about: string, has: (reading: R
   // Pages about the company come last rather than never: a contact page is
   // where an enquiry form usually is, though it is rarely what a rule is about.
   const aside = (name: string): number => (/^(?:contact|privacy|terms|cookies?|legal|careers|press|blog|news)\b/iu.test(name) ? 1 : 0);
-  const sections = [...new Set(from.facts.menu)].filter((name) => !HOME.test(name.trim()) && !RISKY_LINK.test(name) && !/^(?:privacy|terms|cookies?|legal)\b/iu.test(name));
+  const sections = [...new Set(from.facts.menu)].filter((name) => !HOME.test(name.trim()) && !RISKY_LINK.test(name) && !skipLink({ role: "link", name }) && !/^(?:privacy|terms|cookies?|legal)\b/iu.test(name));
   sections.sort((left, right) => near(right) - near(left) || aside(left) - aside(right));
   let here = from;
   for (const section of sections.slice(0, PAGES_SOUGHT)) {

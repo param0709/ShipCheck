@@ -44,13 +44,13 @@ SHIPCHECK_AUTHORISED_ORIGINS: "$ORIGINS"
 SHIPCHECK_AI_PAGE_CONTEXT: "$AI_MODE"
 YAML
 WORKER_SECRETS=""
+for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
+  secret_exists "${pair#*:}" && WORKER_SECRETS="$WORKER_SECRETS,${pair%%:*}=${pair#*:}:latest"
+done
 if [ "$AI_MODE" != off ]; then
-  for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
-    secret_exists "${pair#*:}" && WORKER_SECRETS="$WORKER_SECRETS,${pair%%:*}=${pair#*:}:latest"
-  done
   secret_exists shipcheck-ai-testers && WORKER_SECRETS="$WORKER_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
-  WORKER_SECRETS="${WORKER_SECRETS#,}"
 fi
+WORKER_SECRETS="${WORKER_SECRETS#,}"
 JOB_FLAGS=(--image="$IMG/worker:$REVISION" --region="$REGION" --service-account="$WORKER_SA"
   --cpu=2 --memory=4Gi --task-timeout=20m --max-retries=0 --parallelism=1 --tasks=1
   --env-vars-file=/tmp/worker.env.yaml
@@ -83,6 +83,9 @@ SHIPCHECK_RECONCILE_AUDIENCE: "$URL_GUESS"
 SHIPCHECK_AI_PAGE_CONTEXT: "$AI_MODE"
 YAML
 SERVICE_SECRETS="SHIPCHECK_SERVICE_TOKEN=shipcheck-service-token:latest,SHIPCHECK_SESSION_SECRET=shipcheck-session-secret:latest,SHIPCHECK_INVITE_DIGESTS=shipcheck-invite-digests:latest"
+for pair in GEMINI_API_KEY:shipcheck-gemini-key GROQ_API_KEY:shipcheck-groq-key; do
+  secret_exists "${pair#*:}" && SERVICE_SECRETS="$SERVICE_SECRETS,${pair%%:*}=${pair#*:}:latest"
+done
 if [ "$AI_MODE" != off ] && secret_exists shipcheck-ai-testers; then
   SERVICE_SECRETS="$SERVICE_SECRETS,SHIPCHECK_AI_PAGE_CONTEXT_TESTERS=shipcheck-ai-testers:latest"
 fi

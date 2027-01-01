@@ -1,3 +1,4 @@
+import type { RunWindow } from "../apps/agent/src/run-service.js";
 import { describe, expect, it } from "vitest";
 import type { ApprovedRunEnvelope, Requirement, RunSnapshot, TestCase } from "@shipcheck/core";
 import { EXIT, RunService, runJob, workerJobSchema, createLogger, type JobSource, type ResultSink } from "@shipcheck/agent";
@@ -115,7 +116,8 @@ class StubService extends RunService {
     this.onStart?.();
     return { runId: "run-1" };
   }
-  override since(): never {
+  override since(...args: [number]): RunWindow {
+    void args;
     return {
       runId: "run-1",
       events: [],
@@ -157,6 +159,34 @@ describe("the job contract", () => {
     expect(workerJobSchema.safeParse(job({ cases: [] })).success).toBe(false);
     expect(workerJobSchema.safeParse(job({ requirements: [] })).success).toBe(false);
     expect(workerJobSchema.safeParse(job({ origin: "not-a-url" })).success).toBe(false);
+  });
+});
+
+describe("worker live events", () => {
+  it("publishes the first window and does not skip the next sequence", async () => {
+    const cursors: number[] = [];
+    const seen: number[] = [];
+    const base = new StubService({ snapshot: snapshotWith([]), error: null });
+    const original = base.since.bind(base);
+    // EventBuffer returns the next unused sequence; since() is exclusive.
+    base.since = ((cursor: number): RunWindow => {
+      cursors.push(cursor);
+      const next = cursors.length;
+      const window = original(cursor);
+      return {
+        ...window,
+        events: [{ sequence: next - 1, kind: "action", at: "2027-01-01T00:00:00Z", caseId: "TC01", action: "Read", status: "running" } as RunWindow["events"][number]],
+        nextSequence: next,
+        snapshot: next === 3 ? window.snapshot : null,
+      };
+    }) as typeof base.since;
+    const outcome = await runJob({
+      source: sourceOf(job()), sink: collectingSink(), log: quiet, service: base, pollMs: 1,
+      onPoll: async (window) => { seen.push(...window.events.map((event) => event.sequence)); return "continue"; },
+    });
+    expect(outcome.code).toBe(EXIT.completed);
+    expect(cursors).toEqual([-1, 0, 1]);
+    expect(seen).toEqual([0, 1, 2]);
   });
 });
 

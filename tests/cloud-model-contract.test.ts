@@ -196,7 +196,7 @@ describe("the intent transport against the real route", () => {
 });
 
 describe("the assistant transport against the real route", () => {
-  it("carries consent and gets an answer the records support", async () => {
+  it("carries consent and gets an answer through the hosted gateway route", async () => {
     const built = service(() => GEMINI_TEXT("TC01 failed because the discount was not capped at 200."));
     const page = await pageFetch(built);
     vi.stubGlobal("fetch", page);
@@ -205,10 +205,22 @@ describe("the assistant transport against the real route", () => {
       records: "TC01 failed: the discount was not capped at 200.",
       allowedIds: ["TC01"],
       consent: true,
+      endpoint: "/api/cloud/assistant",
       fetchImpl: page,
     });
     vi.unstubAllGlobals();
     expect(answer.kind, JSON.stringify(answer)).toBe("written");
+    await built.app.close();
+  });
+
+  it("rejects unauthenticated hosted assistant calls without spending provider quota", async () => {
+    const built = service(() => GEMINI_TEXT("never asked"));
+    const response = await built.app.inject({
+      method: "POST", url: "/api/cloud/assistant",
+      payload: { question: "What failed?", records: "TC01 failed.", consent: true },
+    });
+    expect(response.statusCode).toBe(401);
+    expect(built.calls).toHaveLength(0);
     await built.app.close();
   });
 

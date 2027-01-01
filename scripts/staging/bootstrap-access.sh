@@ -115,7 +115,7 @@ for SA in "$SERVICE_SA" "$WORKER_SA"; do
   grant storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
 done
 grant iam service-accounts add-iam-policy-binding "$WORKER_SA" --member="serviceAccount:$SERVICE_SA" --role=roles/iam.serviceAccountUser
-SECRETS_SERVICE="shipcheck-service-token shipcheck-session-secret shipcheck-invite-digests shipcheck-ai-testers"
+SECRETS_SERVICE="shipcheck-service-token shipcheck-session-secret shipcheck-invite-digests shipcheck-ai-testers shipcheck-gemini-key shipcheck-groq-key"
 for S in $SECRETS_SERVICE; do
   gcloud secrets describe "$S" >/dev/null 2>&1 && grant secrets add-iam-policy-binding "$S" --member="serviceAccount:$SERVICE_SA" --role=roles/secretmanager.secretAccessor
 done

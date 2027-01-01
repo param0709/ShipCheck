@@ -110,6 +110,28 @@ class ScriptedRunner implements CaseRunner {
 const match: AttemptResult = { kind: "match", expected: "₹200 off", observed: "₹200 off" };
 const mismatch: AttemptResult = { kind: "mismatch", expected: "₹200 off", observed: "₹300 off" };
 
+describe("live active time", () => {
+  it("moves while an attempt is pending and agrees with the final measured duration", async () => {
+    const clock = new TestClock();
+    const cases = [makeCase("TC01")];
+    let complete: (result: AttemptResult) => void = () => undefined;
+    const runner: CaseRunner = {
+      attempt: (_case, _attempt, _deadline, signals) => new Promise((resolve) => { signals?.onAction?.("Reading search results"); complete = resolve; }),
+      reset: async () => undefined,
+    };
+    const coordinator = new Coordinator({ runId: "live", cases, envelope: makeEnvelope(cases), runner, clock });
+    const run = coordinator.run();
+    clock.advance(39_000);
+    expect(coordinator.progress).toMatchObject({ activeMs: 39_000, processed: 0, currentAction: "Reading search results" });
+    clock.advance(1_000);
+    expect(coordinator.progress).toMatchObject({ activeMs: 40_000, processed: 0 });
+    complete(match);
+    const snapshot = await run;
+    expect(snapshot.activeMs).toBe(40_000);
+    expect(coordinator.progress).toMatchObject({ activeMs: 40_000, processed: 1, passed: 1 });
+  });
+});
+
 describe("A16 · three known outcomes on a fixture", () => {
   it("passes a match, fails a repeated mismatch and leaves a transient one unchecked", async () => {
     const clock = new TestClock();

@@ -12,6 +12,8 @@ async function reachPreferences(page: Page): Promise<void> {
 test("no category is selected for you, and nothing can be planned without one", async ({ page }) => {
   await reachPreferences(page);
   await expect(page.getByText("0 selected")).toBeVisible();
+  await expect(page.getByText("Screen sizes", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("checkbox")).toHaveCount(6);
   await expect(page.getByRole("button", { name: "Generate test plan" })).toBeDisabled();
   await expect(page.getByText("With none selected there is nothing to plan")).toBeVisible();
 });

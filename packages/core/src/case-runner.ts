@@ -546,6 +546,7 @@ export function createCaseRunner(given: CaseRunnerOptions): CaseRunner {
         intent,
         documentText,
         trail: [],
+        ...(signals.onAction === undefined ? {} : { onAction: signals.onAction }),
         nav: { depth: 0, lastKey: null },
         probe,
         gate,
@@ -705,6 +706,7 @@ interface Probe {
 }
 
 interface Context extends CaseRunnerOptions {
+  readonly onAction?: (action: string) => void;
   /** How much time this pass gives the page: none beyond the usual, its evidence, or the whole page. */
   readonly patience: "none" | "evidence" | "page";
   readonly documentText: string;
@@ -940,6 +942,8 @@ export interface AttemptSignals {
   readonly cancelled?: () => boolean;
   /** Recoveries this case may still attempt after this one. */
   readonly recoveriesLeft?: number;
+  /** Actual execution stage, for the live progress view. */
+  readonly onAction?: (action: string) => void;
 }
 
 /** Records the step about to be taken, and clears the last step's verdict. */
@@ -948,6 +952,7 @@ function beginStep(
   intendedAction: string,
   stage: ExecutionStage = "interaction",
 ): void {
+  context.onAction?.(intendedAction.replace(/_/gu, " "));
   context.probe.intendedAction = intendedAction;
   context.probe.stage = stage;
   context.probe.code = undefined;

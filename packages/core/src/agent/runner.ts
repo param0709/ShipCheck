@@ -122,6 +122,7 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
         return inner.attempt(testCase, attemptIndex, deadline, signals);
       }
       const cancelled = signals.cancelled ?? ((): boolean => false);
+      signals.onAction?.("Planning how to verify the requirement");
       specs ??= understandRequirements(model, options.requirements, deadline - 25_000);
       const spec = (await specs).get(requirement.id) ?? fallbackSpec(requirement);
 
@@ -159,6 +160,7 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
           origin: new URL(options.origin).origin, deadline, now, cancelled, prior: earlier,
         };
         await restart(testCase);
+        signals.onAction?.("Investigating another route to the evidence");
         const second = await investigate(again);
         const result = await toResult(testCase, second, deadline, PLANNED_AGAIN);
         if (second.verdict !== "unsure") reported.set(testCase.id, { found: second, result });
@@ -183,6 +185,7 @@ export function createAgentRunner(options: AgentRunnerOptions): CaseRunner {
         return toResult(testCase, reuse, deadline);
       }
 
+      signals.onAction?.("Checking the requirement against the page");
       const first = await inner.attempt(testCase, 0, Math.min(deadline, now() + DETERMINISTIC_SHARE_MS), signals);
       const firstVerdict = first.kind === "match" ? "pass" : first.kind === "mismatch" ? "fail" : null;
       if (cancelled()) return first;

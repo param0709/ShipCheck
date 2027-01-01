@@ -95,6 +95,28 @@ const POLL_MS = 400;
 /** The slowest a struggling run is read, after backing off. */
 const MAX_POLL_MS = 5_000;
 
+/** Interpolate the worker's measured active time between reports. Counts and
+ * current actions remain entirely server-owned, and a completed run uses
+ * the final measured duration. A disconnected page stops estimating. */
+function useElapsed(progress: Progress, connected: boolean): number {
+  const active = connected && (progress.state === "running" || progress.state === "pause_requested");
+  const [elapsed, setElapsed] = useState(progress.activeMs);
+  useEffect(() => {
+    if (!active) {
+      setElapsed(progress.activeMs);
+      return;
+    }
+    const received = performance.now();
+    setElapsed((previous) => Math.max(previous, progress.activeMs));
+    const id = globalThis.setInterval(() => {
+      const estimate = progress.activeMs + Math.min(5_000, performance.now() - received);
+      setElapsed((previous) => Math.max(previous, estimate));
+    }, 200);
+    return () => globalThis.clearInterval(id);
+  }, [active, progress.activeMs, progress.currentCaseId]);
+  return active ? Math.max(progress.activeMs, elapsed) : progress.activeMs;
+}
+
 export function Step6Run(): JSX.Element {
   const session = useSession();
   const runtime = useRuntime();
@@ -120,6 +142,7 @@ export function Step6Run(): JSX.Element {
   const [lostContact, setLostContact] = useState<string | null>(null);
   const retryReadRef = useRef<(() => void) | null>(null);
   const probing = useRuntimeProbing();
+  const elapsed = useElapsed(progress, lostContact === null && failure === null);
 
   const envelope = session.envelope;
 
@@ -156,6 +179,7 @@ export function Step6Run(): JSX.Element {
             runtime: runtime === "cloud" ? "cloud" : "local",
             // The same consent the assistant asks for, and nothing beyond it.
             allowModelPlanning: session.aiConsent,
+            ...(runtime === "cloud" && session.pageContextConsent !== null ? { pageContextConsent: session.pageContextConsent } : {}),
             frame: frameRef.current,
             origin: session.url,
             envelope,
@@ -408,7 +432,7 @@ export function Step6Run(): JSX.Element {
         </p>
         <p className="text-sm text-muted">
           <span aria-hidden="true">⏱ </span>
-          {formatElapsed(progress.activeMs)} elapsed
+          {formatElapsed(elapsed)} elapsed
         </p>
       </div>
       <div
@@ -423,7 +447,7 @@ export function Step6Run(): JSX.Element {
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3 rounded-card bg-[#EFF4FF] px-4 py-3">
-        <span aria-hidden="true" className="text-action">
+        <span aria-hidden="true" className={running && lostContact === null ? "animate-spin text-action motion-reduce:animate-none" : "text-action"}>
           ↻
         </span>
         <span className="font-mono text-sm">{progress.currentCaseId ?? "—"}</span>
@@ -439,12 +463,18 @@ export function Step6Run(): JSX.Element {
         <Counter value={progress.unchecked} label="Unchecked" tone="bg-[#FFFAEB] text-[#B54708]" mark="–" />
       </div>
 
+      {over && progress.processed > 0 && progress.unchecked === progress.processed ? (
+        <p role="status" className="mt-4 rounded-card bg-[#FFFAEB] px-4 py-3 text-sm text-[#B54708]">
+          None of the completed tests could be verified. Open the report to see the specific reason for each unchecked result.
+        </p>
+      ) : null}
+
       <div className="mt-6 flex items-center justify-between gap-4">
         <h2 className="text-xl font-bold">Live activity</h2>
         <span
           className={`rounded-full px-3 py-1 text-xs font-medium ${running ? "bg-[#ECFDF3] text-[#027A48]" : "bg-[#F2F4F7] text-muted"}`}
         >
-          {running ? "Live" : STATE_LABEL[progress.state]}
+          {lostContact !== null ? "Reconnecting" : running ? "Live" : STATE_LABEL[progress.state]}
         </span>
       </div>
 
