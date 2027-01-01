@@ -32,18 +32,10 @@ substitutions:
   # build, which needs egress from the build worker.
   _MODEL_SOURCE: local
   _PLAYWRIGHT_VERSION: 1.66.1
-  # The build machine. Cloud Build's free 2,500 build-minutes a month apply
-  # ONLY to e2-standard-2 in the default pool, so that is the default here:
-  # a build costs nothing until the monthly allowance is gone. E2_HIGHCPU_8 is
-  # about three times faster and costs $0.0156/minute from the first minute
-  # (~$0.31 for a 20-minute build) — pass it deliberately when a build is
-  # urgent, not by default:
-  #   --substitutions=_REVISION=<rev>,_MACHINE=E2_HIGHCPU_8
-  _MACHINE: E2_STANDARD_2
+  # The default Cloud Build machine is used. Machine selection is not a substitution.
 
 options:
   logging: CLOUD_LOGGING_ONLY
-  machineType: ${_MACHINE}
   env:
     # The Dockerfile uses BuildKit cache mounts and a syntax directive.
     - DOCKER_BUILDKIT=1

@@ -26,7 +26,7 @@ if [ "$SKIP_BUILD" != true ]; then
   gcloud builds submit --region="$REGION" --config=cloudbuild.yaml \
     --service-account="projects/$PROJECT/serviceAccounts/$BUILD_SA" \
     --gcs-source-staging-dir="gs://${PROJECT}_cloudbuild/source" \
-    --substitutions="_REVISION=$REVISION,_MACHINE=E2_STANDARD_2" .
+    --substitutions="_REVISION=$REVISION" .
 fi
 
 secret_exists() { gcloud secrets describe "$1" >/dev/null 2>&1; }
