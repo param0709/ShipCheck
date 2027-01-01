@@ -32,10 +32,11 @@ substitutions:
   # build, which needs egress from the build worker.
   _MODEL_SOURCE: local
   _PLAYWRIGHT_VERSION: 1.66.1
-  # The default Cloud Build machine is used. Machine selection is not a substitution.
+
 
 options:
   logging: CLOUD_LOGGING_ONLY
+  machineType: E2_STANDARD_2
   env:
     # The Dockerfile uses BuildKit cache mounts and a syntax directive.
     - DOCKER_BUILDKIT=1
@@ -125,10 +126,16 @@ steps:
           # default profile, Chromium refuses to launch; unconfined, it
           # launches with chromiumSandbox: true. Nothing about the published
           # image changes, and Cloud Run's own job is not run this way.
+          # The verification filesystem is read-only. Chromium and Crashpad
+          # need writable XDG directories even when Chromium's sandbox is on.
+          # Keep these in the existing /tmp mount, with browser launch logging.
           docker run --rm --read-only \
             --tmpfs /tmp --tmpfs /home/pwuser \
             --security-opt seccomp=unconfined \
             --volume /workspace/scripts:/verify:ro \
+            --env DEBUG=pw:browser \
+            --env XDG_CONFIG_HOME=/tmp/.chromium \
+            --env XDG_CACHE_HOME=/tmp/.chromium \
             --env SHIPCHECK_IMAGE_ROOT=/app \
             "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/$$target:${_REVISION}" \
             node /verify/image-verify.mjs "$$target"
